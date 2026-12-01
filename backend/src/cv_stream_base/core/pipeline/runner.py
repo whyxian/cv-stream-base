@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import contextlib
+import threading
+import time
+import uuid
+from typing import Any
+
+from cv_stream_base.config import MediaMtxConfig, StreamItemConfig
+from cv_stream_base.core.ingest import RtspStream
+from cv_stream_base.core.logging import ErrorCode, LogHub
+from cv_stream_base.core.pipeline.models import AlgorithmAdapter
+from cv_stream_base.core.pipeline.renderer import FrameRenderer
+from cv_stream_base.core.publish import VideoPublisher
+
+
+class StreamPipeline:
+    """
+    单路摄像头的三段异步解耦处理管线：
+      阶段1（RtspStream 拉流线程）-> 阶段2（算法调用 + 画框线程）-> 阶段3（FFmpeg 推流线程）
+    """
+
+    def __init__(
+        self,
+        config: StreamItemConfig,
+        *,
+        adapter: AlgorithmAdapter,
+        mediamtx: MediaMtxConfig,
+        ffmpeg_bin: str,
+        log_hub: LogHub,
+        heartbeat_interval_sec: float = 30.0,
+    ) -> None:
+        self.config = config
+        self.stream_id = config.stream_id
+        self.name = config.name
+        self._adapter = adapter
+        self._log_hub = log_hub
+        self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
+        self._renderer = FrameRenderer(show_hud=True)
+        self._heartbeat_interval = heartbeat_interval_sec
+
+        self.ingest = (
+            RtspStream(config.rtsp_url, stream_id=config.stream_id, name=config.name, log_hub=log_hub)
+            .set_fps(config.target_fps)
+            .set_resolution(config.width, config.height)
+            .set_aspect_mode(config.aspect_mode)
+            .set_transport(config.transport)
+            .set_read_timeout(config.read_timeout_sec)
+            .set_reconnect(
+                max_retries=config.reconnect.max_retries,
+                base_delay=config.reconnect.base_delay_sec,
+                max_delay=config.reconnect.max_delay_sec,
+                backoff=config.reconnect.backoff_factor,
+            )
+        )
+
+        self.publisher: VideoPublisher | None = None
+        if config.publish_enabled:
+            self.publisher = (
+                VideoPublisher(
+                    stream_id=config.stream_id,
+                    name=config.name,
+                    mediamtx_rtsp_base=mediamtx.rtsp_publish_base,
+                    webrtc_public_base=mediamtx.webrtc_public_base,
+                    hls_public_base=mediamtx.hls_public_base,
+                    rtsp_public_base=mediamtx.rtsp_public_base,
+                    ffmpeg_bin=ffmpeg_bin,
+                    log_hub=log_hub,
+                )
+                .set_fps(config.publish_fps)
+                .set_resolution(config.publish_width, config.publish_height)
+                .set_bitrate(config.publish_bitrate)
+                .set_encoder(config.publish_encoder)
+                .set_keepalive(True, placeholder_text=f"{config.stream_id}: Connecting...")
+            )
+
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._processed_frames = 0
+        self._algo_errors = 0
+        self._avg_algo_ms = 0.0
+        self._started_at: float | None = None
+
+        self._log_hub.register_stream(
+            self.stream_id,
+            name=self.name,
+            metrics_provider=self.get_metrics,
+        )
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._started_at = time.time()
+        self.ingest.start()
+        if self.publisher:
+            self.publisher.start()
+
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name=f"pipeline-{self.stream_id}",
+            daemon=True,
+        )
+        self._thread.start()
+        self._log.breadcrumb("pipeline_started", adapter=self.config.adapter)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self.ingest.stop()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=5.0)
+        if self.publisher:
+            self.publisher.stop()
+        with contextlib.suppress(Exception):
+            self._adapter.close()
+        self._log_hub.unregister_stream(self.stream_id)
+        self._log.breadcrumb("pipeline_stopped")
+
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def get_play_urls(self) -> dict[str, str]:
+        return self.publisher.get_play_urls() if self.publisher else {}
+
+    def get_metrics(self) -> dict[str, Any]:
+        return {
+            "stream_id": self.stream_id,
+            "name": self.name,
+            "adapter": self.config.adapter,
+            "running": self.is_running(),
+            "processed_frames": self._processed_frames,
+            "algo_errors": self._algo_errors,
+            "avg_algo_ms": round(self._avg_algo_ms, 2),
+            "ingest": self.ingest.get_metrics(),
+            "publish": self.publisher.get_metrics() if self.publisher else None,
+        }
+
+    def _run_loop(self) -> None:
+        last_heartbeat = time.monotonic()
+        frames_since_heartbeat = 0
+
+        while not self._stop_event.is_set():
+            packet = self.ingest.get_latest_frame(timeout=0.5, only_new=True)
+            if packet is None:
+                continue
+
+            trace_id = uuid.uuid4().hex[:10]
+            t0 = time.perf_counter()
+            try:
+                result = self._adapter.process(packet)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                if result.inference_ms <= 0:
+                    result.inference_ms = elapsed_ms
+
+                self._processed_frames += 1
+                frames_since_heartbeat += 1
+                self._avg_algo_ms = (
+                    elapsed_ms
+                    if self._avg_algo_ms == 0.0
+                    else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
+                )
+
+                # 将算法产出的业务告警推送至现场操作员日志框
+                for alert in result.alerts:
+                    if alert.level == "ERROR":
+                        self._log.biz_error(
+                            alert.message,
+                            context=alert.detail,
+                            frame_id=packet.frame_id,
+                            trace_id=trace_id,
+                        )
+                    elif alert.level == "WARNING":
+                        self._log.biz_warning(
+                            alert.message,
+                            context=alert.detail,
+                            frame_id=packet.frame_id,
+                            trace_id=trace_id,
+                        )
+                    else:
+                        self._log.biz_info(
+                            alert.message,
+                            context=alert.detail,
+                            frame_id=packet.frame_id,
+                            trace_id=trace_id,
+                        )
+
+                rendered = self._renderer.render(packet, result, stream_name=self.name)
+                if self.publisher:
+                    self.publisher.push(rendered)
+
+            except Exception as exc:
+                self._algo_errors += 1
+                self._log.breadcrumb("algo_error", frame_id=packet.frame_id, error=type(exc).__name__)
+                self._log.biz_error(
+                    f"{self.name} 算法处理异常，正在继续处理后续画面",
+                    code=ErrorCode.ALGO_RUNTIME_ERROR,
+                    dev_msg=f"Adapter {self.config.adapter} failed on frame #{packet.frame_id}",
+                    context={"adapter": self.config.adapter, "frame_id": packet.frame_id},
+                    exc=exc,
+                    frame_id=packet.frame_id,
+                    trace_id=trace_id,
+                )
+                # 算法临时异常时仍透传原始画面，保证现场能持续看到实时监控
+                if self.publisher:
+                    self.publisher.push(packet.image)
+
+            # 定时发送业务心跳摘要，让现场人员确认系统运行正常且不刷屏
+            now = time.monotonic()
+            if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
+                self._log.biz_info(
+                    f"{self.name} 运行正常（近 {int(now - last_heartbeat)} 秒处理 {frames_since_heartbeat} 帧，平均算法耗时 {self._avg_algo_ms:.0f}ms）",
+                    dev_msg="Stream heartbeat",
+                    context={
+                        "frames_interval": frames_since_heartbeat,
+                        "avg_algo_ms": round(self._avg_algo_ms, 2),
+                    },
+                )
+                last_heartbeat = now
+                frames_since_heartbeat = 0

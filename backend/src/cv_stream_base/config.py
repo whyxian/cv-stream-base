@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class BizLogConfig(BaseModel):
+    enabled: bool = True
+    retention_days: int = 15
+    heartbeat_interval_sec: float = 30.0
+    dedup_window_sec: float = 10.0
+    memory_buffer_size: int = 200
+    write_jsonl: bool = True
+
+
+class DevLogConfig(BaseModel):
+    enabled: bool = True
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    retention_days: int = 30
+    max_file_mb: int = 50
+    compress_rotated: bool = True
+    enable_app_log: bool = True
+    enable_error_log: bool = True
+    enable_module_logs: bool = True
+    console_enabled: bool = True
+
+
+class AiLogConfig(BaseModel):
+    enabled: bool = True
+    retention_days: int = 7
+    breadcrumb_limit: int = 20
+    enable_incidents: bool = True
+    incident_min_level: Literal["WARNING", "ERROR", "CRITICAL"] = "ERROR"
+    incident_cooldown_sec: float = 30.0
+
+
+class LoggingConfig(BaseModel):
+    root_dir: str = "logs"
+    biz: BizLogConfig = Field(default_factory=BizLogConfig)
+    dev: DevLogConfig = Field(default_factory=DevLogConfig)
+    ai: AiLogConfig = Field(default_factory=AiLogConfig)
+
+
+class MediaMtxConfig(BaseModel):
+    rtsp_publish_base: str = "rtsp://127.0.0.1:8554"
+    webrtc_public_base: str = "http://127.0.0.1:8889"
+    hls_public_base: str = "http://127.0.0.1:8888"
+    rtsp_public_base: str = "rtsp://127.0.0.1:8554"
+
+
+class ReconnectConfig(BaseModel):
+    max_retries: int = -1
+    base_delay_sec: float = 1.0
+    max_delay_sec: float = 30.0
+    backoff_factor: float = 2.0
+
+
+class StreamItemConfig(BaseModel):
+    stream_id: str
+    name: str
+    rtsp_url: str
+    enabled: bool = True
+    target_fps: float = 12.0
+    width: int | None = 1280
+    height: int | None = 720
+    aspect_mode: Literal["keep", "stretch", "letterbox", "center_crop"] = "letterbox"
+    transport: Literal["tcp", "udp"] = "tcp"
+    read_timeout_sec: float = 5.0
+    reconnect: ReconnectConfig = Field(default_factory=ReconnectConfig)
+    publish_enabled: bool = True
+    publish_fps: float = 12.0
+    publish_width: int = 1280
+    publish_height: int = 720
+    publish_bitrate: str = "2M"
+    publish_encoder: str = "auto"
+    adapter: str = "mock_json"
+    adapter_params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ServerConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8000
+    cors_origins: list[str] = Field(default_factory=lambda: ["*"])
+
+
+class AppSettings(BaseModel):
+    app_name: str = "cv-stream-base"
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    mediamtx: MediaMtxConfig = Field(default_factory=MediaMtxConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    ffmpeg_bin: str = "ffmpeg"
+    streams: list[StreamItemConfig] = Field(default_factory=list)
+
+
+def load_settings(config_path: str | Path | None = None) -> AppSettings:
+    """从 YAML 文件加载应用配置，未找到默认文件时回退到内置默认配置。"""
+    if config_path is None:
+        default_candidates = [
+            Path("config/settings.yaml"),
+            Path(__file__).resolve().parents[2] / "config" / "settings.yaml",
+        ]
+        for candidate in default_candidates:
+            if candidate.exists():
+                config_path = candidate
+                break
+
+    if config_path is None:
+        return AppSettings()
+
+    path = Path(config_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Settings file not found: {path}")
+
+    with path.open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh) or {}
+
+    return AppSettings.model_validate(raw)

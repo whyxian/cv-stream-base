@@ -1,0 +1,102 @@
+app_name: "cv-stream-base"
+
+server:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins:
+    - "*"
+
+mediamtx:
+  # 后端 FFmpeg 推流目标地址
+  rtsp_publish_base: "rtsp://127.0.0.1:8554"
+  # 返回给前端 Electron 播放的外部可访问地址
+  webrtc_public_base: "http://127.0.0.1:8889"
+  hls_public_base: "http://127.0.0.1:8888"
+  rtsp_public_base: "rtsp://127.0.0.1:8554"
+
+ffmpeg_bin: "ffmpeg"
+
+logging:
+  root_dir: "logs"
+
+  # 第一层：现场业务人员日志（中文人话 + 错误码 + 15天保存 + SSE实时推流）
+  biz:
+    enabled: true
+    retention_days: 15
+    heartbeat_interval_sec: 30.0
+    dedup_window_sec: 10.0
+    memory_buffer_size: 200
+    write_jsonl: true
+
+  # 第二层：开发者日志（三类文件全部可配置，默认开启）
+  dev:
+    enabled: true
+    level: "INFO"
+    retention_days: 30
+    max_file_mb: 50
+    compress_rotated: true
+    enable_app_log: true
+    enable_error_log: true
+    enable_module_logs: true
+    console_enabled: true
+
+  # 第三层：AI 诊断日志（JSONL 全量上下文 + 故障 Incident 快照包）
+  ai:
+    enabled: true
+    retention_days: 7
+    breadcrumb_limit: 20
+    enable_incidents: true
+    incident_min_level: "ERROR"
+    incident_cooldown_sec: 30.0   # 同一流+错误码在冷却时间内只落 1 份 Incident 快照，防异常风暴打满磁盘
+
+# 视频流配置列表（开发阶段默认指向 Mock RTSP 合成流，生产环境替换为现场相机 RTSP 地址）
+streams:
+  - stream_id: "cam_01"
+    name: "1号工位-动作识别"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_1"
+    enabled: true
+    target_fps: 12.0
+    width: 1280
+    height: 720
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect:
+      max_retries: -1
+      base_delay_sec: 1.0
+      max_delay_sec: 30.0
+      backoff_factor: 2.0
+    publish_enabled: true
+    publish_fps: 12.0
+    publish_width: 1280
+    publish_height: 720
+    publish_bitrate: "2M"
+    publish_encoder: "auto"
+    adapter: "mock_json"
+    adapter_params:
+      alert_probability: 0.08
+
+  - stream_id: "cam_02"
+    name: "2号工位-表面缺陷检测"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_2"
+    enabled: true
+    target_fps: 12.0
+    width: 1280
+    height: 720
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect:
+      max_retries: -1
+      base_delay_sec: 1.0
+      max_delay_sec: 30.0
+      backoff_factor: 2.0
+    publish_enabled: true
+    publish_fps: 12.0
+    publish_width: 1280
+    publish_height: 720
+    publish_bitrate: "2M"
+    publish_encoder: "auto"
+    adapter: "mock_image"
+    adapter_params:
+      defect_interval_frames: 45

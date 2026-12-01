@@ -1,0 +1,31 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: cv-mediamtx
+    restart: unless-stopped
+    ports:
+      - "8554:8554"     # RTSP 推拉流端口（TCP/UDP）
+      - "8888:8888"     # HLS 播放端口
+      - "8889:8889"     # WebRTC 播放端口（WHEP / WHIP）
+      - "8189:8189/udp" # WebRTC ICE UDP 传输端口
+      - "9997:9997"     # MediaMTX 管理控制 API 端口
+    volumes:
+      - ./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+
+  mock-rtsp:
+    build:
+      context: .
+      dockerfile: infra/mock-rtsp/Dockerfile
+    container_name: cv-mock-rtsp
+    profiles: ["mock"]
+    depends_on:
+      - mediamtx
+    environment:
+      - MEDIAMTX_RTSP_BASE=rtsp://mediamtx:8554
+      - MOCK_VIDEO_DIR=/mock_videos
+      - MOCK_SYNTHETIC_IF_EMPTY=true
+      - MOCK_SYNTHETIC_COUNT=2
+      - MOCK_FPS=25
+    volumes:
+      - ./mock_videos:/mock_videos:ro
+    restart: unless-stopped

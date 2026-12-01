@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import math
+import shutil
+import subprocess
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".mkv", ".mov", ".flv", ".ts", ".m4v"})
+
+
+def discover_video_files(directory: Path) -> list[Path]:
+    if not directory.exists():
+        return []
+    return sorted(
+        p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+    )
+
+
+def sanitize_stream_path(name: str) -> str:
+    clean = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name).strip("_")
+    return clean or "video"
+
+
+class VideoFileRtspFeeder:
+    """
+    通过 FFmpeg -> MediaMTX 将本地测试视频文件（mp4/avi/mkv 等）循环推成实时 RTSP 流。
+    支持可选断流故障注入（`drop_every_sec`、`drop_duration_sec`），用于验证拉流重连与日志链路。
+    """
+
+    def __init__(
+        self,
+        video_path: Path,
+        *,
+        rtsp_url: str,
+        ffmpeg_bin: str = "ffmpeg",
+        reencode: bool = False,
+        fps: float | None = None,
+        drop_every_sec: float = 0.0,
+        drop_duration_sec: float = 5.0,
+    ) -> None:
+        self.video_path = Path(video_path)
+        self.rtsp_url = rtsp_url
+        self._ffmpeg_bin = ffmpeg_bin
+        self._reencode = reencode
+        self._fps = fps
+        self._drop_every_sec = drop_every_sec
+        self._drop_duration_sec = drop_duration_sec
+        self._stop_event = threading.Event()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._thread: threading.Thread | None = None
+
+    def build_command(self) -> list[str]:
+        cmd = [
+            self._ffmpeg_bin,
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-re",
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(self.video_path),
+            "-an",
+        ]
+        if self._reencode or self._fps is not None:
+            if self._fps is not None:
+                cmd.extend(["-r", str(self._fps)])
+            cmd.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-tune",
+                    "zerolatency",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]
+            )
+        else:
+            cmd.extend(["-c:v", "copy"])
+
+        cmd.extend(["-f", "rtsp", "-rtsp_transport", "tcp", self.rtsp_url])
+        return cmd
+
+    def start(self) -> None:
+        if shutil.which(self._ffmpeg_bin) is None:
+            raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name=f"mock-file-{self.video_path.stem}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._terminate()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=3.0)
+
+    def _terminate(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            cmd = self.build_command()
+            print(f"[mock-rtsp] Publishing {self.video_path.name} -> {self.rtsp_url}", flush=True)
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+            started = time.monotonic()
+
+            while not self._stop_event.is_set():
+                if self._proc.poll() is not None:
+                    break
+                if self._drop_every_sec > 0 and (time.monotonic() - started) >= self._drop_every_sec:
+                    print(
+                        f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
+                        flush=True,
+                    )
+                    self._terminate()
+                    self._stop_event.wait(self._drop_duration_sec)
+                    break
+                self._stop_event.wait(0.25)
+
+            self._terminate()
+            if not self._stop_event.is_set():
+                self._stop_event.wait(1.0)
+
+
+class SyntheticRtspFeeder:
+    """
+    实时生成带高精度时钟、帧号和移动目标的合成视频画面，并推送至 MediaMTX 生成 RTSP 流。
+    适合无物理摄像头或暂无现场测试视频素材时的快速联调。
+    """
+
+    def __init__(
+        self,
+        stream_label: str,
+        *,
+        rtsp_url: str,
+        width: int = 1280,
+        height: int = 720,
+        fps: float = 25.0,
+        ffmpeg_bin: str = "ffmpeg",
+        drop_every_sec: float = 0.0,
+        drop_duration_sec: float = 5.0,
+    ) -> None:
+        self.stream_label = stream_label
+        self.rtsp_url = rtsp_url
+        self._width = width
+        self._height = height
+        self._fps = fps
+        self._ffmpeg_bin = ffmpeg_bin
+        self._drop_every_sec = drop_every_sec
+        self._drop_duration_sec = drop_duration_sec
+        self._stop_event = threading.Event()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._thread: threading.Thread | None = None
+
+    def render_synthetic_frame(self, frame_idx: int) -> np.ndarray:
+        frame = np.full((self._height, self._width, 3), (26, 30, 38), dtype=np.uint8)
+
+        # 绘制背景参考网格
+        for x in range(0, self._width, 80):
+            cv2.line(frame, (x, 0), (x, self._height), (38, 44, 56), 1)
+        for y in range(0, self._height, 80):
+            cv2.line(frame, (0, y), (self._width, y), (38, 44, 56), 1)
+
+        # 绘制平滑移动目标，便于直观观察帧率、延迟与降帧效果
+        angle = frame_idx * 0.06
+        cx = int(self._width * (0.5 + 0.30 * math.cos(angle)))
+        cy = int(self._height * (0.52 + 0.22 * math.sin(angle * 1.3)))
+        cv2.circle(frame, (cx, cy), 46, (80, 190, 255), -1)
+        cv2.circle(frame, (cx, cy), 48, (255, 255, 255), 2)
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        cv2.putText(
+            frame,
+            f"MOCK RTSP | {self.stream_label} | {self._fps:.0f} FPS",
+            (32, 64),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.0,
+            (240, 245, 255),
+            2,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            frame,
+            f"TIME: {now_str}   FRAME: {frame_idx:06d}",
+            (32, 112),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.85,
+            (120, 230, 170),
+            2,
+            cv2.LINE_AA,
+        )
+        return np.ascontiguousarray(frame)
+
+    def start(self) -> None:
+        if shutil.which(self._ffmpeg_bin) is None:
+            raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name=f"mock-synth-{self.stream_label}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._terminate()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=3.0)
+
+    def _terminate(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def _run_loop(self) -> None:
+        interval = 1.0 / self._fps
+        frame_idx = 0
+
+        while not self._stop_event.is_set():
+            cmd = [
+                self._ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "warning",
+                "-f",
+                "rawvideo",
+                "-vcodec",
+                "rawvideo",
+                "-pix_fmt",
+                "bgr24",
+                "-s",
+                f"{self._width}x{self._height}",
+                "-r",
+                str(self._fps),
+                "-i",
+                "-",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                str(max(10, int(self._fps))),
+                "-f",
+                "rtsp",
+                "-rtsp_transport",
+                "tcp",
+                self.rtsp_url,
+            ]
+            print(f"[mock-rtsp] Publishing synthetic stream -> {self.rtsp_url}", flush=True)
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            started = time.monotonic()
+            next_tick = started
+
+            try:
+                while not self._stop_event.is_set():
+                    if self._proc.poll() is not None:
+                        break
+                    if self._drop_every_sec > 0 and (time.monotonic() - started) >= self._drop_every_sec:
+                        print(
+                            f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
+                            flush=True,
+                        )
+                        self._terminate()
+                        self._stop_event.wait(self._drop_duration_sec)
+                        break
+
+                    frame_idx += 1
+                    frame = self.render_synthetic_frame(frame_idx)
+                    assert self._proc.stdin is not None
+                    self._proc.stdin.write(frame.tobytes())
+
+                    next_tick += interval
+                    sleep_sec = next_tick - time.monotonic()
+                    if sleep_sec > 0:
+                        self._stop_event.wait(sleep_sec)
+                    else:
+                        next_tick = time.monotonic()
+            except BrokenPipeError:
+                pass
+            finally:
+                self._terminate()
+
+            if not self._stop_event.is_set():
+                self._stop_event.wait(1.0)

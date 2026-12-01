@@ -1,0 +1,208 @@
+# cv-stream-base（视觉流基座）
+
+面向工业视觉项目（YOLO 动作识别、表面缺陷检测等）的**可复用全栈项目脚手架模板**，开箱即用封装了四大核心通用能力：
+
+1. **RTSP 视频流拉取与预处理模块（`RtspStream`）**：基于 PyAV（FFmpeg C 绑定），支持链式配置帧率（如 25FPS → 12FPS 按需降帧解码）、分辨率、长宽比模式（`letterbox` / `center_crop` / `stretch` / `keep`）、TCP 传输防花屏、假死超时检测与指数退避自动重连。
+2. **MediaMTX + FFmpeg 视频推流模块（`VideoPublisher`）**：非阻塞“丢旧保新”异步推送，支持硬件编码器自动探测（`h264_nvenc` / `h264_qsv` / `h264_videotoolbox` / `libx264`）、断帧保活与进程崩溃自拉起；前端通过 MediaMTX 原生 WebRTC（WHEP）零插件低延迟观看，支持多人同时看、2~4 路平滑扩展至 10+ 路。
+3. **三层日志体系（`LogHub`）**：
+   - **第一层（现场业务日志 `logs/biz/`）**：中文人话 + 统一错误码 + 排查建议，防刷屏去重、心跳保活、默认保存近 15 天（可按日期查询与下载），并通过 SSE 实时推送给前端日志框（刷新页面自动补发内存缓冲）。
+   - **第二层（开发日志 `logs/dev/`）**：标准轮转 + gzip 压缩，支持 `app.log`（全量总表）、`error.log`（异常专表）、`modules/*.log`（按模块分表），三者均可在 `settings.yaml` 独立开关，默认全开。
+   - **第三层（AI 诊断日志 `logs/ai/`）**：高信噪比 NDJSON 事件流，自动关联业务错误码、源码 `file:line`、脱敏后的配置、实时流指标快照、最近状态面包屑（`recent_breadcrumbs`）与完整堆栈；触发异常时自动在 `logs/ai/incidents/` 沉淀单个几 KB 的故障快照 JSON 包，直接喂给 AI 秒定位根因。
+4. **Electron + React 通用前端组件 + Mock RTSP 测试服务**：
+   - 前端提供 4 个可自由组合的通用组件（`StreamPlayer` / `StreamWall` / `BizLogPanel` / `StreamLogCard`），支持单/多宫格视频墙、固定单流日志框、可切换/跟随焦点总日志框、近 15 天历史复盘与导出。
+   - 内置 `cv-mock-rtsp` 工具，支持把现场发来的 `.mp4/.avi/.mkv` 一键转为循环 RTSP 测试流（无视频素材时可自动生成合成流），并支持**断流故障注入**专门验证重连和日志链路。
+
+---
+
+## 目录结构
+
+```text
+cv-stream-base/
+├── docs/
+│   └── three-tier-logging-spec.md  # 三层日志体系通用规范与跨项目迁移指南
+├── docker-compose.yml          # 一键起 MediaMTX + 可选 Mock RTSP 服务
+├── mock_videos/                # 放入现场测试视频，自动转成 RTSP 流
+├── infra/
+│   ├── mediamtx/mediamtx.yml   # 开启 RTSP / WebRTC(WHEP) / HLS
+│   └── mock-rtsp/Dockerfile
+├── backend/                    # Python (uv + FastAPI + PyAV + OpenCV)
+│   ├── config/settings.yaml    # 流配置、推流参数、三层日志开关
+│   ├── src/cv_stream_base/
+│   │   ├── core/
+│   │   │   ├── ingest/         # 模块1：RtspStream、图像比例变换
+│   │   │   ├── publish/        # 模块2：VideoPublisher (FFmpeg -> MediaMTX)
+│   │   │   ├── pipeline/       # 双模式管线、中文画框渲染、多流管理器
+│   │   │   └── logging/        # 模块3：三层 LogHub、ErrorCode、自动脱敏
+│   │   ├── adapters/           # 【新项目扩展区】JSON / Image 双模式算法适配器
+│   │   ├── mock_rtsp/          # 视频文件转 RTSP + 合成流 + 断流注入 CLI
+│   │   └── api/                # REST + SSE 业务日志接口
+│   └── tests/
+└── frontend/                   # Electron + Vite + React + TypeScript + Tailwind + Zustand
+    ├── electron/               # Electron 主进程 & preload
+    └── src/
+        ├── sdk/                # REST 客户端、WebRTC WHEP 播放器 Hook
+        ├── stores/             # 流状态 & 全局单连接 SSE 日志 Store
+        └── components/         # StreamPlayer / StreamWall / BizLogPanel / StreamLogCard
+```
+
+---
+
+## 快速启动（本地全链路联调）
+
+### 1. 启动流媒体网关 MediaMTX（以及可选 Mock RTSP）
+
+```bash
+# 仅启动 MediaMTX 网关（已有真实摄像头时）
+docker compose up -d mediamtx
+
+# 同时启动 MediaMTX + Mock RTSP（会自动扫描 mock_videos/，空目录则生成 2 路合成 RTSP 流）
+docker compose --profile mock up -d
+```
+
+也可以本机命令行运行 Mock RTSP（需本机安装 `ffmpeg`）：
+
+```bash
+cd backend
+# 把现场发的测试视频转成 RTSP 流（循环播放）
+uv run cv-mock-rtsp --file ../mock_videos/line1_defect.mp4
+
+# 扫描整个目录，并每 30 秒模拟断流 5 秒来测试重连与三层日志
+uv run cv-mock-rtsp --dir ../mock_videos --synthetic-if-empty --drop-every 30 --drop-duration 5
+```
+
+### 2. 启动 Python 后端服务
+
+```bash
+cd backend
+uv sync
+uv run cv-stream-server
+```
+
+服务默认监听 `http://127.0.0.1:8000`，Swagger 接口文档位于 `http://127.0.0.1:8000/docs`。
+
+### 3. 启动 Electron 前端监控台
+
+```bash
+cd frontend
+pnpm install
+
+# 启动 Electron 桌面端（开发热重载）
+pnpm dev
+
+# 或仅在浏览器中预览调试
+pnpm dev:web
+
+# 打包多平台桌面客户端（macOS / Windows / Linux）
+pnpm package
+```
+
+---
+
+## 核心模块使用示例
+
+### 1. 独立使用 `RtspStream`（拉流）与 `VideoPublisher`（推流）
+
+```python
+from cv_stream_base.core.ingest import RtspStream
+from cv_stream_base.core.publish import VideoPublisher
+
+stream = (
+    RtspStream("rtsp://admin:pass@192.168.1.10:554/stream1", stream_id="cam_01")
+    .set_fps(12)
+    .set_resolution(1280, 720)
+    .set_aspect_mode("letterbox")  # keep | stretch | letterbox | center_crop
+    .set_transport("tcp")
+    .set_read_timeout(5.0)
+    .set_reconnect(max_retries=-1, base_delay=1.0, max_delay=30.0, backoff=2.0)
+    .start()
+)
+
+publisher = (
+    VideoPublisher(stream_id="cam_01", mediamtx_rtsp_base="rtsp://127.0.0.1:8554")
+    .set_fps(12)
+    .set_resolution(1280, 720)
+    .set_bitrate("2M")
+    .set_encoder("auto")  # 自动探测 NVENC / QSV / VideoToolbox，回退 libx264
+    .start()
+)
+
+print("前端播放地址:", publisher.get_play_urls())
+
+while True:
+    packet = stream.get_latest_frame(timeout=1.0)
+    if packet is None:
+        continue
+    # ... 送算法处理 ...
+    publisher.push(packet.image)
+```
+
+### 2. 基于本模板接入新算法项目
+
+1. 在 `backend/src/cv_stream_base/adapters/` 下新建适配器，实现 `AlgorithmAdapter` 协议：
+   - **算法返回 JSON 检测框**：返回 `AlgoResult(detections=[...], alerts=[...])`，脚手架内置 `FrameRenderer` 自动画框（支持中文标签缓存渲染）。
+   - **算法直接返回处理后图像**：返回 `AlgoResult(rendered_image=img, alerts=[...])`，直接透传推流。
+   - 如果算法是标准 HTTP 接口，可直接在 `settings.yaml` 中使用内置的 `http_json` 或 `http_image` 适配器并配置 `endpoint`。
+2. 在 `backend/src/cv_stream_base/adapters/__init__.py` 注册你的适配器名称。
+3. 在 `backend/config/settings.yaml` 添加摄像头 RTSP 地址与 `adapter` 名称即可运行。
+
+### 3. 三层日志使用规范
+
+> 完整架构设计、字段 Schema、防风暴性能要求与跨项目迁移模板详见：[docs/three-tier-logging-spec.md](docs/three-tier-logging-spec.md)。
+
+```python
+from cv_stream_base.core.logging import ErrorCode
+
+log = log_hub.get_logger("rtsp_ingest", stream_id="cam_01")
+
+# 记录轻量状态面包屑（出错时会自动带入 AI 诊断快照）
+log.breadcrumb("connecting", url=rtsp_url)
+
+# 普通开发日志 -> 仅写 L2 Dev (app.log + modules/rtsp_ingest.log)
+log.dev_info("Stream opened", fps=25)
+
+# 业务异常 -> 一次调用自动分流 L1(业务文件+SSE) + L2(app+error+module) + L3(AI JSONL + Incident 快照包)
+log.biz_error(
+    "1号工位摄像头连接中断，正在重试",
+    code=ErrorCode.RTSP_READ_TIMEOUT,
+    dev_msg="Read timeout after 5.0s",
+    context={"rtsp_url": rtsp_url},  # 自动脱敏密码
+    exc=exc,
+)
+```
+
+---
+
+## 前端通用组件组合示例
+
+在 `frontend/src/components/` 中可直接复用 4 个核心组件：
+
+```tsx
+// 场景 A：多宫格视频墙 + 右侧可切换/跟随焦点日志框
+<StreamWall defaultLayout="2x2" activeStreamId={activeId} onActiveStreamChange={setActiveId} />
+<BizLogPanel mode="switchable" activeStreamId={activeId} defaultFollowFocus />
+
+// 场景 B：每个视频流自带专属独立日志框（可折叠）
+<StreamLogCard streamId="cam_01" orientation="vertical" />
+
+// 场景 C：单画面播放器 + 自定义业务告警浮层
+<StreamPlayer
+  streamId="cam_01"
+  showSelector
+  overlay={<div className="p-2 text-xs text-amber-300">今日告警：3 次</div>}
+/>
+```
+
+---
+
+## 测试与校验
+
+```bash
+# 后端单元测试 + Ruff 静态检查
+cd backend
+uv run pytest -v
+uv run ruff check src tests
+
+# 前端 TypeScript 类型检查 + 生产构建
+cd frontend
+pnpm build
+```

@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
+
+from cv_stream_base.core.logging import LogHub
+
+router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
+
+
+@router.get("/stream")
+async def stream_biz_logs(
+    request: Request,
+    stream_id: str | None = Query(default=None, description="可选：按 stream_id 过滤"),
+    replay: int = Query(default=100, ge=0, le=500, description="建连时补发的内存历史日志条数"),
+) -> StreamingResponse:
+    """
+    现场业务日志实时 SSE（Server-Sent Events）推送流。
+    前端建立连接时会自动补发最近内存缓存，防止刷新页面后日志框白屏。
+    """
+    log_hub: LogHub = request.app.state.log_hub
+    loop = asyncio.get_running_loop()
+    sub_queue = log_hub.subscribe_biz_logs(loop)
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        try:
+            if replay > 0:
+                recent = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=replay)
+                for entry in recent:
+                    yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    entry = await asyncio.wait_for(sub_queue.get(), timeout=15.0)
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+
+                if stream_id and entry.stream_id != stream_id:
+                    continue
+                yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
+        finally:
+            log_hub.unsubscribe_biz_logs(sub_queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/recent")
+def get_recent_biz_logs(
+    request: Request,
+    stream_id: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    log_hub: LogHub = request.app.state.log_hub
+    entries = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=limit)
+    return {"items": [e.model_dump() for e in entries]}
+
+
+@router.get("/dates")
+def list_biz_log_dates(request: Request) -> dict[str, Any]:
+    log_hub: LogHub = request.app.state.log_hub
+    return {"dates": log_hub.list_biz_log_dates()}
+
+
+@router.get("/history")
+def query_biz_log_history(
+    request: Request,
+    date: str = Query(..., description="查询日期，格式 YYYY-MM-DD"),
+    stream_id: str | None = Query(default=None),
+    level: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=2000),
+) -> dict[str, Any]:
+    log_hub: LogHub = request.app.state.log_hub
+    entries = log_hub.query_biz_history(
+        date,
+        stream_id=stream_id,
+        level=level,
+        keyword=keyword,
+        limit=limit,
+    )
+    return {"date": date, "items": [e.model_dump() for e in entries]}
+
+
+@router.get("/download")
+def download_biz_log_file(
+    request: Request,
+    date: str = Query(..., description="下载日期，格式 YYYY-MM-DD"),
+) -> FileResponse:
+    log_hub: LogHub = request.app.state.log_hub
+    path = log_hub.get_biz_log_file_path(date)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"Biz log file not found for date: {date}")
+    return FileResponse(
+        path=path,
+        media_type="text/plain; charset=utf-8",
+        filename=f"biz-log-{date}.log",
+    )

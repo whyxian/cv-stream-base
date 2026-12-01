@@ -1,0 +1,36 @@
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+dist/
+build/
+
+# 运行时日志与数据
+logs/
+backend/logs/
+
+# Mock 测试视频文件（仅保留 README）
+mock_videos/*.mp4
+mock_videos/*.avi
+mock_videos/*.mkv
+mock_videos/*.mov
+mock_videos/*.flv
+
+# 前端 / Electron 构建产物
+frontend/node_modules/
+frontend/dist/
+frontend/dist-electron/
+frontend/out/
+frontend/release/
+
+# 系统与 IDE 文件
+.DS_Store
+.env
+.env.local
+.vscode/
+.idea/

@@ -1,0 +1,389 @@
+from __future__ import annotations
+
+import contextlib
+import threading
+import time
+from typing import Any, Literal
+
+import av
+
+from cv_stream_base.core.ingest.models import AspectMode, FramePacket, IngestMetrics, StreamState
+from cv_stream_base.core.ingest.transforms import transform_frame
+from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger, sanitize_url
+
+
+class RtspStream:
+    """
+    基于 PyAV（FFmpeg C 绑定）的高性能 RTSP 视频流拉取模块。
+
+    设计亮点：
+      - 链式配置 API（`RtspStream(url).set_fps(12).set_resolution(1280, 720).start()`）。
+      - 后台线程全速消费解码器缓冲，杜绝长时间运行后画面延迟积压。
+      - 懒加载 YUV->BGR 色彩转换：仅对命中目标 FPS 节流窗口的帧做转换，
+        例如 25FPS 降到 12FPS 时可直接节省约 40% 的 CPU 开销。
+      - 单槽位最新帧缓冲：消费端永远拿到当前最新画面。
+      - 内置读流超时、指数退避断连重试，并与三层 LogHub 深度集成。
+    """
+
+    def __init__(
+        self,
+        rtsp_url: str,
+        *,
+        stream_id: str | None = None,
+        name: str | None = None,
+        log_hub: LogHub | None = None,
+    ) -> None:
+        self.rtsp_url = rtsp_url
+        self.stream_id = stream_id or f"stream_{id(self)}"
+        self.name = name or self.stream_id
+        self._log_hub = log_hub
+        self._log: ScopedLogger | None = (
+            log_hub.get_logger("rtsp_ingest", stream_id=self.stream_id) if log_hub else None
+        )
+
+        # 可配置参数
+        self._target_fps: float = 12.0
+        self._width: int | None = None
+        self._height: int | None = None
+        self._aspect_mode: AspectMode = AspectMode.LETTERBOX
+        self._aspect_ratio: tuple[int, int] | None = None
+        self._transport: Literal["tcp", "udp"] = "tcp"
+        self._read_timeout_sec: float = 5.0
+        self._max_retries: int = -1  # -1 表示无限重试
+        self._retry_base_delay: float = 1.0
+        self._retry_max_delay: float = 30.0
+        self._retry_backoff: float = 2.0
+
+        # 运行态与单槽最新帧缓冲
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._slot_cond = threading.Condition()
+        self._latest_packet: FramePacket | None = None
+        self._last_consumed_id: int = 0
+        self._metrics = IngestMetrics(stream_id=self.stream_id)
+
+    # ---- 链式配置方法 ----
+
+    def set_fps(self, fps: float) -> RtspStream:
+        if fps <= 0:
+            raise ValueError("fps must be > 0")
+        self._target_fps = float(fps)
+        return self
+
+    def set_resolution(self, width: int | None, height: int | None) -> RtspStream:
+        self._width = width
+        self._height = height
+        return self
+
+    def set_aspect_mode(self, mode: AspectMode | str) -> RtspStream:
+        self._aspect_mode = AspectMode(mode) if not isinstance(mode, AspectMode) else mode
+        return self
+
+    def set_aspect_ratio(self, w: int, h: int) -> RtspStream:
+        if w <= 0 or h <= 0:
+            raise ValueError("aspect ratio components must be > 0")
+        self._aspect_ratio = (int(w), int(h))
+        return self
+
+    def set_transport(self, transport: Literal["tcp", "udp"]) -> RtspStream:
+        self._transport = transport
+        return self
+
+    def set_read_timeout(self, seconds: float) -> RtspStream:
+        if seconds <= 0:
+            raise ValueError("read timeout must be > 0")
+        self._read_timeout_sec = float(seconds)
+        return self
+
+    def set_reconnect(
+        self,
+        *,
+        max_retries: int = -1,
+        base_delay: float = 1.0,
+        max_delay: float = 30.0,
+        backoff: float = 2.0,
+    ) -> RtspStream:
+        self._max_retries = max_retries
+        self._retry_base_delay = max(0.1, base_delay)
+        self._retry_max_delay = max(self._retry_base_delay, max_delay)
+        self._retry_backoff = max(1.0, backoff)
+        return self
+
+    # ---- 生命周期管理 ----
+
+    def start(self) -> RtspStream:
+        if self._thread is not None and self._thread.is_alive():
+            return self
+        self._stop_event.clear()
+        self._metrics.state = StreamState.CONNECTING
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name=f"rtsp-ingest-{self.stream_id}",
+            daemon=True,
+        )
+        self._thread.start()
+        return self
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop_event.set()
+        with self._slot_cond:
+            self._slot_cond.notify_all()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+        self._metrics.state = StreamState.STOPPED
+        if self._log:
+            self._log.breadcrumb("stopped")
+            self._log.dev_info("RTSP ingest stopped")
+
+    def __enter__(self) -> RtspStream:
+        return self.start()
+
+    def __exit__(self, *_: Any) -> None:
+        self.stop()
+
+    # ---- 消费端取帧接口 ----
+
+    def get_latest_frame(
+        self,
+        *,
+        timeout: float | None = 1.0,
+        only_new: bool = True,
+    ) -> FramePacket | None:
+        """
+        获取当前最新一帧（FramePacket）。
+
+        当 `only_new=True` 时，最多等待 `timeout` 秒以获取比上次更新的新帧，
+        避免算法端对同一帧画面重复推理。
+        """
+        with self._slot_cond:
+            if not only_new:
+                return self._latest_packet
+
+            def _has_new() -> bool:
+                return (
+                    self._latest_packet is not None
+                    and self._latest_packet.frame_id > self._last_consumed_id
+                ) or self._stop_event.is_set()
+
+            if not _has_new():
+                self._slot_cond.wait_for(_has_new, timeout=timeout)
+
+            if self._latest_packet is None:
+                return None
+            if self._latest_packet.frame_id <= self._last_consumed_id:
+                return None
+
+            self._last_consumed_id = self._latest_packet.frame_id
+            return self._latest_packet
+
+    def get_config_summary(self) -> dict[str, Any]:
+        return {
+            "stream_id": self.stream_id,
+            "rtsp_url": sanitize_url(self.rtsp_url),
+            "target_fps": self._target_fps,
+            "width": self._width,
+            "height": self._height,
+            "aspect_mode": self._aspect_mode.value,
+            "aspect_ratio": self._aspect_ratio,
+            "transport": self._transport,
+            "read_timeout_sec": self._read_timeout_sec,
+            "max_retries": self._max_retries,
+        }
+
+    def get_metrics(self) -> dict[str, Any]:
+        data = self._metrics.to_dict()
+        data["config"] = self.get_config_summary()
+        return data
+
+    # ---- 后台拉流与解码主循环 ----
+
+    def _build_av_options(self) -> dict[str, str]:
+        timeout_us = str(int(self._read_timeout_sec * 1_000_000))
+        options: dict[str, str] = {
+            "fflags": "nobuffer",
+            "flags": "low_delay",
+            "rw_timeout": timeout_us,
+        }
+        if self.rtsp_url.lower().startswith("rtsp://"):
+            options["rtsp_transport"] = self._transport
+            options["stimeout"] = timeout_us
+            options["max_delay"] = "500000"
+        return options
+
+    def _run_loop(self) -> None:
+        attempt = 0
+        min_interval = 1.0 / self._target_fps
+        had_connected_once = False
+
+        while not self._stop_event.is_set():
+            self._metrics.state = (
+                StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
+            )
+            if self._log:
+                self._log.breadcrumb("connecting", attempt=attempt, url=self.rtsp_url)
+                self._log.dev_info(
+                    "Opening media stream",
+                    attempt=attempt,
+                    url=self.rtsp_url,
+                    transport=self._transport,
+                )
+
+            container = None
+            try:
+                container = av.open(
+                    self.rtsp_url,
+                    options=self._build_av_options(),
+                    timeout=(self._read_timeout_sec, self._read_timeout_sec),
+                )
+                video_stream = next(
+                    (s for s in container.streams if s.type == "video"),
+                    None,
+                )
+                if video_stream is None:
+                    raise RuntimeError("No video stream found in container")
+
+                video_stream.thread_type = "AUTO"
+                self._metrics.state = StreamState.RUNNING
+                self._metrics.last_error = None
+
+                if self._log:
+                    self._log.breadcrumb("connected", attempt=attempt)
+                    if had_connected_once and attempt > 0:
+                        self._log.biz_info(
+                            f"{self.name} 摄像头已重新连接并恢复画面",
+                            dev_msg="RTSP stream reconnected",
+                            context={"attempt": attempt, "url": self.rtsp_url},
+                        )
+                    else:
+                        self._log.biz_info(
+                            f"{self.name} 摄像头连接成功，开始接收视频流",
+                            dev_msg="RTSP stream connected",
+                            context={"url": self.rtsp_url},
+                        )
+
+                had_connected_once = True
+                attempt = 0
+
+                last_emit_mono = 0.0
+                fps_window_start = time.monotonic()
+                decoded_in_window = 0
+                emitted_in_window = 0
+
+                for frame in container.decode(video_stream):
+                    if self._stop_event.is_set():
+                        break
+
+                    now_mono = time.monotonic()
+                    self._metrics.total_decoded_frames += 1
+                    decoded_in_window += 1
+
+                    # 每秒更新一次滑动窗口 FPS 统计
+                    elapsed = now_mono - fps_window_start
+                    if elapsed >= 1.0:
+                        self._metrics.src_fps = decoded_in_window / elapsed
+                        self._metrics.out_fps = emitted_in_window / elapsed
+                        fps_window_start = now_mono
+                        decoded_in_window = 0
+                        emitted_in_window = 0
+
+                    # 在执行昂贵的 YUV->BGR 转换前先按目标帧率节流，大幅节省 CPU
+                    if last_emit_mono > 0 and (now_mono - last_emit_mono) < min_interval:
+                        continue
+
+                    bgr = frame.to_ndarray(format="bgr24")
+                    orig_h, orig_w = bgr.shape[:2]
+                    processed = transform_frame(
+                        bgr,
+                        width=self._width,
+                        height=self._height,
+                        aspect_mode=self._aspect_mode,
+                        aspect_ratio=self._aspect_ratio,
+                    )
+
+                    last_emit_mono = now_mono
+                    emitted_in_window += 1
+                    self._metrics.total_emitted_frames += 1
+                    self._metrics.last_frame_ts = time.time()
+
+                    packet = FramePacket(
+                        image=processed,
+                        stream_id=self.stream_id,
+                        frame_id=self._metrics.total_emitted_frames,
+                        capture_ts=self._metrics.last_frame_ts,
+                        src_fps=self._metrics.src_fps,
+                        original_size=(orig_w, orig_h),
+                    )
+                    self._publish_slot(packet)
+
+                if self._stop_event.is_set():
+                    break
+
+                # 视频流意外到达结尾（EOF），触发重连逻辑
+                raise EOFError("Stream ended unexpectedly (EOF)")
+
+            except Exception as exc:
+                if self._stop_event.is_set():
+                    break
+
+                attempt += 1
+                self._metrics.reconnect_count += 1
+                self._metrics.last_error = f"{type(exc).__name__}: {exc}"
+                err_code = self._classify_error(exc)
+
+                if self._max_retries >= 0 and attempt > self._max_retries:
+                    self._metrics.state = StreamState.ERROR
+                    if self._log:
+                        self._log.breadcrumb("retry_exhausted", attempts=attempt - 1)
+                        self._log.biz_error(
+                            f"{self.name} 摄像头重连失败且已达最大次数（{self._max_retries}次），已停止拉流",
+                            code=ErrorCode.RTSP_RETRY_EXHAUSTED,
+                            dev_msg=f"RTSP retry exhausted after {self._max_retries} attempts",
+                            context=self.get_config_summary(),
+                            exc=exc,
+                        )
+                    break
+
+                delay = min(
+                    self._retry_max_delay,
+                    self._retry_base_delay * (self._retry_backoff ** (attempt - 1)),
+                )
+                self._metrics.state = StreamState.RECONNECTING
+                if self._log:
+                    self._log.breadcrumb(
+                        "reconnect_scheduled",
+                        attempt=attempt,
+                        delay_sec=round(delay, 2),
+                        error_code=err_code.value,
+                    )
+                    self._log.biz_error(
+                        f"{self.name} 摄像头连接中断，{delay:.1f}秒后进行第{attempt}次重连",
+                        code=err_code,
+                        dev_msg=f"RTSP stream error ({type(exc).__name__}), retrying in {delay:.1f}s",
+                        context={"attempt": attempt, "delay_sec": delay, **self.get_config_summary()},
+                        exc=exc,
+                    )
+
+                self._stop_event.wait(delay)
+            finally:
+                if container is not None:
+                    with contextlib.suppress(Exception):
+                        container.close()
+
+    def _publish_slot(self, packet: FramePacket) -> None:
+        with self._slot_cond:
+            if (
+                self._latest_packet is not None
+                and self._latest_packet.frame_id > self._last_consumed_id
+            ):
+                self._metrics.dropped_frames += 1
+            self._latest_packet = packet
+            self._slot_cond.notify_all()
+
+    @staticmethod
+    def _classify_error(exc: Exception) -> ErrorCode:
+        msg = str(exc).lower()
+        if "timeout" in msg or "timed out" in msg:
+            return ErrorCode.RTSP_READ_TIMEOUT
+        if isinstance(exc, av.error.InvalidDataError):
+            return ErrorCode.RTSP_DECODE_ERROR
+        return ErrorCode.RTSP_CONNECT_FAILED
