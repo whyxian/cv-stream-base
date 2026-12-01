@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import TYPE_CHECKING, Any, Literal, TextIO
 
 from cv_stream_base.config import LoggingConfig
 from cv_stream_base.core.logging.error_codes import ErrorCode, get_error_hint
@@ -30,6 +30,9 @@ from cv_stream_base.core.logging.models import (
     SourceLocation,
 )
 from cv_stream_base.core.logging.sanitizer import sanitize_value
+
+if TYPE_CHECKING:
+    from cv_stream_base.core.storage import AppDatabase
 
 _LEVEL_MAP = {
     "DEBUG": logging.DEBUG,
@@ -102,8 +105,14 @@ class LogHub:
                                源码行号锚点），严重故障时自动生成独立 Incident 快照包。
     """
 
-    def __init__(self, config: LoggingConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: LoggingConfig | None = None,
+        *,
+        db: AppDatabase | None = None,
+    ) -> None:
         self.config = config or LoggingConfig()
+        self._db = db
         self.root_dir = Path(self.config.root_dir)
         self.biz_dir = self.root_dir / "biz"
         self.dev_dir = self.root_dir / "dev"
@@ -583,6 +592,9 @@ class LogHub:
             jsonl_fh = self._get_daily_handle(self.biz_dir / f"{today}.jsonl", today)
             jsonl_fh.write(entry.model_dump_json() + "\n")
 
+        if self._db is not None and self.config.biz.write_sqlite:
+            self._db.insert_biz_log(entry, today)
+
     def _write_ai_event(self, event: AiLogEvent, today: str) -> None:
         ai_fh = self._get_daily_handle(self.ai_dir / f"{today}.jsonl", today)
         ai_fh.write(event.model_dump_json() + "\n")
@@ -612,7 +624,10 @@ class LogHub:
 
     def cleanup_expired_logs(self) -> None:
         now = datetime.now()
-        self._prune_dir(self.biz_dir, now - timedelta(days=self.config.biz.retention_days))
+        biz_cutoff = now - timedelta(days=self.config.biz.retention_days)
+        self._prune_dir(self.biz_dir, biz_cutoff)
+        if self._db is not None and self.config.biz.write_sqlite:
+            self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
         self._prune_dir(self.ai_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.ai_incidents_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.dev_dir, now - timedelta(days=self.config.dev.retention_days))
@@ -717,6 +732,48 @@ class LogHub:
                     continue
                 results.append(entry)
 
+        return results[-limit:]
+
+    def search_biz_logs(
+        self,
+        *,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        stream_id: str | None = None,
+        level: str | None = None,
+        error_code: str | None = None,
+        keyword: str | None = None,
+        limit: int = 500,
+    ) -> list[BizLogEntry]:
+        """跨多天检索 L1 业务日志（开启 SQLite 双写时直查索引，否则回退扫描本地 JSONL）。"""
+        if self._db is not None and self.config.biz.write_sqlite:
+            return self._db.query_biz_logs(
+                start_date=start_date,
+                end_date=end_date,
+                stream_id=stream_id,
+                level=level,
+                error_code=error_code,
+                keyword=keyword,
+                limit=limit,
+            )
+
+        dates = sorted(self.list_biz_log_dates())
+        results: list[BizLogEntry] = []
+        for d in dates:
+            if start_date and d < start_date:
+                continue
+            if end_date and d > end_date:
+                continue
+            day_items = self.query_biz_history(
+                d,
+                stream_id=stream_id,
+                level=level,
+                keyword=keyword,
+                limit=limit,
+            )
+            if error_code:
+                day_items = [e for e in day_items if e.error_code == error_code]
+            results.extend(day_items)
         return results[-limit:]
 
     def get_biz_log_file_path(self, date_str: str) -> Path | None:

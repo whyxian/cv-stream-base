@@ -1,16 +1,112 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from cv_stream_base.config import StreamItemConfig
 
 router = APIRouter(prefix="/api/streams", tags=["streams"])
+
+
+class RtspProbeRequest(BaseModel):
+    rtsp_url: str
+    transport: Literal["tcp", "udp"] = "tcp"
+    timeout_sec: float = Field(default=3.0, ge=0.5, le=15.0)
+
+
+class StreamImportRequest(BaseModel):
+    items: list[StreamItemConfig]
+    replace: bool = False
+
+
+@router.get("/meta")
+def get_streams_meta(request: Request) -> dict[str, Any]:
+    """返回前端动态配置表单所需的元信息（算法适配器 Schema、可用编码器等）。"""
+    manager = request.app.state.pipeline_manager
+    return manager.get_meta()
+
+
+@router.post("/probe")
+def probe_rtsp_stream(payload: RtspProbeRequest, request: Request) -> dict[str, Any]:
+    """探测 RTSP 地址连通性并返回源分辨率、帧率与编码格式。"""
+    manager = request.app.state.pipeline_manager
+    return manager.probe_rtsp(
+        payload.rtsp_url,
+        transport=payload.transport,
+        timeout_sec=payload.timeout_sec,
+    )
+
+
+@router.get("/export")
+def export_streams(
+    request: Request,
+    sanitize_password: bool = Query(default=False, description="是否脱敏 RTSP 密码"),
+) -> dict[str, Any]:
+    """导出全部摄像头全量配置（JSON）。"""
+    manager = request.app.state.pipeline_manager
+    return {"items": manager.export_streams(sanitize_password=sanitize_password)}
+
+
+@router.post("/import")
+def import_streams(payload: StreamImportRequest, request: Request) -> dict[str, Any]:
+    """批量导入多路摄像头配置并热生效。"""
+    manager = request.app.state.pipeline_manager
+    try:
+        return manager.import_streams(payload.items, replace=payload.replace)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("")
 def list_streams(request: Request) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     return {"items": manager.list_streams()}
+
+
+@router.post("")
+def create_stream(payload: StreamItemConfig, request: Request) -> dict[str, Any]:
+    """新增一路摄像头配置并热启动。"""
+    manager = request.app.state.pipeline_manager
+    if manager.get_stream_config(payload.stream_id) is not None:
+        raise HTTPException(status_code=409, detail=f"流 ID 已存在：{payload.stream_id}")
+    try:
+        item = manager.upsert_stream(payload)
+        return {"status": "created", "item": item}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{stream_id}/config")
+def get_stream_config(stream_id: str, request: Request) -> dict[str, Any]:
+    """获取单路摄像头完整可编辑配置（RTSP 密码已脱敏）。"""
+    manager = request.app.state.pipeline_manager
+    cfg = manager.get_stream_config(stream_id, sanitize_password=True)
+    if cfg is None:
+        raise HTTPException(status_code=404, detail=f"未找到视频流：{stream_id}")
+    return cfg.model_dump()
+
+
+@router.put("/{stream_id}")
+def update_stream(stream_id: str, payload: StreamItemConfig, request: Request) -> dict[str, Any]:
+    """全量更新单路摄像头配置并热生效（失败自动回滚）。"""
+    manager = request.app.state.pipeline_manager
+    fixed = payload.model_copy(update={"stream_id": stream_id})
+    try:
+        item = manager.upsert_stream(fixed)
+        return {"status": "updated", "item": item}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/{stream_id}")
+def delete_stream(stream_id: str, request: Request) -> dict[str, Any]:
+    """停止管线并删除该路摄像头配置。"""
+    manager = request.app.state.pipeline_manager
+    if not manager.delete_stream(stream_id):
+        raise HTTPException(status_code=404, detail=f"未找到视频流：{stream_id}")
+    return {"status": "deleted", "stream_id": stream_id}
 
 
 @router.get("/{stream_id}")

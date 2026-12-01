@@ -96,6 +96,31 @@ def query_biz_log_history(
     return {"date": date, "items": [e.model_dump() for e in entries]}
 
 
+@router.get("/search")
+def search_biz_logs(
+    request: Request,
+    start_date: str | None = Query(default=None, description="开始日期 YYYY-MM-DD"),
+    end_date: str | None = Query(default=None, description="结束日期 YYYY-MM-DD"),
+    stream_id: str | None = Query(default=None),
+    level: str | None = Query(default=None),
+    error_code: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=2000),
+) -> dict[str, Any]:
+    """跨多天联合检索现场业务日志（开启 SQLite 双写时毫秒级响应）。"""
+    log_hub: LogHub = request.app.state.log_hub
+    entries = log_hub.search_biz_logs(
+        start_date=start_date,
+        end_date=end_date,
+        stream_id=stream_id,
+        level=level,
+        error_code=error_code,
+        keyword=keyword,
+        limit=limit,
+    )
+    return {"items": [e.model_dump() for e in entries]}
+
+
 @router.get("/download")
 def download_biz_log_file(
     request: Request,

@@ -14,6 +14,11 @@ class BizLogConfig(BaseModel):
     dedup_window_sec: float = 10.0
     memory_buffer_size: int = 200
     write_jsonl: bool = True
+    write_sqlite: bool = True
+
+
+class StorageConfig(BaseModel):
+    db_path: str = "data/cv_stream.db"
 
 
 class DevLogConfig(BaseModel):
@@ -89,6 +94,7 @@ class ServerConfig(BaseModel):
 class AppSettings(BaseModel):
     app_name: str = "cv-stream-base"
     server: ServerConfig = Field(default_factory=ServerConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
     mediamtx: MediaMtxConfig = Field(default_factory=MediaMtxConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     ffmpeg_bin: str = "ffmpeg"

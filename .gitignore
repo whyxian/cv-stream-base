@@ -10,9 +10,14 @@ __pycache__/
 dist/
 build/
 
-# 运行时日志与数据
+# 运行时日志与本地数据库
 logs/
 backend/logs/
+data/
+backend/data/
+*.db
+*.db-wal
+*.db-shm
 
 # Mock 测试视频文件（仅保留 README）
 mock_videos/*.mp4

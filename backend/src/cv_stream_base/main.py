@@ -10,11 +10,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cv_stream_base import __version__
-from cv_stream_base.adapters import BUILTIN_ADAPTERS
+from cv_stream_base.adapters import BUILTIN_ADAPTER_SPECS, BUILTIN_ADAPTERS
 from cv_stream_base.api import logs_router, streams_router
 from cv_stream_base.config import AppSettings, load_settings
 from cv_stream_base.core.logging import LogHub
 from cv_stream_base.core.pipeline import AdapterFactory, PipelineManager
+from cv_stream_base.core.storage import AppDatabase
 
 
 def create_app(
@@ -28,15 +29,23 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        log_hub = LogHub(cfg.logging)
+        db = AppDatabase(cfg.storage.db_path)
+        log_hub = LogHub(cfg.logging, db=db)
         sys_log = log_hub.get_logger("api_server")
-        manager = PipelineManager(cfg, log_hub, adapters)
+        manager = PipelineManager(
+            cfg,
+            log_hub,
+            adapters,
+            db=db,
+            adapter_specs=BUILTIN_ADAPTER_SPECS,
+        )
 
         app.state.settings = cfg
+        app.state.db = db
         app.state.log_hub = log_hub
         app.state.pipeline_manager = manager
 
-        sys_log.biz_info(f"{cfg.app_name} 服务启动完成，共配置 {len(cfg.streams)} 路视频流")
+        sys_log.biz_info(f"{cfg.app_name} 服务启动完成")
         if auto_start_streams:
             manager.start_all()
 
@@ -47,6 +56,7 @@ def create_app(
             manager.stop_all()
             log_hub.flush()
             log_hub.close()
+            db.close()
 
     app = FastAPI(
         title=cfg.app_name,

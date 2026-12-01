@@ -7,7 +7,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from cv_stream_base.adapters import MockImageAlgorithmAdapter, MockJsonAlgorithmAdapter
-from cv_stream_base.config import AppSettings, LoggingConfig
+from cv_stream_base.config import AppSettings, LoggingConfig, StorageConfig
 from cv_stream_base.core.ingest import FramePacket
 from cv_stream_base.core.logging import ErrorCode
 from cv_stream_base.core.pipeline import FrameRenderer
@@ -80,6 +80,7 @@ def test_mock_rtsp_feeders(tmp_path: Path) -> None:
 
 def test_fastapi_endpoints_and_biz_log_download(tmp_path: Path) -> None:
     settings = AppSettings(
+        storage=StorageConfig(db_path=str(tmp_path / "app.db")),
         logging=LoggingConfig(root_dir=str(tmp_path / "logs")),
         streams=[],
     )

@@ -1,106 +1,364 @@
 from __future__ import annotations
 
+import contextlib
+import re
+import threading
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import av
 
 from cv_stream_base.config import AppSettings, StreamItemConfig
-from cv_stream_base.core.logging import ErrorCode, LogHub
+from cv_stream_base.core.ingest import AspectMode, StreamState
+from cv_stream_base.core.logging import ErrorCode, LogHub, sanitize_url
 from cv_stream_base.core.pipeline.models import AlgorithmAdapter
 from cv_stream_base.core.pipeline.runner import StreamPipeline
+from cv_stream_base.core.publish import detect_best_h264_encoder
+
+if TYPE_CHECKING:
+    from cv_stream_base.adapters import AdapterSpec
+    from cv_stream_base.core.storage import AppDatabase
 
 AdapterFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
 
+_MASKED_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)\*\*\*(@.+)$")
+_REAL_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)([^@\s]+)(@.+)$")
+
+
+def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> str:
+    """前端编辑流配置时若未修改脱敏密码（仍为 ***），自动保留原 RTSP 密码。"""
+    if not existing_url:
+        return incoming_url
+    m_in = _MASKED_CRED_RE.match(incoming_url)
+    m_old = _REAL_CRED_RE.match(existing_url)
+    if m_in and m_old and m_in.group(1) == m_old.group(1) and m_in.group(2) == m_old.group(3):
+        return f"{m_old.group(1)}{m_old.group(2)}{m_old.group(3)}"
+    return incoming_url
+
 
 class PipelineManager:
-    """所有摄像头处理管线的统一注册表与生命周期管理器。"""
+    """所有摄像头处理管线的统一注册表、持久化配置与生命周期管理器。"""
 
     def __init__(
         self,
         settings: AppSettings,
         log_hub: LogHub,
         adapter_factories: dict[str, AdapterFactory],
+        *,
+        db: AppDatabase | None = None,
+        adapter_specs: dict[str, AdapterSpec] | None = None,
     ) -> None:
         self._settings = settings
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline_manager")
         self._adapter_factories = dict(adapter_factories)
+        self._adapter_specs = dict(adapter_specs or {})
+        self._db = db
+        self._lock = threading.RLock()
+        self._configs: dict[str, StreamItemConfig] = {}
         self._pipelines: dict[str, StreamPipeline] = {}
 
     def start_all(self) -> None:
-        for item in self._settings.streams:
+        if self._db is not None:
+            seeded = self._db.seed_streams_if_empty(self._settings.streams)
+            if seeded > 0:
+                self._log.dev_info("Seeded initial streams from settings.yaml into SQLite", count=seeded)
+            items = self._db.list_streams()
+        else:
+            items = list(self._settings.streams)
+
+        for item in items:
+            with self._lock:
+                self._configs[item.stream_id] = item
             if not item.enabled:
                 self._log.dev_info("Skipping disabled stream", stream_id=item.stream_id)
                 continue
             self.add_and_start(item)
 
+    def _validate_adapter_params(self, item: StreamItemConfig) -> StreamItemConfig:
+        if item.adapter not in self._adapter_factories:
+            raise ValueError(f"未找到算法适配器：{item.adapter}")
+        spec = self._adapter_specs.get(item.adapter)
+        if spec is not None:
+            validated = spec.params_model.model_validate(item.adapter_params)
+            return item.model_copy(update={"adapter_params": validated.model_dump()})
+        return item
+
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
-        if item.stream_id in self._pipelines:
-            self.stop_stream(item.stream_id)
+        with self._lock:
+            if item.stream_id in self._pipelines:
+                self.stop_stream(item.stream_id)
 
-        factory = self._adapter_factories.get(item.adapter)
-        if factory is None:
-            msg = f"Unknown algorithm adapter: {item.adapter}"
-            self._log.biz_error(
-                f"{item.name} 启动失败：未找到算法适配器 {item.adapter}",
-                code=ErrorCode.PIPE_INIT_ERROR,
-                dev_msg=msg,
-                context={"stream_id": item.stream_id, "adapter": item.adapter},
+            factory = self._adapter_factories.get(item.adapter)
+            if factory is None:
+                msg = f"Unknown algorithm adapter: {item.adapter}"
+                self._log.biz_error(
+                    f"{item.name} 启动失败：未找到算法适配器 {item.adapter}",
+                    code=ErrorCode.PIPE_INIT_ERROR,
+                    dev_msg=msg,
+                    context={"stream_id": item.stream_id, "adapter": item.adapter},
+                )
+                raise KeyError(msg)
+
+            adapter = factory(item.adapter_params)
+            pipeline = StreamPipeline(
+                item,
+                adapter=adapter,
+                mediamtx=self._settings.mediamtx,
+                ffmpeg_bin=self._settings.ffmpeg_bin,
+                log_hub=self._log_hub,
+                heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
             )
-            raise KeyError(msg)
+            self._configs[item.stream_id] = item
+            self._pipelines[item.stream_id] = pipeline
+            pipeline.start()
+            return pipeline
 
-        adapter = factory(item.adapter_params)
-        pipeline = StreamPipeline(
-            item,
-            adapter=adapter,
-            mediamtx=self._settings.mediamtx,
-            ffmpeg_bin=self._settings.ffmpeg_bin,
-            log_hub=self._log_hub,
-            heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
-        )
-        self._pipelines[item.stream_id] = pipeline
-        pipeline.start()
-        return pipeline
+    def upsert_stream(self, item: StreamItemConfig) -> dict[str, Any]:
+        """
+        新增或热更新单路摄像头全量配置（支持失败自动回滚与密码保留）。
+        """
+        with self._lock:
+            old_cfg = self._configs.get(item.stream_id)
+            was_running = (
+                item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
+            )
+
+            # 保留未改动的脱敏密码，并对适配器参数执行 Pydantic 强校验
+            resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
+            candidate = self._validate_adapter_params(item.model_copy(update={"rtsp_url": resolved_url}))
+
+            # 停止旧管线后按新配置热启动，若启动失败则自动回滚至旧配置
+            if item.stream_id in self._pipelines:
+                self.stop_stream(item.stream_id)
+                self._pipelines.pop(item.stream_id, None)
+
+            try:
+                self._configs[candidate.stream_id] = candidate
+                if candidate.enabled:
+                    self.add_and_start(candidate)
+                if self._db is not None:
+                    self._db.upsert_stream(candidate)
+            except Exception:
+                if old_cfg is not None:
+                    self._configs[old_cfg.stream_id] = old_cfg
+                    if old_cfg.enabled and was_running:
+                        with contextlib.suppress(Exception):
+                            self.add_and_start(old_cfg)
+                else:
+                    self._configs.pop(candidate.stream_id, None)
+                raise
+
+            action_zh = "更新" if old_cfg is not None else "新增"
+            self._log.biz_info(
+                f"已{action_zh}摄像头配置：{candidate.name}（{candidate.stream_id}）",
+                dev_msg=f"Stream config upserted: {candidate.stream_id}",
+                context={"stream_id": candidate.stream_id, "enabled": candidate.enabled, "rtsp_url": candidate.rtsp_url},
+            )
+            return self._serialize_summary(candidate.stream_id)
+
+    def delete_stream(self, stream_id: str) -> bool:
+        with self._lock:
+            cfg = self._configs.pop(stream_id, None)
+            pipeline = self._pipelines.pop(stream_id, None)
+            if pipeline is not None:
+                pipeline.stop()
+            deleted_db = self._db.delete_stream(stream_id) if self._db is not None else False
+            existed = cfg is not None or pipeline is not None or deleted_db
+            if existed:
+                name = cfg.name if cfg else stream_id
+                self._log.biz_info(
+                    f"已删除摄像头配置：{name}（{stream_id}）",
+                    dev_msg=f"Stream config deleted: {stream_id}",
+                )
+            return existed
 
     def stop_stream(self, stream_id: str) -> bool:
-        pipeline = self._pipelines.get(stream_id)
-        if pipeline is None:
-            return False
-        pipeline.stop()
-        return True
+        with self._lock:
+            pipeline = self._pipelines.get(stream_id)
+            if pipeline is None:
+                return False
+            pipeline.stop()
+            return True
 
     def restart_stream(self, stream_id: str) -> bool:
-        pipeline = self._pipelines.get(stream_id)
-        if pipeline is None:
-            return False
-        cfg = pipeline.config
-        self.add_and_start(cfg)
-        return True
+        with self._lock:
+            cfg = self._configs.get(stream_id)
+            if cfg is None:
+                return False
+            self.add_and_start(cfg)
+            return True
 
     def stop_all(self) -> None:
-        for stream_id in list(self._pipelines.keys()):
-            self.stop_stream(stream_id)
+        with self._lock:
+            for stream_id in list(self._pipelines.keys()):
+                self.stop_stream(stream_id)
 
     def get_pipeline(self, stream_id: str) -> StreamPipeline | None:
         return self._pipelines.get(stream_id)
 
-    def list_streams(self) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        for pipeline in self._pipelines.values():
+    def get_stream_config(
+        self,
+        stream_id: str,
+        *,
+        sanitize_password: bool = True,
+    ) -> StreamItemConfig | None:
+        cfg = self._configs.get(stream_id)
+        if cfg is None:
+            return None
+        if sanitize_password:
+            return cfg.model_copy(update={"rtsp_url": sanitize_url(cfg.rtsp_url)})
+        return cfg
+
+    def export_streams(self, *, sanitize_password: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [self._configs[sid] for sid in sorted(self._configs.keys())]
+        result: list[dict[str, Any]] = []
+        for cfg in items:
+            data = cfg.model_dump()
+            if sanitize_password:
+                data["rtsp_url"] = sanitize_url(data["rtsp_url"])
+            result.append(data)
+        return result
+
+    def import_streams(
+        self,
+        items: list[StreamItemConfig],
+        *,
+        replace: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if replace:
+                incoming_ids = {item.stream_id for item in items}
+                for existing_id in list(self._configs.keys()):
+                    if existing_id not in incoming_ids:
+                        self.delete_stream(existing_id)
+
+            applied: list[str] = []
+            for item in items:
+                self.upsert_stream(item)
+                applied.append(item.stream_id)
+            return {"imported": len(applied), "stream_ids": applied}
+
+    def probe_rtsp(
+        self,
+        rtsp_url: str,
+        *,
+        transport: str = "tcp",
+        timeout_sec: float = 3.0,
+    ) -> dict[str, Any]:
+        """探测 RTSP 地址连通性并尝试解 1 帧，返回分辨率、帧率与编码信息。"""
+        timeout_us = str(int(max(0.5, timeout_sec) * 1_000_000))
+        options: dict[str, str] = {
+            "fflags": "nobuffer",
+            "flags": "low_delay",
+            "rw_timeout": timeout_us,
+        }
+        if rtsp_url.lower().startswith("rtsp://"):
+            options["rtsp_transport"] = transport
+            options["stimeout"] = timeout_us
+
+        container = None
+        try:
+            container = av.open(rtsp_url, options=options, timeout=(timeout_sec, timeout_sec))
+            video_stream = next((s for s in container.streams if s.type == "video"), None)
+            if video_stream is None:
+                return {"ok": False, "error": "流中未检测到视频轨道"}
+
+            width = int(video_stream.width or 0)
+            height = int(video_stream.height or 0)
+            fps = float(video_stream.average_rate) if video_stream.average_rate else 0.0
+            codec = video_stream.codec_context.name if video_stream.codec_context else "unknown"
+
+            # 尝试解码第一帧以验证流真实可读
+            for frame in container.decode(video_stream):
+                width = width or frame.width
+                height = height or frame.height
+                break
+
+            return {
+                "ok": True,
+                "width": width,
+                "height": height,
+                "fps": round(fps, 2),
+                "codec": codec,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            if container is not None:
+                with contextlib.suppress(Exception):
+                    container.close()
+
+    def get_meta(self) -> dict[str, Any]:
+        """返回前端动态配置表单所需的元信息（适配器 Schema、可用编码器与枚举项）。"""
+        adapters_meta: list[dict[str, Any]] = []
+        for name in sorted(self._adapter_factories.keys()):
+            spec = self._adapter_specs.get(name)
+            if spec is not None:
+                adapters_meta.append(
+                    {
+                        "name": spec.name,
+                        "label": spec.label,
+                        "description": spec.description,
+                        "params_schema": spec.params_model.model_json_schema(),
+                    }
+                )
+            else:
+                adapters_meta.append(
+                    {
+                        "name": name,
+                        "label": name,
+                        "description": "自定义算法适配器",
+                        "params_schema": {"type": "object", "properties": {}},
+                    }
+                )
+
+        best_enc = detect_best_h264_encoder(self._settings.ffmpeg_bin)
+        return {
+            "adapters": adapters_meta,
+            "recommended_encoder": best_enc,
+            "encoders": ["auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"],
+            "aspect_modes": [m.value for m in AspectMode],
+            "transports": ["tcp", "udp"],
+        }
+
+    def _serialize_summary(self, stream_id: str) -> dict[str, Any]:
+        cfg = self._configs[stream_id]
+        pipeline = self._pipelines.get(stream_id)
+        if pipeline is not None:
             metrics = pipeline.get_metrics()
-            ingest_state = metrics["ingest"]["state"]
-            items.append(
-                {
-                    "stream_id": pipeline.stream_id,
-                    "name": pipeline.name,
-                    "adapter": pipeline.config.adapter,
-                    "state": ingest_state,
-                    "running": pipeline.is_running(),
-                    "target_fps": pipeline.config.target_fps,
-                    "src_fps": metrics["ingest"]["src_fps"],
-                    "out_fps": metrics["ingest"]["out_fps"],
-                    "avg_algo_ms": metrics["avg_algo_ms"],
-                    "processed_frames": metrics["processed_frames"],
-                    "play_urls": pipeline.get_play_urls(),
-                }
-            )
-        return items
+            return {
+                "stream_id": pipeline.stream_id,
+                "name": pipeline.name,
+                "rtsp_url": sanitize_url(cfg.rtsp_url),
+                "enabled": cfg.enabled,
+                "adapter": cfg.adapter,
+                "state": metrics["ingest"]["state"],
+                "running": pipeline.is_running(),
+                "target_fps": cfg.target_fps,
+                "src_fps": metrics["ingest"]["src_fps"],
+                "out_fps": metrics["ingest"]["out_fps"],
+                "avg_algo_ms": metrics["avg_algo_ms"],
+                "processed_frames": metrics["processed_frames"],
+                "play_urls": pipeline.get_play_urls(),
+            }
+        return {
+            "stream_id": cfg.stream_id,
+            "name": cfg.name,
+            "rtsp_url": sanitize_url(cfg.rtsp_url),
+            "enabled": cfg.enabled,
+            "adapter": cfg.adapter,
+            "state": StreamState.STOPPED.value,
+            "running": False,
+            "target_fps": cfg.target_fps,
+            "src_fps": 0.0,
+            "out_fps": 0.0,
+            "avg_algo_ms": 0.0,
+            "processed_frames": 0,
+            "play_urls": {},
+        }
+
+    def list_streams(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [self._serialize_summary(sid) for sid in sorted(self._configs.keys())]

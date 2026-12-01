@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Activity, Columns2, LayoutGrid, RefreshCw, Server } from "lucide-react";
+import { Activity, Columns2, LayoutGrid, RefreshCw, Server, Settings2 } from "lucide-react";
 import clsx from "clsx";
-import { BizLogPanel, StreamLogCard, StreamWall } from "./components";
+import { BizLogPanel, StreamLogCard, StreamManagerModal, StreamWall } from "./components";
 import { useBizLogStore } from "./stores/useBizLogStore";
 import { useStreamStore } from "./stores/useStreamStore";
 
@@ -20,6 +20,7 @@ export function App() {
   const disconnectBizLogs = useBizLogStore((s) => s.disconnect);
 
   const [demoMode, setDemoMode] = useState<DemoMode>("control-room");
+  const [configOpen, setConfigOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
   const [cardStreams, setCardStreams] = useState<Array<string | null>>([]);
 
@@ -114,6 +115,14 @@ export function App() {
           </button>
           <button
             type="button"
+            onClick={() => setConfigOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/25"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            摄像头配置
+          </button>
+          <button
+            type="button"
             title="刷新流列表"
             onClick={() => void refreshStreams()}
             className="rounded-lg border border-slate-800 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
@@ -165,6 +174,9 @@ export function App() {
           </div>
         )}
       </main>
+
+      {/* 全量视频流配置弹窗 */}
+      <StreamManagerModal open={configOpen} onClose={() => setConfigOpen(false)} />
     </div>
   );
 }
