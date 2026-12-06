@@ -19,6 +19,7 @@
 ```text
 cv-stream-base/
 ├── docs/
+│   ├── FRONTEND-DESIGN.md          # 前端视觉设计规范（Palantir 工业暗色战术体系）
 │   └── three-tier-logging-spec.md  # 三层日志体系通用规范与跨项目迁移指南
 ├── docker-compose.yml          # 一键起 MediaMTX + 可选 Mock RTSP 服务
 ├── mock_videos/                # 放入现场测试视频，自动转成 RTSP 流

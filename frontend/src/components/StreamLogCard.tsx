@@ -14,7 +14,8 @@ export interface StreamLogCardProps {
 }
 
 /**
- * 开箱即用的工位复合卡片：将单路 StreamPlayer 与其专属 BizLogPanel 组合在一起，支持日志区折叠。
+ * 开箱即用的工位复合卡片（Palantir Gotham 暗色战术风）：
+ * 将单路 StreamPlayer 与其专属 BizLogPanel 组合在一起，支持日志区折叠。
  */
 export function StreamLogCard({
   streamId,
@@ -29,7 +30,7 @@ export function StreamLogCard({
   return (
     <div
       className={clsx(
-        "flex gap-2 rounded-2xl border border-slate-800/90 bg-slate-900/40 p-2",
+        "flex gap-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]/60 p-2",
         orientation === "horizontal" ? "flex-row" : "flex-col",
         className,
       )}
@@ -44,7 +45,7 @@ export function StreamLogCard({
             type="button"
             title={logCollapsed ? "展开专属日志框" : "收起专属日志框"}
             onClick={() => setLogCollapsed((v) => !v)}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
             {logCollapsed ? (
               <PanelBottomOpen className="h-3.5 w-3.5" />
@@ -61,7 +62,7 @@ export function StreamLogCard({
           streamId={streamId ?? undefined}
           title="专属运行日志"
           compact
-          className={orientation === "horizontal" ? "flex-[2] min-w-[260px]" : "h-56"}
+          className={orientation === "horizontal" ? "min-w-[260px] flex-[2]" : "h-56"}
         />
       )}
     </div>

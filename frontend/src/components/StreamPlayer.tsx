@@ -4,7 +4,6 @@ import {
   Maximize2,
   RefreshCw,
   RotateCcw,
-  Video,
   VideoOff,
 } from "lucide-react";
 import clsx from "clsx";
@@ -33,15 +32,15 @@ export interface StreamPlayerProps {
 }
 
 const STATUS_BADGE: Record<PlayerStatus, { label: string; dot: string; text: string }> = {
-  idle: { label: "空闲", dot: "bg-slate-400", text: "text-slate-300" },
-  connecting: { label: "连接中", dot: "bg-amber-400 animate-pulse", text: "text-amber-300" },
-  playing: { label: "实时推流", dot: "bg-emerald-400", text: "text-emerald-300" },
-  reconnecting: { label: "重连中", dot: "bg-amber-500 animate-pulse", text: "text-amber-300" },
-  offline: { label: "离线", dot: "bg-rose-500", text: "text-rose-300" },
+  idle: { label: "IDLE", dot: "bg-[#767676]", text: "text-[#767676]" },
+  connecting: { label: "SYNCING", dot: "bg-[#d4a017] animate-pulse", text: "text-[#d4a017]" },
+  playing: { label: "LIVE", dot: "bg-[#3d8b68]", text: "text-[#aaaaaa]" },
+  reconnecting: { label: "RETRY", dot: "bg-[#d4a017] animate-pulse", text: "text-[#d4a017]" },
+  offline: { label: "OFFLINE", dot: "bg-[#ff4136]", text: "text-[#ff4136]" },
 };
 
 /**
- * 通用单路 WebRTC 播放器积木组件。
+ * 通用单路 WebRTC 播放器积木组件（Palantir Gotham 暗色战术风）。
  * 可独立使用、嵌入 StreamWall 多宫格视频墙，或与日志框组成 StreamLogCard。
  */
 export function StreamPlayer({
@@ -90,28 +89,39 @@ export function StreamPlayer({
       onClick={onFocus}
       onDoubleClick={onDoubleClick}
       className={clsx(
-        "group relative flex flex-col overflow-hidden rounded-xl border bg-slate-900/90 transition-colors",
+        "group relative flex flex-col overflow-hidden rounded-[2px] border bg-[#1e2124] transition-colors",
         isActive
-          ? "border-sky-400/80 ring-2 ring-sky-500/25"
-          : "border-slate-800 hover:border-slate-700",
+          ? "border-white/85"
+          : "border-[#aaaaaa]/25 hover:border-[#aaaaaa]/55",
         className,
       )}
     >
       {/* 顶部控制栏 */}
       <div
         className={clsx(
-          "flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/75 px-3",
+          "flex items-center justify-between gap-2 border-b border-[#aaaaaa]/20 bg-[#1e2124] px-3",
           compact ? "py-1.5" : "py-2",
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Video className="h-4 w-4 shrink-0 text-sky-400" />
+          {/* Palantir 标志性分类圆点指示器 */}
+          <span className={clsx("h-2 w-2 shrink-0 rounded-full", badge.dot)} />
+          <span
+            className={clsx(
+              "plt-mono shrink-0 text-[10px] font-medium tracking-[0.08em]",
+              badge.text,
+            )}
+          >
+            {badge.label}
+          </span>
+          <span className="text-[#767676]">/</span>
+
           {showSelector ? (
             <select
               value={streamId ?? ""}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => onSelectStream?.(e.target.value || null)}
-              className="max-w-[190px] truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs font-medium text-slate-100 outline-none focus:border-sky-500"
+              className="max-w-[180px] truncate rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-xs font-medium text-white outline-none focus:border-white"
             >
               <option value="">-- 未绑定流 --</option>
               {streams.map((item) => (
@@ -121,25 +131,15 @@ export function StreamPlayer({
               ))}
             </select>
           ) : (
-            <span className="truncate text-xs font-semibold text-slate-100">
+            <span className="truncate text-xs font-medium text-white">
               {stream ? stream.name : streamId || "未选择视频流"}
             </span>
           )}
-
-          <span
-            className={clsx(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full bg-slate-800/90 px-2 py-0.5 text-[11px] font-medium",
-              badge.text,
-            )}
-          >
-            <span className={clsx("h-1.5 w-1.5 rounded-full", badge.dot)} />
-            {badge.label}
-          </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
           {stream && (
-            <span className="hidden rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+            <span className="plt-mono hidden border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa] sm:inline">
               {stream.out_fps.toFixed(1)} FPS · {stream.avg_algo_ms.toFixed(0)}ms
             </span>
           )}
@@ -150,7 +150,7 @@ export function StreamPlayer({
             onClick={() =>
               captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)
             }
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
             <Camera className="h-3.5 w-3.5" />
           </button>
@@ -158,7 +158,7 @@ export function StreamPlayer({
             type="button"
             title="重连播放器"
             onClick={reconnect}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -167,7 +167,7 @@ export function StreamPlayer({
               type="button"
               title="重启后端拉流管线"
               onClick={() => void restartBackendStream(stream.stream_id)}
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -176,7 +176,7 @@ export function StreamPlayer({
             type="button"
             title="全屏"
             onClick={handleFullscreen}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
@@ -184,7 +184,7 @@ export function StreamPlayer({
       </div>
 
       {/* 视频画面区域 */}
-      <div className="relative flex flex-1 items-center justify-center bg-black min-h-[180px]">
+      <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-[#0d0f12]">
         <video
           ref={videoRef}
           autoPlay
@@ -198,8 +198,8 @@ export function StreamPlayer({
 
         {status !== "playing" && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
-            <VideoOff className="h-8 w-8 text-slate-500" />
-            <div className="text-xs font-medium text-slate-300">
+            <VideoOff className="h-7 w-7 text-[#767676]" />
+            <div className="text-xs font-medium text-[#aaaaaa]">
               {!stream
                 ? "请从左上角下拉框选择视频流"
                 : status === "connecting"
@@ -207,7 +207,7 @@ export function StreamPlayer({
                   : "画面等待中 / 正在自动重连..."}
             </div>
             {errorText && (
-              <div className="max-w-xs truncate rounded bg-slate-900/90 px-2 py-1 font-mono text-[10px] text-amber-300/90">
+              <div className="plt-mono max-w-xs truncate rounded-[2px] border border-[#ff4136]/40 bg-[#1e2124] px-2 py-1 text-[10px] text-[#ff4136]">
                 {errorText}
               </div>
             )}

@@ -30,9 +30,9 @@ const SECONDARY_1P5_POSITIONS = [
 ] as const;
 
 /**
- * 通用多画面视频墙组件：支持 1x1 / 2x2 / 1+5 / 3x3 布局切换、
- * 单格自由绑流、1+5 模式下点击小画面丝滑 FLIP 动画切为焦点（零 WebRTC 重连）、
- * 双击放大还原以及焦点画面联动。
+ * 通用多画面视频墙组件（Palantir Gotham 暗色战术风）：
+ * 支持 1x1 / 2x2 / 1+5 / 3x3 布局切换、单格自由绑流、
+ * 1+5 模式下点击小画面丝滑 FLIP 动画切为焦点（零 WebRTC 重连）、双击放大还原以及焦点联动。
  */
 export function StreamWall({
   defaultLayout = "2x2",
@@ -184,29 +184,34 @@ export function StreamWall({
 
   return (
     <div className={clsx("flex h-full min-h-0 flex-col gap-2", className)}>
-      {/* 视频墙顶部工具栏 */}
-      <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
-        <div className="flex items-center gap-2 text-xs text-slate-300">
-          <span className="font-semibold text-slate-100">实时视频墙</span>
-          <span className="text-slate-500">·</span>
-          <span>在线配置 {streams.length} 路</span>
+      {/* 视频墙顶部工具栏（Palantir /0.1 十进制章节索引 + 1px 细线框） */}
+      <div className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-3 py-2">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="plt-mono text-[11px] text-[#767676]">/0.1</span>
+          <span className="font-semibold tracking-[0.02em] text-white">实时视频墙</span>
+          <span className="plt-mono border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+            CHANNELS: {streams.length}
+          </span>
           {layout === "1+5" && maximizedSlot === null && (
-            <span className="hidden rounded bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300 md:inline">
-              点击任意小画面可平滑切换为焦点
+            <span className="hidden border-l border-[#aaaaaa]/25 pl-2.5 text-[11px] text-[#aaaaaa] md:inline">
+              点击任意小画面平滑切为焦点
             </span>
           )}
           {maximizedSlot !== null && (
             <button
               type="button"
-              onClick={() => setMaximizedSlot(null)}
-              className="ml-2 rounded bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/30"
+              onClick={() => {
+                snapshotRects();
+                setMaximizedSlot(null);
+              }}
+              className="rounded-[3px] border border-white/60 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-white/20"
             >
-              退出单格放大
+              退出放大
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-slate-950 p-1">
+        <div className="flex items-center gap-0.5 rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
           {LAYOUT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             const active = layout === opt.id && maximizedSlot === null;
@@ -220,10 +225,10 @@ export function StreamWall({
                   setLayout(opt.id);
                 }}
                 className={clsx(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                  "inline-flex items-center gap-1 rounded-[3px] px-2 py-1 text-xs font-medium transition-colors",
                   active
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                    ? "bg-white text-[#1e2124]"
+                    : "text-[#aaaaaa] hover:text-white",
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />

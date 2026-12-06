@@ -38,21 +38,27 @@ export interface BizLogPanelProps {
   className?: string;
 }
 
-const LEVEL_STYLES: Record<BizLogLevel, { badge: string; label: string; border: string }> = {
+const LEVEL_STYLES: Record<
+  BizLogLevel,
+  { dot: string; label: string; text: string; border: string }
+> = {
   INFO: {
-    badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    dot: "bg-[#3d8b68]",
     label: "正常",
-    border: "border-l-emerald-500/60",
+    text: "text-[#aaaaaa]",
+    border: "border-l-[#2b5945]",
   },
   WARNING: {
-    badge: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    dot: "bg-[#d4a017]",
     label: "提醒",
-    border: "border-l-amber-500/80",
+    text: "text-[#d4a017]",
+    border: "border-l-[#d4a017]",
   },
   ERROR: {
-    badge: "bg-rose-500/15 text-rose-300 border-rose-500/40",
+    dot: "bg-[#ff4136]",
     label: "异常",
-    border: "border-l-rose-500",
+    text: "text-[#ff4136]",
+    border: "border-l-[#ff4136]",
   },
 };
 
@@ -63,7 +69,7 @@ function formatTime(iso: string): string {
 }
 
 /**
- * 通用现场业务日志展示框，同时覆盖两种常见形态：
+ * 通用现场业务日志展示框（Palantir Gotham 暗色战术风），同时覆盖两种常见形态：
  *   1) 单流专属日志框（`mode="fixed"`）
  *   2) 全局可切换 / 跟随画面焦点的日志框（`mode="switchable"`）
  * 内置近 15 天历史复盘弹窗与一键导出 `.log` 文件供 IT 排查。
@@ -173,33 +179,34 @@ export function BizLogPanel({
   return (
     <div
       className={clsx(
-        "relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/90",
+        "relative flex min-h-0 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]",
         className,
       )}
     >
       {/* 日志框标题与操作栏 */}
       <div
         className={clsx(
-          "flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/75 px-3",
+          "flex flex-wrap items-center justify-between gap-2 border-b border-[#aaaaaa]/20 bg-[#1e2124] px-3",
           compact ? "py-1.5" : "py-2",
         )}
       >
         <div className="flex items-center gap-2">
+          {!compact && <span className="plt-mono text-[11px] text-[#767676]">/0.2</span>}
           <span
             className={clsx(
               "h-2 w-2 rounded-full",
               sseStatus === "connected"
-                ? "bg-emerald-400"
+                ? "bg-[#3d8b68]"
                 : sseStatus === "connecting"
-                  ? "bg-amber-400 animate-pulse"
-                  : "bg-rose-500",
+                  ? "bg-[#d4a017] animate-pulse"
+                  : "bg-[#ff4136]",
             )}
             title={`实时日志通道：${sseStatus}`}
           />
-          <span className="text-xs font-semibold text-slate-100">
+          <span className="text-xs font-semibold tracking-[0.02em] text-white">
             {title || (mode === "fixed" ? "运行日志" : "现场业务运行日志")}
           </span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+          <span className="plt-mono border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
             {filteredEntries.length}
           </span>
         </div>
@@ -217,7 +224,7 @@ export function BizLogPanel({
                     setSelectedStream(e.target.value);
                   }
                 }}
-                className="max-w-[140px] rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 outline-none focus:border-sky-500"
+                className="max-w-[140px] rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[11px] text-white outline-none focus:border-white"
               >
                 <option value="all">全部视频流</option>
                 <option value="__follow__">跟随选中画面</option>
@@ -232,10 +239,10 @@ export function BizLogPanel({
                 title="切换跟随当前焦点画面"
                 onClick={() => setFollowFocus((v) => !v)}
                 className={clsx(
-                  "rounded p-1 transition-colors",
+                  "rounded-[3px] p-1 transition-colors",
                   followFocus
-                    ? "bg-sky-500/20 text-sky-300"
-                    : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                    ? "bg-white text-[#1e2124]"
+                    : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
                 )}
               >
                 <Link2 className="h-3.5 w-3.5" />
@@ -248,10 +255,10 @@ export function BizLogPanel({
             title={paused ? "恢复自动滚屏" : "暂停自动滚屏"}
             onClick={() => setPaused((p) => !p)}
             className={clsx(
-              "rounded p-1",
+              "rounded-[3px] p-1",
               paused
-                ? "bg-amber-500/20 text-amber-300"
-                : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                ? "bg-[#d4a017]/20 text-[#d4a017]"
+                : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
             )}
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
@@ -260,7 +267,7 @@ export function BizLogPanel({
             type="button"
             title="近15天历史复盘与导出"
             onClick={() => setHistoryOpen(true)}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
             <History className="h-3.5 w-3.5" />
           </button>
@@ -268,7 +275,7 @@ export function BizLogPanel({
             type="button"
             title="清空当前显示"
             onClick={() => clearLogs(effectiveStreamId ?? undefined)}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#ff4136]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -277,42 +284,42 @@ export function BizLogPanel({
 
       {/* 级别筛选与关键词搜索栏 */}
       {!compact && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/70 bg-slate-900/60 px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[#aaaaaa]/20 bg-[#141619] px-3 py-1.5">
           {(["ALL", "INFO", "WARNING", "ERROR"] as const).map((lvl) => (
             <button
               key={lvl}
               type="button"
               onClick={() => setLevelFilter(lvl)}
               className={clsx(
-                "rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+                "rounded-[3px] px-2 py-0.5 text-[11px] font-medium transition-colors",
                 levelFilter === lvl
-                  ? "bg-sky-600 text-white"
-                  : "bg-slate-800/80 text-slate-400 hover:text-slate-200",
+                  ? "bg-white text-[#1e2124]"
+                  : "border border-[#aaaaaa]/20 bg-[#1e2124] text-[#aaaaaa] hover:text-white",
               )}
             >
               {lvl === "ALL" ? "全部" : LEVEL_STYLES[lvl].label}
             </button>
           ))}
 
-          <div className="relative ml-auto flex-1 min-w-[120px] max-w-[200px]">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500" />
+          <div className="relative ml-auto min-w-[120px] max-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#767676]" />
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜关键词 / 错误码..."
-              className="w-full rounded border border-slate-700/80 bg-slate-950 py-0.5 pl-6 pr-2 text-[11px] text-slate-200 placeholder:text-slate-500 outline-none focus:border-sky-500"
+              className="plt-mono w-full rounded-[3px] border border-[#aaaaaa]/25 bg-[#1e2124] py-0.5 pl-6 pr-2 text-[11px] text-white placeholder:text-[#767676] outline-none focus:border-white"
             />
           </div>
         </div>
       )}
 
-      {/* 实时日志列表 */}
+      {/* 实时日志列表（Palantir feed-row 1px 细线分隔风格） */}
       <div
         ref={scrollRef}
-        className="flex-1 space-y-1.5 overflow-y-auto p-2.5 text-xs"
+        className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs"
       >
         {filteredEntries.length === 0 ? (
-          <div className="flex h-full min-h-[100px] items-center justify-center text-slate-500">
+          <div className="flex h-full min-h-[100px] items-center justify-center text-[#767676]">
             暂无运行日志，等待系统推送...
           </div>
         ) : (
@@ -322,25 +329,21 @@ export function BizLogPanel({
               <div
                 key={entry.id}
                 className={clsx(
-                  "rounded-lg border border-slate-800/80 border-l-2 bg-slate-950/75 px-2.5 py-2",
+                  "border-l-2 px-3 py-2 transition-colors hover:bg-[#1e2124]/80",
                   style.border,
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[10px] text-slate-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="plt-mono text-[10px] text-[#767676]">
                       {formatTime(entry.ts)}
                     </span>
-                    <span
-                      className={clsx(
-                        "rounded border px-1.5 py-0 text-[10px] font-medium",
-                        style.badge,
-                      )}
-                    >
-                      {style.label}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium">
+                      <span className={clsx("h-1.5 w-1.5 rounded-full", style.dot)} />
+                      <span className={style.text}>{style.label}</span>
                     </span>
                     {mode === "switchable" && (entry.stream_name || entry.stream_id) && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0 text-[10px] text-sky-300">
+                      <span className="plt-mono border border-[#aaaaaa]/20 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa]">
                         {entry.stream_name || entry.stream_id}
                       </span>
                     )}
@@ -349,11 +352,11 @@ export function BizLogPanel({
                         type="button"
                         onClick={() => handleCopyError(entry)}
                         title="复制错误码发给 IT"
-                        className="inline-flex items-center gap-1 rounded bg-rose-950/80 px-1.5 py-0 font-mono text-[10px] font-semibold text-rose-300 hover:bg-rose-900"
+                        className="plt-mono inline-flex items-center gap-1 rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
                       >
                         {entry.error_code}
                         {copiedId === entry.id ? (
-                          <Check className="h-2.5 w-2.5 text-emerald-300" />
+                          <Check className="h-2.5 w-2.5 text-[#3d8b68]" />
                         ) : (
                           <Copy className="h-2.5 w-2.5" />
                         )}
@@ -361,15 +364,15 @@ export function BizLogPanel({
                     )}
                   </div>
                   {entry.repeat_count > 1 && (
-                    <span className="rounded bg-slate-800 px-1.5 font-mono text-[10px] text-amber-300">
+                    <span className="plt-mono border border-[#aaaaaa]/20 bg-[#1e2124] px-1.5 text-[10px] text-[#d4a017]">
                       ×{entry.repeat_count}
                     </span>
                   )}
                 </div>
 
-                <p className="mt-1 leading-relaxed text-slate-200">{entry.message}</p>
+                <p className="mt-1 leading-relaxed text-white/90">{entry.message}</p>
                 {entry.hint && (
-                  <p className="mt-0.5 text-[11px] text-slate-400">
+                  <p className="mt-0.5 text-[11px] text-[#767676]">
                     排查建议：{entry.hint}
                   </p>
                 )}
@@ -379,32 +382,33 @@ export function BizLogPanel({
         )}
       </div>
 
-      {/* 近 15 天历史日志复盘弹窗 */}
+      {/* 近 15 天历史日志复盘弹窗（零毛玻璃、硬朗 2px 边框） */}
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+            <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-4 py-3">
               <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-sky-400" />
-                <span className="text-sm font-semibold text-slate-100">
-                  现场日志历史复盘（自动保留近 15 天）
+                <span className="plt-mono text-[11px] text-[#767676]">/0.2.1</span>
+                <History className="h-4 w-4 text-[#aaaaaa]" />
+                <span className="text-sm font-semibold text-white">
+                  现场日志历史复盘（保留近 15 天）
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setHistoryOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-950/60 px-4 py-2.5">
-              <span className="text-xs text-slate-400">选择日期：</span>
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#aaaaaa]/20 bg-[#141619] px-4 py-2.5">
+              <span className="text-xs text-[#aaaaaa]">选择日期：</span>
               <select
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="plt-mono rounded-[3px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2 py-1 text-xs text-white outline-none focus:border-white"
               >
                 {dates.length === 0 ? (
                   <option value="">暂无历史文件</option>
@@ -421,44 +425,41 @@ export function BizLogPanel({
                 <a
                   href={buildBizLogDownloadUrl(apiBaseUrl, selectedDate)}
                   download={`biz-log-${selectedDate}.log`}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  导出当天完整 .log 给 IT
+                  导出当天 .log 给 IT
                 </a>
               )}
             </div>
 
-            <div className="flex-1 space-y-1.5 overflow-y-auto p-4 text-xs">
+            <div className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs">
               {historyLoading ? (
-                <div className="py-12 text-center text-slate-400">正在加载历史日志...</div>
+                <div className="py-12 text-center text-[#aaaaaa]">正在加载历史日志...</div>
               ) : historyEntries.length === 0 ? (
-                <div className="py-12 text-center text-slate-500">该条件下无历史日志记录</div>
+                <div className="py-12 text-center text-[#767676]">该条件下无历史日志记录</div>
               ) : (
                 historyEntries.map((entry) => {
                   const style = LEVEL_STYLES[entry.level];
                   return (
                     <div
                       key={entry.id}
-                      className={clsx(
-                        "rounded-lg border border-slate-800 border-l-2 bg-slate-950/80 px-3 py-2",
-                        style.border,
-                      )}
+                      className={clsx("border-l-2 px-4 py-2.5", style.border)}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] text-slate-400">{entry.ts}</span>
-                        <span className={clsx("rounded border px-1.5 text-[10px]", style.badge)}>
-                          {style.label}
+                        <span className="plt-mono text-[11px] text-[#767676]">{entry.ts}</span>
+                        <span className={clsx("text-[10px] font-medium", style.text)}>
+                          ● {style.label}
                         </span>
                         {entry.error_code && (
-                          <span className="font-mono text-[11px] text-rose-300">
+                          <span className="plt-mono text-[11px] font-semibold text-[#ff4136]">
                             {entry.error_code}
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-slate-200">{entry.message}</p>
+                      <p className="mt-1 text-white/90">{entry.message}</p>
                       {entry.hint && (
-                        <p className="mt-0.5 text-[11px] text-slate-400">排查建议：{entry.hint}</p>
+                        <p className="mt-0.5 text-[11px] text-[#767676]">排查建议：{entry.hint}</p>
                       )}
                     </div>
                   );

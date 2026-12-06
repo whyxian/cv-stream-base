@@ -70,7 +70,7 @@ function createDefaultDraft(index: number): StreamItemConfig {
 }
 
 /**
- * 全量视频流配置管理弹窗：
+ * 全量视频流配置管理弹窗（Palantir Gotham 暗色战术风）：
  * 支持摄像头增删改查、RTSP 连通性探测、4 分组参数表单、动态算法参数 Schema 表单及批量导入导出。
  */
 export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
@@ -247,21 +247,22 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+      <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
         {/* 弹窗顶栏 */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3">
-          <div className="flex items-center gap-2">
-            <Settings2 className="h-4 w-4 text-sky-400" />
-            <span className="text-sm font-semibold text-slate-100">
-              视频流全量配置中心（热更新持久化至 SQLite）
+        <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="plt-mono text-[11px] text-[#767676]">/0.3</span>
+            <Settings2 className="h-4 w-4 text-[#aaaaaa]" />
+            <span className="text-sm font-semibold text-white">
+              视频流全量配置中心（SQLite 热持久化）
             </span>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void handleExport()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
             >
               <Download className="h-3.5 w-3.5" />
               导出 JSON
@@ -269,7 +270,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
             >
               <Upload className="h-3.5 w-3.5" />
               导入 JSON
@@ -284,7 +285,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -294,15 +295,15 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
         {/* 主体左右两栏 */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧已配置流列表 */}
-          <aside className="flex w-60 shrink-0 flex-col border-r border-slate-800 bg-slate-950/60 p-3">
+          <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
             <button
               type="button"
               onClick={() => setSelectedId("__new__")}
               className={clsx(
-                "mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors",
+                "mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] px-3 py-2 text-xs font-semibold transition-colors",
                 isCreating
-                  ? "bg-sky-600 text-white"
-                  : "border border-dashed border-slate-700 text-sky-300 hover:border-sky-500 hover:bg-sky-500/10",
+                  ? "bg-white text-[#1e2124]"
+                  : "border border-dashed border-[#aaaaaa]/40 text-white hover:border-white hover:bg-white/5",
               )}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -318,29 +319,29 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     type="button"
                     onClick={() => setSelectedId(item.stream_id)}
                     className={clsx(
-                      "w-full rounded-lg border px-3 py-2 text-left transition-colors",
+                      "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
                       active
-                        ? "border-sky-500/80 bg-sky-500/15"
-                        : "border-slate-800 bg-slate-900/70 hover:border-slate-700",
+                        ? "border-white bg-[#1e2124]"
+                        : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-slate-100">
+                      <span className="truncate text-xs font-medium text-white">
                         {item.name}
                       </span>
                       <span
                         className={clsx(
                           "h-2 w-2 shrink-0 rounded-full",
                           item.state === "RUNNING"
-                            ? "bg-emerald-400"
+                            ? "bg-[#3d8b68]"
                             : item.enabled === false
-                              ? "bg-slate-500"
-                              : "bg-amber-400",
+                              ? "bg-[#767676]"
+                              : "bg-[#d4a017]",
                         )}
                       />
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
-                      {item.stream_id} · {item.adapter}
+                    <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                      {item.stream_id} / {item.adapter}
                     </div>
                   </button>
                 );
@@ -351,13 +352,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
           {/* 右侧 4-Tab 表单区 */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* Tab 切换栏 */}
-            <div className="flex items-center gap-1 border-b border-slate-800 bg-slate-950/40 px-5 py-2">
+            <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-5 py-2">
               {(
                 [
-                  { id: "ingest", label: "1. 基础与拉流" },
-                  { id: "reconnect", label: "2. 断连重试" },
-                  { id: "publish", label: "3. 推流与编码" },
-                  { id: "adapter", label: "4. 算法与业务参数" },
+                  { id: "ingest", label: "/01 基础与拉流" },
+                  { id: "reconnect", label: "/02 断连重试" },
+                  { id: "publish", label: "/03 推流与编码" },
+                  { id: "adapter", label: "/04 算法与业务参数" },
                 ] as const
               ).map((tab) => (
                 <button
@@ -365,10 +366,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={clsx(
-                    "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                    "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
                     activeTab === tab.id
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                      ? "bg-white text-[#1e2124]"
+                      : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
                   )}
                 >
                   {tab.label}
@@ -379,7 +380,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             {/* 表单滚动区 */}
             <div className="flex-1 overflow-y-auto p-5 text-xs">
               {loadingConfig ? (
-                <div className="flex h-full items-center justify-center text-slate-400">
+                <div className="flex h-full items-center justify-center text-[#aaaaaa]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   正在加载流配置...
                 </div>
@@ -390,7 +391,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     <>
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             流 ID（唯一标识）
                           </label>
                           <input
@@ -400,36 +401,36 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               setDraft({ ...draft, stream_id: e.target.value.trim() })
                             }
                             placeholder="例如 cam_03"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500 disabled:opacity-60"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white disabled:opacity-50"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             摄像头显示名称
                           </label>
                           <input
                             value={draft.name}
                             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                             placeholder="例如 3号工位-包装工序"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                            className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       </div>
 
                       <div className="space-y-1">
-                        <label className="block font-medium text-slate-200">RTSP 视频流地址</label>
+                        <label className="block font-medium text-[#aaaaaa]">RTSP 视频流地址</label>
                         <div className="flex gap-2">
                           <input
                             value={draft.rtsp_url}
                             onChange={(e) => setDraft({ ...draft, rtsp_url: e.target.value })}
                             placeholder="rtsp://admin:password@192.168.1.10:554/stream1"
-                            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono flex-1 rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                           <button
                             type="button"
                             disabled={probing || !draft.rtsp_url}
                             onClick={() => void handleProbe()}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-[#aaaaaa]/45 bg-transparent px-3 py-1.5 font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-50"
                           >
                             {probing ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -442,21 +443,21 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                         {probeResult && (
                           <div
                             className={clsx(
-                              "mt-1.5 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]",
+                              "plt-mono mt-1.5 flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1.5 text-[11px]",
                               probeResult.ok
-                                ? "border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
-                                : "border-rose-500/40 bg-rose-950/50 text-rose-300",
+                                ? "border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
+                                : "border-[#ff4136]/50 bg-[#ff4136]/15 text-[#ff857e]",
                             )}
                           >
                             {probeResult.ok ? (
                               <>
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3d8b68]" />
                                 连接成功：{probeResult.width}×{probeResult.height} @{" "}
                                 {probeResult.fps} FPS（编码：{probeResult.codec}）
                               </>
                             ) : (
                               <>
-                                <XCircle className="h-3.5 w-3.5 shrink-0" />
+                                <XCircle className="h-3.5 w-3.5 shrink-0 text-[#ff4136]" />
                                 连接失败：{probeResult.error}
                               </>
                             )}
@@ -466,7 +467,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             目标采样帧率（FPS）
                           </label>
                           <input
@@ -477,11 +478,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, target_fps: Number(e.target.value) || 12 })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">传输协议</label>
+                          <label className="block font-medium text-[#aaaaaa]">传输协议</label>
                           <select
                             value={draft.transport}
                             onChange={(e) =>
@@ -490,14 +491,14 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 transport: e.target.value as "tcp" | "udp",
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                            className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           >
                             <option value="tcp">TCP（推荐，防花屏）</option>
                             <option value="udp">UDP</option>
                           </select>
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             读流超时（秒）
                           </label>
                           <input
@@ -512,21 +513,21 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 read_timeout_sec: Number(e.target.value) || 5,
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       </div>
 
-                      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                      <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-3">
                         <div className="flex items-center justify-between">
-                          <span className="font-medium text-slate-200">目标分辨率与比例</span>
+                          <span className="font-medium text-white">目标分辨率与比例</span>
                           <div className="flex gap-1">
                             {RESOLUTION_PRESETS.map((p) => (
                               <button
                                 key={p.label}
                                 type="button"
                                 onClick={() => setDraft({ ...draft, width: p.w, height: p.h })}
-                                className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                                className="plt-mono rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-2 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
                               >
                                 {p.label}
                               </button>
@@ -544,7 +545,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               })
                             }
                             placeholder="宽（如 1280）"
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           />
                           <input
                             type="number"
@@ -556,7 +557,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               })
                             }
                             placeholder="高（如 720）"
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           />
                           <select
                             value={draft.aspect_mode}
@@ -566,7 +567,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 aspect_mode: e.target.value as StreamItemConfig["aspect_mode"],
                               })
                             }
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-sky-500"
+                            className="rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           >
                             <option value="letterbox">letterbox（等比补黑边）</option>
                             <option value="keep">keep（等比不补边）</option>
@@ -576,10 +577,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                         </div>
                       </div>
 
-                      <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5">
+                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-slate-200">启用该路视频流</div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="font-medium text-white">启用该路视频流</div>
+                          <div className="text-[11px] text-[#767676]">
                             关闭后仅保存配置不占用拉流与编码资源
                           </div>
                         </div>
@@ -587,7 +588,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           type="checkbox"
                           checked={draft.enabled}
                           onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                          className="h-4 w-4 accent-sky-500"
+                          className="h-4 w-4 accent-[#2b5945]"
                         />
                       </label>
                     </>
@@ -596,10 +597,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   {/* Tab 2: 断连重试 */}
                   {activeTab === "reconnect" && (
                     <div className="space-y-4">
-                      <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5">
+                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-slate-200">断连无限重试（推荐）</div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="font-medium text-white">断连无限重试（推荐）</div>
+                          <div className="text-[11px] text-[#767676]">
                             工业现场相机断网或重启后持续按指数退避重连，直到恢复
                           </div>
                         </div>
@@ -615,13 +616,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               },
                             })
                           }
-                          className="h-4 w-4 accent-sky-500"
+                          className="h-4 w-4 accent-[#2b5945]"
                         />
                       </label>
 
                       {draft.reconnect.max_retries >= 0 && (
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">最大重试次数</label>
+                          <label className="block font-medium text-[#aaaaaa]">最大重试次数</label>
                           <input
                             type="number"
                             min={0}
@@ -635,14 +636,14 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 },
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       )}
 
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             初始重试间隔（秒）
                           </label>
                           <input
@@ -659,11 +660,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 },
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             最大重试间隔（秒）
                           </label>
                           <input
@@ -679,11 +680,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 },
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">指数退避倍数</label>
+                          <label className="block font-medium text-[#aaaaaa]">指数退避倍数</label>
                           <input
                             type="number"
                             min={1}
@@ -698,7 +699,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 },
                               })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       </div>
@@ -708,10 +709,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   {/* Tab 3: 推流与编码 */}
                   {activeTab === "publish" && (
                     <div className="space-y-4">
-                      <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5">
+                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-slate-200">开启 MediaMTX 实时推流</div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="font-medium text-white">开启 MediaMTX 实时推流</div>
+                          <div className="text-[11px] text-[#767676]">
                             关闭后仅在后端跑算法和业务日志，不向前端推送实时画面
                           </div>
                         </div>
@@ -721,13 +722,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           onChange={(e) =>
                             setDraft({ ...draft, publish_enabled: e.target.checked })
                           }
-                          className="h-4 w-4 accent-sky-500"
+                          className="h-4 w-4 accent-[#2b5945]"
                         />
                       </label>
 
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">推流帧率（FPS）</label>
+                          <label className="block font-medium text-[#aaaaaa]">推流帧率（FPS）</label>
                           <input
                             type="number"
                             min={1}
@@ -736,11 +737,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, publish_fps: Number(e.target.value) || 12 })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">推流宽度（偶数）</label>
+                          <label className="block font-medium text-[#aaaaaa]">推流宽度（偶数）</label>
                           <input
                             type="number"
                             step={2}
@@ -748,11 +749,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, publish_width: Number(e.target.value) || 1280 })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">推流高度（偶数）</label>
+                          <label className="block font-medium text-[#aaaaaa]">推流高度（偶数）</label>
                           <input
                             type="number"
                             step={2}
@@ -760,29 +761,29 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, publish_height: Number(e.target.value) || 720 })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">目标码率</label>
+                          <label className="block font-medium text-[#aaaaaa]">目标码率</label>
                           <input
                             value={draft.publish_bitrate}
                             onChange={(e) =>
                               setDraft({ ...draft, publish_bitrate: e.target.value })
                             }
                             placeholder="例如 1.5M / 2M / 4M"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-slate-200">
+                          <label className="block font-medium text-[#aaaaaa]">
                             H.264 编码器
                             {meta?.recommended_encoder && (
-                              <span className="ml-2 font-normal text-emerald-400">
-                                （本机探测推荐：{meta.recommended_encoder}）
+                              <span className="plt-mono ml-2 font-normal text-[#3d8b68]">
+                                （探测推荐：{meta.recommended_encoder}）
                               </span>
                             )}
                           </label>
@@ -791,7 +792,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, publish_encoder: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-sky-500"
+                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           >
                             {(meta?.encoders ?? ["auto", "libx264", "h264_nvenc"]).map((enc) => (
                               <option key={enc} value={enc}>
@@ -808,7 +809,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   {activeTab === "adapter" && (
                     <div className="space-y-4">
                       <div className="space-y-1">
-                        <label className="block font-medium text-slate-200">算法适配器</label>
+                        <label className="block font-medium text-[#aaaaaa]">算法适配器</label>
                         <select
                           value={draft.adapter}
                           onChange={(e) =>
@@ -818,7 +819,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               adapter_params: {},
                             })
                           }
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-sky-500"
+                          className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
                         >
                           {(meta?.adapters ?? []).map((adp) => (
                             <option key={adp.name} value={adp.name}>
@@ -827,14 +828,14 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           ))}
                         </select>
                         {currentAdapterMeta?.description && (
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-[11px] text-[#767676]">
                             {currentAdapterMeta.description}
                           </p>
                         )}
                       </div>
 
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-4">
-                        <div className="mb-3 text-xs font-semibold text-slate-200">
+                      <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+                        <div className="mb-3 text-xs font-semibold text-white">
                           适配器专属参数（由后端 Schema 自动生成）
                         </div>
                         <DynamicParamsForm
@@ -850,13 +851,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             </div>
 
             {/* 底部操作条 */}
-            <div className="flex items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/70 px-5 py-3">
+            <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-5 py-3">
               <div className="min-w-0 flex-1 text-xs">
                 {feedback && (
                   <span
                     className={clsx(
                       "truncate",
-                      feedback.type === "ok" ? "text-emerald-300" : "text-rose-400",
+                      feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
                     )}
                   >
                     {feedback.text}
@@ -870,7 +871,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     type="button"
                     disabled={saving}
                     onClick={() => void handleDelete()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-900/50 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     删除
@@ -880,7 +881,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   type="button"
                   disabled={saving || !draft.stream_id || !draft.rtsp_url}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
                 >
                   {saving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

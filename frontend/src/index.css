@@ -1,8 +1,38 @@
 @import "tailwindcss";
 
+/* Palantir Gotham 暗色战术设计令牌（参见 docs/FRONTEND-DESIGN.md） */
+:root {
+  --plt-floor: #141619;
+  --plt-surface: #1e2124;
+  --plt-surface-soft: #1e1f2b;
+  --plt-surface-elevated: #25292e;
+  --plt-accent: #2b5945;
+  --plt-accent-bright: #3d8b68;
+  --plt-ink-on-dark: #ffffff;
+  --plt-silver: #aaaaaa;
+  --plt-graphite: #767676;
+  --plt-hairline: rgba(170, 170, 170, 0.22);
+  --plt-hairline-strong: rgba(170, 170, 170, 0.45);
+  --plt-error: #ff4136;
+  --plt-warning: #d4a017;
+}
+
 @layer base {
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", sans-serif;
+    background-color: var(--plt-floor);
+    color: var(--plt-ink-on-dark);
+  }
+
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(51 65 85) transparent;
+    scrollbar-color: #3a3f45 transparent;
   }
+}
+
+/* 等宽遥测数字（开启斜杠零 zero 与等宽数字 tnum，呼应 Palantir 遥测排版规范） */
+.plt-mono {
+  font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+  font-feature-settings: "zero" 1, "tnum" 1;
 }

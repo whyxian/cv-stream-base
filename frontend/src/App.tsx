@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Columns2, LayoutGrid, RefreshCw, Server, Settings2 } from "lucide-react";
+import { Columns2, LayoutGrid, RefreshCw, Server, Settings2 } from "lucide-react";
 import clsx from "clsx";
 import { BizLogPanel, StreamLogCard, StreamManagerModal, StreamWall } from "./components";
 import { useBizLogStore } from "./stores/useBizLogStore";
@@ -49,74 +49,75 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      {/* 顶部导航栏 */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400">
-            <Activity className="h-4 w-4" />
+    <div className="flex h-screen flex-col bg-[#141619] text-white">
+      {/* 顶部导航栏（Palantir nav-bar-dark 规范：#1e2124 + 1px 细线底边） */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 bg-[#1e2124] px-5 py-2.5">
+        <div className="flex items-center gap-3">
+          {/* 品牌几何标识：森林绿 #2b5945 圆点 + 精密线框 */}
+          <div className="flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#aaaaaa]/35 bg-[#141619]">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#2b5945] ring-1 ring-[#3d8b68]" />
           </div>
-          <div>
-            <h1 className="text-sm font-bold tracking-tight text-slate-100">
-              CV Stream Base · 视觉流基座
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-sm font-semibold tracking-[-0.01em] text-white">
+              CV STREAM BASE
             </h1>
-            <p className="text-[11px] text-slate-400">
-              通用 WebRTC 监控组件 + 三层日志实时联动演示
-            </p>
+            <span className="plt-mono text-[10px] tracking-[0.08em] text-[#767676] uppercase">
+              / 视觉流基座控制台
+            </span>
           </div>
         </div>
 
         {/* 演示视图切换：展示如何用同一套通用组件拼出不同现场布局 */}
-        <div className="flex items-center gap-1 rounded-lg bg-slate-950 p-1">
+        <div className="flex items-center rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
           <button
             type="button"
             onClick={() => setDemoMode("control-room")}
             className={clsx(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 text-xs font-medium transition-colors",
               demoMode === "control-room"
-                ? "bg-sky-600 text-white"
-                : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                ? "bg-white text-[#1e2124]"
+                : "text-[#aaaaaa] hover:text-white",
             )}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            中控大屏（视频墙 + 联动日志）
+            中控大屏
           </button>
           <button
             type="button"
             onClick={() => setDemoMode("workstation-cards")}
             className={clsx(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 text-xs font-medium transition-colors",
               demoMode === "workstation-cards"
-                ? "bg-sky-600 text-white"
-                : "text-slate-400 hover:bg-slate-800 hover:text-slate-100",
+                ? "bg-white text-[#1e2124]"
+                : "text-[#aaaaaa] hover:text-white",
             )}
           >
             <Columns2 className="h-3.5 w-3.5" />
-            工位独立卡片（每路自带日志）
+            工位卡片
           </button>
         </div>
 
-        {/* 后端服务地址快捷配置 */}
-        <form onSubmit={handleSaveApiUrl} className="flex items-center gap-1.5">
+        {/* 后端服务地址快捷配置与摄像头配置入口 */}
+        <form onSubmit={handleSaveApiUrl} className="flex items-center gap-2">
           <div className="relative">
-            <Server className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <Server className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#767676]" />
             <input
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="http://127.0.0.1:8000"
-              className="w-48 rounded-lg border border-slate-700 bg-slate-950 py-1 pl-7 pr-2 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+              placeholder="同源 /api 或 http://IP:8000"
+              className="plt-mono w-48 rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] py-1 pl-8 pr-2 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
             />
           </div>
           <button
             type="submit"
-            className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            className="rounded-[4px] border border-[#aaaaaa]/40 bg-transparent px-2.5 py-1 text-xs font-medium text-white transition-colors hover:border-white hover:bg-white/10"
           >
             连接
           </button>
           <button
             type="button"
             onClick={() => setConfigOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/25"
+            className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6]"
           >
             <Settings2 className="h-3.5 w-3.5" />
             摄像头配置
@@ -125,7 +126,7 @@ export function App() {
             type="button"
             title="刷新流列表"
             onClick={() => void refreshStreams()}
-            className="rounded-lg border border-slate-800 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-[4px] border border-[#aaaaaa]/30 p-1.5 text-[#aaaaaa] transition-colors hover:border-white hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -133,8 +134,9 @@ export function App() {
       </header>
 
       {error && (
-        <div className="border-b border-rose-500/30 bg-rose-950/50 px-4 py-1.5 text-xs text-rose-200">
-          后端服务连接异常（{apiBaseUrl}）：{error} — 请确认 `cv-stream-server` 已启动。
+        <div className="border-b border-[#ff4136]/50 bg-[#ff4136]/15 px-5 py-1.5 text-xs text-[#ff857e]">
+          <span className="plt-mono mr-2 font-semibold text-[#ff4136]">[CONNECTION_ERR]</span>
+          后端服务连接异常（{apiBaseUrl || "同源 /api"}）：{error}
         </div>
       )}
 

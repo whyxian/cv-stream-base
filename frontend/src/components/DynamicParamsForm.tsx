@@ -12,7 +12,7 @@ export interface DynamicParamsFormProps {
 }
 
 /**
- * 基于后端 JSON Schema 自动渲染算法适配器专属参数表单。
+ * 基于后端 JSON Schema 自动渲染算法适配器专属参数表单（Palantir 战术暗色规范）。
  * 新项目在后端新增 Pydantic 参数类后，前端无需改代码即可自动获得对应输入控件。
  */
 export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsFormProps) {
@@ -23,7 +23,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
   if (keys.length === 0) {
     return (
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-slate-300">
+        <label className="block text-xs font-medium text-[#aaaaaa]">
           自定义算法参数（JSON）
         </label>
         <textarea
@@ -38,9 +38,9 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
               setRawJsonError("JSON 格式无效，请检查括号与引号");
             }
           }}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
         />
-        {rawJsonError && <p className="text-[11px] text-rose-400">{rawJsonError}</p>}
+        {rawJsonError && <p className="text-[11px] text-[#ff4136]">{rawJsonError}</p>}
       </div>
     );
   }
@@ -60,19 +60,19 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           return (
             <label
               key={key}
-              className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2"
+              className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2"
             >
               <div>
-                <div className="text-xs font-medium text-slate-200">{label}</div>
+                <div className="text-xs font-medium text-white">{label}</div>
                 {prop.description && (
-                  <div className="text-[11px] text-slate-400">{prop.description}</div>
+                  <div className="text-[11px] text-[#767676]">{prop.description}</div>
                 )}
               </div>
               <input
                 type="checkbox"
                 checked={Boolean(current)}
                 onChange={(e) => updateField(key, e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-[#2b5945]"
               />
             </label>
           );
@@ -81,11 +81,11 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.enum && prop.enum.length > 0) {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-slate-200">{label}</label>
+              <label className="block text-xs font-medium text-white">{label}</label>
               <select
                 value={String(current ?? "")}
                 onChange={(e) => updateField(key, e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
               >
                 {prop.enum.map((opt) => (
                   <option key={String(opt)} value={String(opt)}>
@@ -94,7 +94,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                 ))}
               </select>
               {prop.description && (
-                <p className="text-[11px] text-slate-400">{prop.description}</p>
+                <p className="text-[11px] text-[#767676]">{prop.description}</p>
               )}
             </div>
           );
@@ -103,7 +103,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.type === "integer" || prop.type === "number") {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-slate-200">{label}</label>
+              <label className="block text-xs font-medium text-white">{label}</label>
               <input
                 type="number"
                 step={prop.type === "integer" ? 1 : 0.1}
@@ -119,10 +119,10 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                     updateField(key, num);
                   }
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
               />
               {prop.description && (
-                <p className="text-[11px] text-slate-400">{prop.description}</p>
+                <p className="text-[11px] text-[#767676]">{prop.description}</p>
               )}
             </div>
           );
@@ -131,7 +131,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.type === "array" || prop.type === "object") {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-slate-200">
+              <label className="block text-xs font-medium text-white">
                 {label}（JSON）
               </label>
               <textarea
@@ -144,10 +144,10 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                     // 失焦时若 JSON 不合法则保持原值
                   }
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2 text-xs text-white outline-none focus:border-white"
               />
               {prop.description && (
-                <p className="text-[11px] text-slate-400">{prop.description}</p>
+                <p className="text-[11px] text-[#767676]">{prop.description}</p>
               )}
             </div>
           );
@@ -155,15 +155,15 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
 
         return (
           <div key={key} className="space-y-1">
-            <label className="block text-xs font-medium text-slate-200">{label}</label>
+            <label className="block text-xs font-medium text-white">{label}</label>
             <input
               type="text"
               value={String(current ?? "")}
               onChange={(e) => updateField(key, e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+              className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
             />
             {prop.description && (
-              <p className="text-[11px] text-slate-400">{prop.description}</p>
+              <p className="text-[11px] text-[#767676]">{prop.description}</p>
             )}
           </div>
         );
