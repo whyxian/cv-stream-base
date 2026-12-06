@@ -1,26 +1,31 @@
-const { app, BrowserWindow, session } = require("electron");
+const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("node:path");
 
-function setupMediaMtxHeaderFix() {
-  // 打包后的 Electron 通过 file:// 加载页面，Chromium 发起 HTTP/WHEP POST 时会附带
-  // Origin: null 与 Sec-Fetch-Site: cross-site，会被新版 MediaMTX 拦截返回 HTTP 403。
-  // 在桌面端主进程侧剥离这两个浏览器跨站头，兼容任意局域网 MediaMTX 网关。
-  session.defaultSession.webRequest.onBeforeSendHeaders(
-    { urls: ["http://*/*", "https://*/*"] },
-    (details, callback) => {
-      const headers = { ...details.requestHeaders };
-      const originKey = Object.keys(headers).find((k) => k.toLowerCase() === "origin");
-      if (originKey && (headers[originKey] === "null" || headers[originKey].startsWith("file://"))) {
-        delete headers[originKey];
-        for (const k of Object.keys(headers)) {
-          if (k.toLowerCase().startsWith("sec-fetch-")) {
-            delete headers[k];
-          }
-        }
-      }
-      callback({ requestHeaders: headers });
-    },
-  );
+function registerWhepIpc() {
+  // 通过 Electron 主进程（Node 环境）代发 WHEP SDP 握手请求，
+  // 彻底避开 file:// 渲染进程自带的 Sec-Fetch-Site: cross-site 触发 MediaMTX 403 拦截。
+  ipcMain.handle("whep:post", async (_event, { url, sdp }) => {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/sdp" },
+      body: sdp,
+    });
+    const text = await res.text();
+    return {
+      ok: res.ok,
+      status: res.status,
+      location: res.headers.get("location"),
+      sdp: text,
+    };
+  });
+
+  ipcMain.handle("whep:delete", async (_event, { url }) => {
+    try {
+      await fetch(url, { method: "DELETE" });
+    } catch {
+      // 忽略关闭会话时的网络异常
+    }
+  });
 }
 
 function createWindow() {
@@ -47,7 +52,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  setupMediaMtxHeaderFix();
+  registerWhepIpc();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
