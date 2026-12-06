@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Grid2x2, Grid3x3, LayoutPanelLeft, Square } from "lucide-react";
 import clsx from "clsx";
 import { useStreamStore } from "../stores/useStreamStore";
@@ -20,9 +20,19 @@ const LAYOUT_OPTIONS: Array<{ id: WallLayout; label: string; slots: number; icon
   { id: "3x3", label: "9宫格", slots: 9, icon: Grid3x3 },
 ];
 
+// 1+5 布局中，除左上 2x2 焦点大格外的其余 5 个周边小格显式网格坐标
+const SECONDARY_1P5_POSITIONS = [
+  "col-start-3 row-start-1",
+  "col-start-3 row-start-2",
+  "col-start-1 row-start-3",
+  "col-start-2 row-start-3",
+  "col-start-3 row-start-3",
+] as const;
+
 /**
  * 通用多画面视频墙组件：支持 1x1 / 2x2 / 1+5 / 3x3 布局切换、
- * 单格自由绑流、双击放大还原以及焦点画面联动。
+ * 单格自由绑流、1+5 模式下点击小画面丝滑 FLIP 动画切为焦点（零 WebRTC 重连）、
+ * 双击放大还原以及焦点画面联动。
  */
 export function StreamWall({
   defaultLayout = "2x2",
@@ -34,7 +44,12 @@ export function StreamWall({
   const streams = useStreamStore((s) => s.streams);
   const [layout, setLayout] = useState<WallLayout>(defaultLayout);
   const [maximizedSlot, setMaximizedSlot] = useState<number | null>(null);
+  const [heroSlot, setHeroSlot] = useState<number>(0);
   const [slotBindings, setSlotBindings] = useState<Array<string | null>>([]);
+
+  // FLIP 动画所需：记录每个槽位容器 DOM 及其切换前的坐标尺寸
+  const cellRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const prevRectsRef = useRef<Map<number, DOMRect> | null>(null);
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
@@ -49,7 +64,91 @@ export function StreamWall({
       });
       return next;
     });
+    setHeroSlot((cur) => (cur >= slotCount ? 0 : cur));
   }, [slotCount, streams]);
+
+  // 执行 FLIP 平滑过渡动画（不卸载重建 StreamPlayer，WebRTC 画面不断流）
+  useLayoutEffect(() => {
+    const prevRects = prevRectsRef.current;
+    if (!prevRects) return;
+    prevRectsRef.current = null;
+
+    const cleanups: Array<() => void> = [];
+
+    cellRefs.current.forEach((el, idx) => {
+      const prev = prevRects.get(idx);
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      if (next.width === 0 || next.height === 0) return;
+
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+      const sx = prev.width / next.width;
+      const sy = prev.height / next.height;
+
+      if (
+        Math.abs(dx) < 1 &&
+        Math.abs(dy) < 1 &&
+        Math.abs(sx - 1) < 0.01 &&
+        Math.abs(sy - 1) < 0.01
+      ) {
+        return;
+      }
+
+      el.style.transformOrigin = "top left";
+      el.style.transition = "none";
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      el.style.zIndex = idx === heroSlot ? "20" : "10";
+      el.style.willChange = "transform";
+
+      // 强制浏览器读取布局，确保起始帧生效
+      void el.offsetWidth;
+
+      const rafId = window.requestAnimationFrame(() => {
+        el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
+        el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
+      });
+
+      const resetStyle = () => {
+        el.style.transition = "";
+        el.style.transform = "";
+        el.style.transformOrigin = "";
+        el.style.zIndex = "";
+        el.style.willChange = "";
+      };
+
+      const onEnd = (e: TransitionEvent) => {
+        if (e.propertyName === "transform") {
+          resetStyle();
+          el.removeEventListener("transitionend", onEnd);
+        }
+      };
+      el.addEventListener("transitionend", onEnd);
+      const timer = window.setTimeout(() => {
+        resetStyle();
+        el.removeEventListener("transitionend", onEnd);
+      }, 420);
+
+      cleanups.push(() => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timer);
+        el.removeEventListener("transitionend", onEnd);
+        resetStyle();
+      });
+    });
+
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [heroSlot, layout, maximizedSlot]);
+
+  const snapshotRects = () => {
+    const rects = new Map<number, DOMRect>();
+    cellRefs.current.forEach((el, idx) => {
+      rects.set(idx, el.getBoundingClientRect());
+    });
+    prevRectsRef.current = rects;
+  };
 
   const handleAssignSlot = (slotIdx: number, nextStreamId: string | null) => {
     setSlotBindings((prev) => {
@@ -62,14 +161,26 @@ export function StreamWall({
     }
   };
 
+  const handleFocusCell = (idx: number, boundStreamId: string | null) => {
+    onActiveStreamChange?.(boundStreamId);
+    // 1+5 模式下点击任意非焦点小画面，触发 FLIP 过渡并自动切为焦点大画面
+    if (layout === "1+5" && maximizedSlot === null && idx !== heroSlot) {
+      snapshotRects();
+      setHeroSlot(idx);
+    }
+  };
+
   const gridClass =
     maximizedSlot !== null || layout === "1x1"
       ? "grid-cols-1 grid-rows-1"
       : layout === "2x2"
         ? "grid-cols-2 grid-rows-2"
-        : layout === "3x3"
-          ? "grid-cols-3 grid-rows-3"
-          : "grid-cols-3 grid-rows-3";
+        : "grid-cols-3 grid-rows-3";
+
+  // 计算 1+5 模式下每个非焦点格子的显式网格位置
+  const secondaryOrder = slotBindings
+    .map((_, idx) => idx)
+    .filter((idx) => idx !== heroSlot);
 
   return (
     <div className={clsx("flex h-full min-h-0 flex-col gap-2", className)}>
@@ -79,6 +190,11 @@ export function StreamWall({
           <span className="font-semibold text-slate-100">实时视频墙</span>
           <span className="text-slate-500">·</span>
           <span>在线配置 {streams.length} 路</span>
+          {layout === "1+5" && maximizedSlot === null && (
+            <span className="hidden rounded bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300 md:inline">
+              点击任意小画面可平滑切换为焦点
+            </span>
+          )}
           {maximizedSlot !== null && (
             <button
               type="button"
@@ -99,6 +215,7 @@ export function StreamWall({
                 key={opt.id}
                 type="button"
                 onClick={() => {
+                  snapshotRects();
                   setMaximizedSlot(null);
                   setLayout(opt.id);
                 }}
@@ -118,27 +235,59 @@ export function StreamWall({
       </div>
 
       {/* 多画面网格区域 */}
-      <div className={clsx("grid min-h-0 flex-1 gap-2", gridClass)}>
+      <div className={clsx("relative grid min-h-0 flex-1 gap-2", gridClass)}>
         {slotBindings.map((boundStreamId, idx) => {
           if (maximizedSlot !== null && maximizedSlot !== idx) {
             return null;
           }
-          const isPrimaryHero = layout === "1+5" && maximizedSlot === null && idx === 0;
+
+          let placementClass = "";
+          const is1p5 = layout === "1+5" && maximizedSlot === null;
+          const isPrimaryHero = is1p5 && idx === heroSlot;
+          if (is1p5) {
+            if (isPrimaryHero) {
+              placementClass = "col-start-1 col-span-2 row-start-1 row-span-2";
+            } else {
+              const secIdx = secondaryOrder.indexOf(idx);
+              placementClass = SECONDARY_1P5_POSITIONS[secIdx] ?? "";
+            }
+          }
+
           return (
-            <StreamPlayer
+            <div
               key={idx}
-              streamId={boundStreamId}
-              showSelector
-              onSelectStream={(id) => handleAssignSlot(idx, id)}
-              isActive={Boolean(boundStreamId && boundStreamId === activeStreamId)}
-              onFocus={() => onActiveStreamChange?.(boundStreamId)}
-              onDoubleClick={() =>
-                setMaximizedSlot((cur) => (cur === idx ? null : idx))
-              }
-              overlay={renderCellOverlay?.(boundStreamId)}
-              compact={layout === "3x3"}
-              className={clsx(isPrimaryHero && "col-span-2 row-span-2")}
-            />
+              ref={(node) => {
+                if (node) {
+                  cellRefs.current.set(idx, node);
+                } else {
+                  cellRefs.current.delete(idx);
+                }
+              }}
+              className={clsx(
+                "min-h-0 min-w-0",
+                is1p5 && !isPrimaryHero && "cursor-pointer",
+                placementClass,
+              )}
+            >
+              <StreamPlayer
+                streamId={boundStreamId}
+                showSelector
+                onSelectStream={(id) => handleAssignSlot(idx, id)}
+                isActive={
+                  is1p5
+                    ? isPrimaryHero
+                    : Boolean(boundStreamId && boundStreamId === activeStreamId)
+                }
+                onFocus={() => handleFocusCell(idx, boundStreamId)}
+                onDoubleClick={() => {
+                  snapshotRects();
+                  setMaximizedSlot((cur) => (cur === idx ? null : idx));
+                }}
+                overlay={renderCellOverlay?.(boundStreamId)}
+                compact={layout === "3x3" || (is1p5 && !isPrimaryHero)}
+                className="h-full w-full"
+              />
+            </div>
           );
         })}
       </div>
