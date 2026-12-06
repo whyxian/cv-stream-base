@@ -1,4 +1,5 @@
 services:
+  # 1. MediaMTX 流媒体网关（负责 RTSP 接收与 WebRTC/HLS 多终端分发）
   mediamtx:
     image: bluenviron/mediamtx:latest
     container_name: cv-mediamtx
@@ -12,6 +13,43 @@ services:
     volumes:
       - ./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro
 
+  # 2. Python 后端核心服务（RTSP 拉流 + 算法管线 + FFmpeg 推流 + 三层日志 + SQLite）
+  backend:
+    build:
+      context: .
+      dockerfile: infra/backend/Dockerfile
+    container_name: cv-backend
+    restart: unless-stopped
+    depends_on:
+      - mediamtx
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    environment:
+      # 容器内推流直连 mediamtx 服务名；返回给浏览器/Electron 的播放地址使用宿主机 IP（默认 127.0.0.1）
+      - CV_MEDIAMTX_RTSP_PUBLISH_BASE=rtsp://mediamtx:8554
+      - CV_MEDIAMTX_WEBRTC_PUBLIC_BASE=http://${PUBLIC_HOST:-127.0.0.1}:8889
+      - CV_MEDIAMTX_HLS_PUBLIC_BASE=http://${PUBLIC_HOST:-127.0.0.1}:8888
+      - CV_MEDIAMTX_RTSP_PUBLIC_BASE=rtsp://${PUBLIC_HOST:-127.0.0.1}:8554
+      - CV_STORAGE_DB_PATH=/app/data/cv_stream.db
+      - CV_LOG_ROOT_DIR=/app/logs
+    volumes:
+      - ./backend/config/settings.yaml:/app/config/settings.yaml:ro
+      - ./backend/data:/app/data
+      - ./backend/logs:/app/logs
+
+  # 3. 前端 Web 服务（Nginx 托管，局域网任意浏览器直连；同时支持 Electron 桌面客户端连接）
+  frontend:
+    build:
+      context: .
+      dockerfile: infra/frontend/Dockerfile
+    container_name: cv-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-5173}:80"
+
+  # 4. 可选 Mock RTSP 测试源（将 mock_videos/ 下的视频循环转为 RTSP 流，加 --profile mock 启用）
   mock-rtsp:
     build:
       context: .

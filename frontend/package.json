@@ -36,12 +36,16 @@
   "build": {
     "appId": "com.cvstreambase.desktop",
     "productName": "CV Stream Base",
+    "directories": {
+      "output": "release"
+    },
     "files": [
       "dist/**/*",
       "electron/**/*"
     ],
     "mac": {
-      "target": ["dmg"]
+      "target": ["dmg"],
+      "identity": null
     },
     "win": {
       "target": ["nsis"]

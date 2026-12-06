@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import shutil
 import subprocess
 import threading
 import time
@@ -10,6 +9,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from cv_stream_base.core.publish import resolve_ffmpeg_binary
 
 VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".mkv", ".mov", ".flv", ".ts", ".m4v"})
 
@@ -90,8 +91,10 @@ class VideoFileRtspFeeder:
         return cmd
 
     def start(self) -> None:
-        if shutil.which(self._ffmpeg_bin) is None:
+        resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
+        if resolved is None:
             raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+        self._ffmpeg_bin = resolved
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -211,8 +214,10 @@ class SyntheticRtspFeeder:
         return np.ascontiguousarray(frame)
 
     def start(self) -> None:
-        if shutil.which(self._ffmpeg_bin) is None:
+        resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
+        if resolved is None:
             raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+        self._ffmpeg_bin = resolved
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run_loop,

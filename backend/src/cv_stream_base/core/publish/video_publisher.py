@@ -17,17 +17,38 @@ _HW_ENCODER_CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_videotoolbox")
 _DETECTED_ENCODER_CACHE: dict[str, str] = {}
 
 
+def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
+    """
+    解析可用的 FFmpeg 可执行文件路径：
+      1. 优先使用系统 PATH（或显式传入路径）中的 ffmpeg；
+      2. 若宿主机未安装，自动回退到 imageio-ffmpeg 内置的静态 ffmpeg 二进制文件。
+    """
+    found = shutil.which(ffmpeg_bin)
+    if found:
+        return found
+    if ffmpeg_bin == "ffmpeg":
+        try:
+            import imageio_ffmpeg
+
+            bundled = imageio_ffmpeg.get_ffmpeg_exe()
+            if bundled:
+                return bundled
+        except Exception:
+            pass
+    return None
+
+
 def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     """自动探测当前主机可用的最佳 H.264 编码器（优先硬编，不可用时回退 libx264）。"""
-    if ffmpeg_bin in _DETECTED_ENCODER_CACHE:
-        return _DETECTED_ENCODER_CACHE[ffmpeg_bin]
-
-    if shutil.which(ffmpeg_bin) is None:
+    resolved = resolve_ffmpeg_binary(ffmpeg_bin)
+    if resolved is None:
         return "libx264"
+    if resolved in _DETECTED_ENCODER_CACHE:
+        return _DETECTED_ENCODER_CACHE[resolved]
 
     try:
         proc = subprocess.run(
-            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            [resolved, "-hide_banner", "-encoders"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -39,7 +60,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
                 # 冒烟测试：确认该硬件编码器在当前宿主机上确实能够正常初始化
                 test = subprocess.run(
                     [
-                        ffmpeg_bin,
+                        resolved,
                         "-hide_banner",
                         "-loglevel",
                         "error",
@@ -60,12 +81,12 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
                     check=False,
                 )
                 if test.returncode == 0:
-                    _DETECTED_ENCODER_CACHE[ffmpeg_bin] = enc
+                    _DETECTED_ENCODER_CACHE[resolved] = enc
                     return enc
     except Exception:
         pass
 
-    _DETECTED_ENCODER_CACHE[ffmpeg_bin] = "libx264"
+    _DETECTED_ENCODER_CACHE[resolved] = "libx264"
     return "libx264"
 
 
@@ -195,7 +216,8 @@ class VideoPublisher:
         if self._worker_thread is not None and self._worker_thread.is_alive():
             return self
 
-        if shutil.which(self._ffmpeg_bin) is None:
+        resolved_ffmpeg = resolve_ffmpeg_binary(self._ffmpeg_bin)
+        if resolved_ffmpeg is None:
             self._metrics.last_error = f"FFmpeg binary not found: {self._ffmpeg_bin}"
             if self._log:
                 self._log.biz_error(
@@ -206,6 +228,7 @@ class VideoPublisher:
                 )
             return self
 
+        self._ffmpeg_bin = resolved_ffmpeg
         self._stop_event.clear()
         self._metrics.encoder = (
             detect_best_h264_encoder(self._ffmpeg_bin)

@@ -47,16 +47,39 @@ cv-stream-base/
 
 ---
 
-## 快速启动（本地全链路联调）
+## 快速启动
 
-### 1. 启动流媒体网关 MediaMTX（以及可选 Mock RTSP）
+### 方式 A：全栈 Docker 一键部署（推荐，Web 端 + 桌面端均可直连）
+
+```bash
+# 1. 生产全栈启动（MediaMTX + Python 后端 + Nginx Web 前端）
+#    若部署在局域网工控机上，设置 PUBLIC_HOST=<服务器局域网IP> 即可让局域网所有浏览器/Electron 播放 WebRTC
+PUBLIC_HOST=127.0.0.1 docker compose up -d --build
+
+# 2. 带 Mock RTSP 测试流一键启动（自动扫描 mock_videos/，空目录生成 2 路合成测试流）
+PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
+
+# 如本机 8000 端口被占用，可通过环境变量自定义端口：
+BACKEND_PORT=8001 WEB_PORT=5173 docker compose --profile mock up -d --build
+```
+
+启动后：
+- **Web 浏览器**：直接打开 `http://<服务器IP>:5173`（Nginx 自动反代 `/api` 与 SSE 实时日志，免配置 IP）
+- **Electron 桌面客户端**：打开打包好的客户端，填入 `http://<服务器IP>:8000` 即可连接
+- **数据持久化**：三层日志保存在宿主机 `backend/logs/`，SQLite 数据库保存在 `backend/data/cv_stream.db`
+
+---
+
+### 方式 B：本地开发联调（前后端热重载）
+
+#### 1. 启动流媒体网关 MediaMTX（以及可选 Mock RTSP）
 
 ```bash
 # 仅启动 MediaMTX 网关（已有真实摄像头时）
 docker compose up -d mediamtx
 
 # 同时启动 MediaMTX + Mock RTSP（会自动扫描 mock_videos/，空目录则生成 2 路合成 RTSP 流）
-docker compose --profile mock up -d
+docker compose --profile mock up -d mediamtx mock-rtsp
 ```
 
 也可以本机命令行运行 Mock RTSP（需本机安装 `ffmpeg`）：

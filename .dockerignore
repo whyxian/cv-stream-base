@@ -1,0 +1,24 @@
+.git
+.gitignore
+.DS_Store
+
+# 忽略本地虚拟环境与构建产物，避免拖慢 Docker 构建上下文传输
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/logs
+backend/data
+**/__pycache__
+
+frontend/node_modules
+frontend/dist
+frontend/release
+frontend/out
+
+logs
+data
+mock_videos/*.mp4
+mock_videos/*.avi
+mock_videos/*.mkv
+mock_videos/*.mov
+mock_videos/*.flv

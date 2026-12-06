@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -123,4 +124,24 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
     with path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
 
-    return AppSettings.model_validate(raw)
+    settings = AppSettings.model_validate(raw)
+
+    # 支持通过环境变量覆盖容器部署相关的地址与路径（无需修改 settings.yaml）
+    if v := os.getenv("CV_MEDIAMTX_RTSP_PUBLISH_BASE"):
+        settings.mediamtx.rtsp_publish_base = v
+        # 容器内若默认配置指向宿主机 127.0.0.1:8554 的 Mock 流，自动改写为容器内网关地址
+        for s in settings.streams:
+            if s.rtsp_url.startswith("rtsp://127.0.0.1:8554/"):
+                s.rtsp_url = s.rtsp_url.replace("rtsp://127.0.0.1:8554", v.rstrip("/"), 1)
+    if v := os.getenv("CV_MEDIAMTX_WEBRTC_PUBLIC_BASE"):
+        settings.mediamtx.webrtc_public_base = v
+    if v := os.getenv("CV_MEDIAMTX_HLS_PUBLIC_BASE"):
+        settings.mediamtx.hls_public_base = v
+    if v := os.getenv("CV_MEDIAMTX_RTSP_PUBLIC_BASE"):
+        settings.mediamtx.rtsp_public_base = v
+    if v := os.getenv("CV_STORAGE_DB_PATH"):
+        settings.storage.db_path = v
+    if v := os.getenv("CV_LOG_ROOT_DIR"):
+        settings.logging.root_dir = v
+
+    return settings

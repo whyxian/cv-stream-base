@@ -7,8 +7,13 @@ import type {
   StreamSummary,
 } from "../types";
 
+// Docker Web 模式默认同源相对路径（由 Nginx 反代 /api）；Electron 桌面端（file://）默认连本机 8000
 export const DEFAULT_API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+  import.meta.env.VITE_API_BASE_URL !== undefined
+    ? import.meta.env.VITE_API_BASE_URL
+    : typeof window !== "undefined" && window.location.protocol.startsWith("http") && !import.meta.env.DEV
+      ? ""
+      : "http://127.0.0.1:8000";
 
 function normalizeBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
