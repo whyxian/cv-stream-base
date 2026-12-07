@@ -25,6 +25,7 @@ export function StreamLogCard({
   defaultLogCollapsed = false,
   className,
 }: StreamLogCardProps) {
+  // 1) 控制专属日志区的展开/收起状态，兼顾单工位盯屏与多卡同屏时的可视面积
   const [logCollapsed, setLogCollapsed] = useState(defaultLogCollapsed);
 
   return (
@@ -35,6 +36,7 @@ export function StreamLogCard({
         className,
       )}
     >
+      {/* 2) 复用通用 StreamPlayer，通过 headerExtra 插槽注入日志折叠开关，不侵入播放器内部逻辑 */}
       <StreamPlayer
         streamId={streamId}
         showSelector={showSelector}
@@ -56,6 +58,7 @@ export function StreamLogCard({
         }
       />
 
+      {/* 3) 绑定同一 streamId 的 fixed 模式紧凑日志框，与上方/左侧画面形成一对一工位联动 */}
       {!logCollapsed && (
         <BizLogPanel
           mode="fixed"

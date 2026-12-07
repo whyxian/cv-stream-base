@@ -58,8 +58,10 @@ def _safe_filename_part(value: str | None) -> str:
 
 
 def _capture_caller_location(skip_frames: int = 2) -> SourceLocation | None:
+    """回溯调用栈捕获业务调用方的源码文件、函数与行号，作为 AI 排障锚点。"""
     frame = inspect.currentframe()
     try:
+        # 1) 跳过日志框架内部封装帧（通常为当前函数 + ScopedLogger 包装层）
         cur = frame
         for _ in range(skip_frames):
             if cur is None:
@@ -73,6 +75,7 @@ def _capture_caller_location(skip_frames: int = 2) -> SourceLocation | None:
             line=cur.f_lineno,
         )
     finally:
+        # 2) 显式释放帧对象引用，防止 Python 栈帧循环引用导致内存泄漏
         del frame
 
 
@@ -84,9 +87,11 @@ class _CompressingRotatingFileHandler(RotatingFileHandler):
         super().__init__(filename, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
 
     def doRollover(self) -> None:
+        # 1) 先由父类完成标准滚动重命名（原日志变为 .1，新建活跃文件）
         super().doRollover()
         if not self._compress:
             return
+        # 2) 将刚滚动出来的 .1 归档压缩为 .gz 并删除原文件，节省工控机磁盘空间
         first_rotated = f"{self.baseFilename}.1"
         if os.path.exists(first_rotated):
             gz_path = f"{first_rotated}.gz"
@@ -167,6 +172,7 @@ class LogHub:
             self.ai_incidents_dir.mkdir(parents=True, exist_ok=True)
 
     def _setup_dev_root_logger(self) -> logging.Logger:
+        # 1) 以实例 id 隔离 logger 名称并关闭向全局 root 冒泡，避免多实例/测试间串写
         logger_name = f"cv_stream_base.dev.{id(self)}"
         logger = logging.getLogger(logger_name)
         logger.setLevel(_LEVEL_MAP.get(self.config.dev.level, logging.INFO))
@@ -179,6 +185,7 @@ class LogHub:
         max_bytes = max(1, self.config.dev.max_file_mb) * 1024 * 1024
         backup_count = max(3, self.config.dev.retention_days)
 
+        # 2) 按配置挂载全量 app.log、错误专用 error.log 以及可选控制台输出
         if self.config.dev.enable_app_log:
             app_handler = _CompressingRotatingFileHandler(
                 str(self.dev_dir / "app.log"),
@@ -210,6 +217,7 @@ class LogHub:
         return logger
 
     def _get_module_logger(self, module: str) -> logging.Logger:
+        # 子 logger 保持 propagate=True，使模块日志既写入 modules/<mod>.log，也汇总至 app.log / error.log
         safe_mod = _safe_filename_part(module)
         child_name = f"{self._dev_root_logger.name}.{safe_mod}"
         child = logging.getLogger(child_name)
@@ -310,6 +318,7 @@ class LogHub:
         error_code: ErrorCode | str | None = None,
         source: SourceLocation | None = None,
     ) -> None:
+        # 1) 快速短路：当日志级别低于阈值且无需写入 AI 层时，直接跳过脱敏与序列化开销
         lvl_name = level.upper()
         lvl_num = _LEVEL_MAP.get(lvl_name, logging.INFO)
         need_dev = self.config.dev.enabled and lvl_num >= self._dev_min_level
@@ -318,12 +327,12 @@ class LogHub:
             if write_ai is not None
             else (lvl_num >= logging.WARNING or exc is not None)
         )
-        # 快速短路：当日志级别低于阈值且无需写入 AI 层时，直接跳过脱敏与序列化开销
         if not need_dev and not should_write_ai:
             return
 
         clean_ctx = sanitize_value(context or {})
 
+        # 2) 组装 L2 开发日志行并投递后台写队列（含轮转与 gzip 压缩），绝不阻塞视频主线程
         if need_dev:
             parts: list[str] = []
             if stream_id:
@@ -340,9 +349,9 @@ class LogHub:
             if exc is not None:
                 tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
                 full_msg = f"{full_msg}\n{tb}"
-            # L2 开发日志同样走后台线程异步落盘（含轮转与 gzip 压缩），绝不阻塞视频主线程
             self._enqueue(("dev", (module, lvl_num, full_msg)))
 
+        # 3) 按策略同步投递 L3 AI 诊断日志（默认 WARNING 及以上或携带异常时自动采集全量上下文）
         if should_write_ai:
             self._enqueue_ai_event(
                 level=lvl_name,
@@ -375,12 +384,13 @@ class LogHub:
         deduplicate: bool = True,
         source: SourceLocation | None = None,
     ) -> BizLogEntry | None:
+        # 1) 解析排查提示并对业务文案/上下文统一脱敏
         code_str = str(code) if code is not None else None
         resolved_hint = hint or get_error_hint(code)
         clean_biz_msg = str(sanitize_value(biz_msg))
         clean_ctx = sanitize_value(context or {})
 
-        # 一次调用自动分流至开发日志层与 AI 诊断层
+        # 2) 三层日志自动分流：同步写入 L2 开发日志与 L3 AI 诊断日志（不重复记录）
         self.emit_dev(
             level=level,
             module=module,
@@ -413,7 +423,7 @@ class LogHub:
         if not self.config.biz.enabled:
             return None
 
-        # 去重折叠窗口，防止同类高频错误刷爆现场前端日志框与磁盘
+        # 3) 去重折叠窗口：同一流在窗口内重复触发相同错误时静默累加，窗口过期后以 repeat_count 一次性上报
         repeat_count = 1
         if deduplicate and self.config.biz.dedup_window_sec > 0:
             dedup_key = (stream_id, code_str, clean_biz_msg)
@@ -442,6 +452,7 @@ class LogHub:
             repeat_count=repeat_count,
         )
 
+        # 4) 写入 L1 内存环形缓冲、跨线程广播至所有 SSE 订阅者，并异步落盘/入库
         with self._lock:
             self._biz_buffer.append(entry)
             subscribers = list(self._sse_subscribers)
@@ -455,6 +466,7 @@ class LogHub:
 
     @staticmethod
     def _push_to_sse_queue(q: asyncio.Queue[BizLogEntry], entry: BizLogEntry) -> None:
+        # 订阅队列满时丢弃最旧一条，保证慢客户端不会反压拖垮后端或撑爆内存
         if q.full():
             with contextlib.suppress(asyncio.QueueEmpty):
                 q.get_nowait()
@@ -541,6 +553,7 @@ class LogHub:
                 handler.flush()
 
     def _writer_loop(self) -> None:
+        """单写者后台消费循环：串行处理三层日志落盘，彻底避免多线程文件竞争与主线程 I/O 阻塞。"""
         while not self._stop_event.is_set() or not self._write_queue.empty():
             try:
                 item = self._write_queue.get(timeout=0.2)
@@ -553,11 +566,13 @@ class LogHub:
 
             kind, payload = item
             try:
+                # 1) 同步刷盘屏障：flush() 投递事件，写完队列中此前全部日志后唤醒调用方
                 if kind == "flush":
                     self._flush_all_handlers()
                     payload.set()
                     continue
 
+                # 2) 跨天检测：切换日期时关闭前一天复用句柄并触发过期日志清理
                 today = _today_str()
                 if today != self._last_cleanup_day:
                     self._last_cleanup_day = today
@@ -565,6 +580,7 @@ class LogHub:
                     self._daily_handles_day = today
                     self.cleanup_expired_logs()
 
+                # 3) 按层级分发落盘
                 if kind == "dev":
                     module, lvl_num, full_msg = payload
                     self._get_module_logger(module).log(lvl_num, full_msg)
@@ -578,6 +594,7 @@ class LogHub:
                 self._write_queue.task_done()
 
     def _write_biz_entry(self, entry: BizLogEntry, today: str) -> None:
+        # 1) 写入面向现场运维阅读的纯文本中文日志（按天切分）
         level_zh = {"INFO": "正常", "WARNING": "提醒", "ERROR": "异常"}.get(entry.level, entry.level)
         stream_tag = f"[{entry.stream_name or entry.stream_id}] " if entry.stream_id else ""
         code_tag = f"（错误码：{entry.error_code}）" if entry.error_code else ""
@@ -588,17 +605,21 @@ class LogHub:
         biz_fh = self._get_daily_handle(self.biz_dir / f"{today}.log", today)
         biz_fh.write(line)
 
+        # 2) 可选写入结构化 JSONL（便于无数据库模式下按日回查）
         if self.config.biz.write_jsonl:
             jsonl_fh = self._get_daily_handle(self.biz_dir / f"{today}.jsonl", today)
             jsonl_fh.write(entry.model_dump_json() + "\n")
 
+        # 3) 可选双写 SQLite 索引表，支撑前端跨多天毫秒级联合检索
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.insert_biz_log(entry, today)
 
     def _write_ai_event(self, event: AiLogEvent, today: str) -> None:
+        # 1) 始终追加到当日 AI 诊断 NDJSON 流水
         ai_fh = self._get_daily_handle(self.ai_dir / f"{today}.jsonl", today)
         ai_fh.write(event.model_dump_json() + "\n")
 
+        # 2) 达到严重级别时生成独立 Incident 快照包，并按 (stream_id, error_code/module) 冷却限流防刷盘
         if self.config.ai.enable_incidents:
             min_lvl = _LEVEL_MAP.get(self.config.ai.incident_min_level, logging.ERROR)
             cur_lvl = _LEVEL_MAP.get(event.level, logging.INFO)
@@ -788,6 +809,7 @@ class LogHub:
         return target if target.exists() else None
 
     def flush(self, timeout: float = 5.0) -> None:
+        """向异步写队列投递屏障事件并阻塞等待，确保此前所有日志已落盘刷新。"""
         if not self._writer_thread.is_alive():
             return
         done = threading.Event()
@@ -798,6 +820,7 @@ class LogHub:
         done.wait(timeout=timeout)
 
     def close(self) -> None:
+        """优雅停机：投递毒丸唤醒写线程排空队列，随后关闭所有复用句柄与滚动处理器。"""
         self._stop_event.set()
         with contextlib.suppress(queue.Full):
             self._write_queue.put_nowait(None)

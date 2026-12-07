@@ -39,12 +39,12 @@ class AlgoResult:
     detections: list[Detection] = field(default_factory=list)
     rendered_image: np.ndarray | None = None
     alerts: list[AlgoAlert] = field(default_factory=list)
-    inference_ms: float = 0.0
+    inference_ms: float = 0.0  # <= 0 时由 StreamPipeline 自动填充端到端推理耗时
     extra: dict[str, Any] = field(default_factory=dict)
 
 
 class AlgorithmAdapter(Protocol):
-    """具体业务算法适配器需实现的统一协议接口。"""
+    """具体业务算法适配器需实现的统一协议接口（由管线单线程串行调用）。"""
 
     def process(self, packet: FramePacket) -> AlgoResult: ...
 

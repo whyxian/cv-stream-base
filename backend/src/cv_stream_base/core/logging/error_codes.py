@@ -5,6 +5,11 @@ from enum import StrEnum
 
 
 class ErrorCode(StrEnum):
+    """
+    统一结构化错误码（格式：E-<模块>-<序号>）。
+    同时服务于三处：现场前端中文排障提示、SQLite 按错误码检索、AI Incident 快照文件命名。
+    """
+
     # RTSP 拉流相关错误码
     RTSP_CONNECT_FAILED = "E-RTSP-001"
     RTSP_READ_TIMEOUT = "E-RTSP-002"
@@ -104,11 +109,14 @@ ERROR_CATALOG: dict[ErrorCode, ErrorMeta] = {
 
 
 def get_error_hint(code: ErrorCode | str | None) -> str | None:
+    """根据错误码查询面向现场/IT 的中文排查建议；允许传入字符串并容忍未知错误码。"""
     if code is None:
         return None
+    # 1) 兼容调用方传入裸字符串或 ErrorCode 枚举，未知错误码直接安全降级为 None
     try:
         enum_code = ErrorCode(code) if not isinstance(code, ErrorCode) else code
     except ValueError:
         return None
+    # 2) 从静态目录中提取对应的排查指引
     meta = ERROR_CATALOG.get(enum_code)
     return meta.it_hint_zh if meta else None

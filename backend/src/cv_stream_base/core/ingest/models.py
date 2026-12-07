@@ -8,13 +8,17 @@ import numpy as np
 
 
 class AspectMode(StrEnum):
-    KEEP = "keep"
-    STRETCH = "stretch"
-    LETTERBOX = "letterbox"
-    CENTER_CROP = "center_crop"
+    """画面缩放时的长宽比适配策略。"""
+
+    KEEP = "keep"  # 等比缩放至不超过目标尺寸，不拉伸不补边
+    STRETCH = "stretch"  # 直接拉伸填满目标尺寸
+    LETTERBOX = "letterbox"  # 等比缩放并四周补黑边（最常用于检测模型）
+    CENTER_CROP = "center_crop"  # 等比放大覆盖目标尺寸后居中裁剪
 
 
 class StreamState(StrEnum):
+    """RTSP 拉流状态机：IDLE -> CONNECTING -> RUNNING <-> RECONNECTING -> ERROR / STOPPED。"""
+
     IDLE = "IDLE"
     CONNECTING = "CONNECTING"
     RUNNING = "RUNNING"
@@ -46,13 +50,15 @@ class FramePacket:
 
 @dataclass
 class IngestMetrics:
+    """单路 RTSP 拉流运行指标（用于监控面板、心跳摘要与异常诊断快照）。"""
+
     stream_id: str
     state: StreamState = StreamState.IDLE
-    src_fps: float = 0.0
-    out_fps: float = 0.0
+    src_fps: float = 0.0  # 源流实际解码帧率
+    out_fps: float = 0.0  # 节流后输出给下游的帧率
     total_decoded_frames: int = 0
     total_emitted_frames: int = 0
-    dropped_frames: int = 0
+    dropped_frames: int = 0  # 单槽位覆盖导致的未消费丢帧数
     reconnect_count: int = 0
     last_frame_ts: float | None = None
     last_error: str | None = None

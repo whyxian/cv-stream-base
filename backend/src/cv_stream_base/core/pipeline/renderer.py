@@ -28,6 +28,7 @@ _FONT_CANDIDATES = (
 
 @lru_cache(maxsize=8)
 def _load_cjk_font(size: int) -> ImageFont.FreeTypeFont | None:
+    """按跨平台候选顺序加载中文字体并做 LRU 缓存，避免每帧重复打开字体文件。"""
     for font_path in _FONT_CANDIDATES:
         if Path(font_path).exists():
             try:
@@ -54,13 +55,14 @@ class FrameRenderer:
         self._font_size = font_size
 
     def render(self, packet: FramePacket, result: AlgoResult, *, stream_name: str = "") -> np.ndarray:
-        # 图片模式：算法端已返回画好标注的画面，直接拷贝叠加 HUD 即可
+        # 1) 图片模式直接拷贝算法已标注画面；JSON 模式拷贝原图后按检测结果画框
         if result.rendered_image is not None:
             canvas = result.rendered_image.copy()
         else:
             canvas = packet.image.copy()
             self._draw_detections(canvas, result.detections)
 
+        # 2) 按配置在顶部叠加半透明 HUD 状态条（流名、帧号、推理耗时）
         if self._show_hud:
             hud = f"{stream_name or packet.stream_id} | #{packet.frame_id} | algo {result.inference_ms:.1f}ms"
             self._draw_hud_bar(canvas, hud)
@@ -73,6 +75,7 @@ class FrameRenderer:
 
         unicode_labels: list[tuple[int, int, str, tuple[int, int, int]]] = []
 
+        # 1) 遍历检测框：矩形框与纯 ASCII 标签直接用 OpenCV 绘制，含中文标签暂存待批量渲染
         for det in detections:
             x1, y1, x2, y2 = det.bbox
             color = det.color or ((40, 50, 235) if det.is_alert else (45, 200, 90))
@@ -96,6 +99,7 @@ class FrameRenderer:
                     cv2.LINE_AA,
                 )
 
+        # 2) 统一转一次 Pillow 批量绘制全部中文标签，避免每个框重复做全图 BGR<->RGB 转换
         if unicode_labels:
             self._draw_unicode_labels(canvas, unicode_labels)
 
@@ -107,6 +111,7 @@ class FrameRenderer:
         font = _load_cjk_font(self._font_size)
         if font is None:
             return
+        # 1) 转为 Pillow RGB 画布，批量绘制所有中文标签底框与白色文字
         pil_img = Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
         draw = ImageDraw.Draw(pil_img)
         for x, y, text, bgr_color in labels:
@@ -117,14 +122,17 @@ class FrameRenderer:
                 fill=rgb_color,
             )
             draw.text((x, y), text, font=font, fill=(255, 255, 255))
+        # 2) 原地写回原 BGR 数组，保持调用方持有的 canvas 引用一致
         canvas[:] = cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
 
     def _draw_hud_bar(self, canvas: np.ndarray, text: str) -> None:
+        # 1) 在画面顶部合成 32px 高的半透明深色底条
         h, w = canvas.shape[:2]
         overlay = canvas.copy()
         cv2.rectangle(overlay, (0, 0), (w, 32), (16, 20, 28), -1)
         cv2.addWeighted(overlay, 0.65, canvas, 0.35, 0, canvas)
 
+        # 2) 含中文时走 Pillow 渲染，纯 ASCII 走 OpenCV 快速渲染
         if _needs_unicode_font(text) and _load_cjk_font(16) is not None:
             self._draw_unicode_labels(canvas, [(10, 6, text, (16, 20, 28))])
         else:

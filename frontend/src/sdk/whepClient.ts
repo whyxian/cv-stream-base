@@ -13,6 +13,7 @@ interface ElectronWhepBridge {
   whepDelete?: (url: string) => Promise<void>;
 }
 
+// 读取 Electron preload 注入的桌面端桥接对象；普通浏览器环境下返回 undefined
 function getDesktopBridge(): ElectronWhepBridge | undefined {
   return (window as Window & { cvDesktop?: ElectronWhepBridge }).cvDesktop;
 }
@@ -37,6 +38,7 @@ export class WhepSession {
     if (this.closed) return;
     this.callbacks.onStatus("connecting");
 
+    // 1) 创建仅接收（recvonly）音视频轨道的 PeerConnection；内网直连 MediaMTX 无需配置外部 STUN/TURN
     const pc = new RTCPeerConnection({
       iceServers: [],
     });
@@ -45,6 +47,7 @@ export class WhepSession {
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.addTransceiver("audio", { direction: "recvonly" });
 
+    // 2) 监听远端媒体轨道与连接状态变化：收到流即进入 playing，断连/失败时交由上层触发退避重连
     pc.ontrack = (event) => {
       if (this.closed) return;
       const [remoteStream] = event.streams;
@@ -64,6 +67,7 @@ export class WhepSession {
       }
     };
 
+    // 3) 生成本地 SDP Offer 并等待 ICE 候选收集（带 1.5s 超时兜底，避免慢网卡导致握手长时间阻塞）
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await this.waitForIceGathering(pc, 1500);
@@ -73,12 +77,12 @@ export class WhepSession {
       throw new Error("Failed to gather local SDP offer");
     }
 
+    // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch
     const bridge = getDesktopBridge();
     let answerSdp: string;
     let locationHeader: string | null = null;
 
     if (bridge?.whepPost) {
-      // Electron 桌面端走主进程 IPC 代发 WHEP 握手，避免 file:// Sec-Fetch-Site 触发 403
       const res = await bridge.whepPost(this.whepUrl, localSdp);
       if (!res.ok) {
         throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
@@ -98,6 +102,7 @@ export class WhepSession {
       answerSdp = await res.text();
     }
 
+    // 5) 解析 Location 头保存 WHEP 会话资源 URL（供 close 时 DELETE 释放），并写入远端 Answer SDP 完成建连
     if (locationHeader) {
       this.resourceUrl = new URL(locationHeader, this.whepUrl).toString();
     }
@@ -107,6 +112,7 @@ export class WhepSession {
   }
 
   close(): void {
+    // 1) 标记已关闭并解绑事件回调，防止异步回调在会话销毁后污染上层状态
     this.closed = true;
     if (this.pc) {
       this.pc.ontrack = null;
@@ -114,6 +120,7 @@ export class WhepSession {
       this.pc.close();
       this.pc = null;
     }
+    // 2) 主动向 MediaMTX 发送 DELETE 释放服务端 WHEP 会话资源（忽略关闭时的网络异常）
     if (this.resourceUrl) {
       const target = this.resourceUrl;
       this.resourceUrl = null;
@@ -126,6 +133,10 @@ export class WhepSession {
     }
   }
 
+  /**
+   * 等待 ICE 候选收集完成，超过 timeoutMs 后直接放行。
+   * 局域网场景下首批 host 候选通常已足够建连，超时兜底可避免首帧起播被无效网卡拖慢。
+   */
   private waitForIceGathering(pc: RTCPeerConnection, timeoutMs: number): Promise<void> {
     if (pc.iceGatheringState === "complete") {
       return Promise.resolve();

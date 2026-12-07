@@ -29,6 +29,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub（依赖 DB 双写）-> PipelineManager（依赖两者）
         db = AppDatabase(cfg.storage.db_path)
         log_hub = LogHub(cfg.logging, db=db)
         sys_log = log_hub.get_logger("api_server")
@@ -45,6 +46,7 @@ def create_app(
         app.state.log_hub = log_hub
         app.state.pipeline_manager = manager
 
+        # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）
         sys_log.biz_info(f"{cfg.app_name} 服务启动完成")
         if auto_start_streams:
             manager.start_all()
@@ -52,6 +54,7 @@ def create_app(
         try:
             yield
         finally:
+            # 3) 按逆序优雅停机：先停全部视频管线，再刷盘并关闭日志中枢，最后关闭数据库避免异步写库撞上已关连接
             sys_log.biz_info(f"{cfg.app_name} 服务正在停止...")
             manager.stop_all()
             log_hub.flush()

@@ -29,12 +29,14 @@ class HttpAlgorithmAdapter:
         self._timeout = float(params.get("timeout_sec", 3.0))
         self._jpeg_quality = int(params.get("jpeg_quality", 85))
         self._response_mode = response_mode
+        # 复用长连接池，避免高频抽帧推理时反复 TCP 握手带来额外延迟
         self._client = httpx.Client(
             timeout=self._timeout,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
         )
 
     def process(self, packet: FramePacket) -> AlgoResult:
+        # 1) 将 BGR 帧在内存中编码为 JPEG，平衡内网带宽占用与编解码 CPU 开销
         ok, encoded = cv2.imencode(
             ".jpg",
             packet.image,
@@ -43,6 +45,7 @@ class HttpAlgorithmAdapter:
         if not ok:
             raise RuntimeError("Failed to encode frame to JPEG")
 
+        # 2) 以 multipart/form-data 发送帧图像及流/帧标识，非 2xx 响应立即抛出交由管线兜底降级
         resp = self._client.post(
             self._endpoint,
             files={"image": ("frame.jpg", encoded.tobytes(), "image/jpeg")},
@@ -50,6 +53,7 @@ class HttpAlgorithmAdapter:
         )
         resp.raise_for_status()
 
+        # 3) 按返回模式解析结果：image 模式直接解码算法渲染图；json 模式提取检测框与告警交由脚手架绘制
         if self._response_mode == "image":
             arr = np.frombuffer(resp.content, dtype=np.uint8)
             decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)

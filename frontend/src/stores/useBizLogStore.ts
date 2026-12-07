@@ -15,6 +15,7 @@ interface BizLogStoreState {
   clear: (streamId?: string) => void;
 }
 
+// 全局仅维护一条 SSE 长连接与内存去重集，放在 Store 外部避免非视图状态变更触发 React 重渲染
 let activeEventSource: EventSource | null = null;
 const seenIds = new Set<string>();
 
@@ -25,9 +26,11 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
 
   connect: (apiBaseUrl) => {
     const url = buildBizLogSseUrl(apiBaseUrl, 150);
+    // 1) 幂等复用：目标地址未变且连接已存在时直接返回，防止多处挂载重复建连
     if (activeEventSource && get().connectedUrl === url) {
       return;
     }
+    // 2) 切换后端地址前先关闭旧连接，再建立新 EventSource（建连时由后端补发最近 150 条）
     get().disconnect();
 
     set({ sseStatus: "connecting", connectedUrl: url });
@@ -38,6 +41,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
       set({ sseStatus: "connected" });
     };
 
+    // 3) 消费 biz_log 事件：按 entry.id 内存去重，超出上限时按 FIFO 淘汰旧日志并同步清理 seenIds 防内存泄漏
     es.addEventListener("biz_log", (evt) => {
       try {
         const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
@@ -56,8 +60,8 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
       }
     });
 
+    // 4) 断连后由浏览器原生 EventSource 自动重连，这里仅将状态切回 connecting 供 UI 展示
     es.onerror = () => {
-      // 浏览器原生 EventSource 会自动重连，这里仅切至连接中状态
       set({ sseStatus: "connecting" });
     };
   },
@@ -70,6 +74,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     set({ sseStatus: "disconnected", connectedUrl: null });
   },
 
+  // 全量清空时同步重置 seenIds；按单路 streamId 清理时仅过滤展示数组，避免重连补发时旧日志回流
   clear: (streamId) => {
     if (!streamId) {
       seenIds.clear();

@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 
 class BizLogEntry(BaseModel):
+    """第一层（L1 现场业务日志）结构，同时用于 SSE 实时推送、内存缓冲、JSONL 与 SQLite 双写。"""
+
     id: str
     ts: str
     level: Literal["INFO", "WARNING", "ERROR"]
@@ -18,6 +20,8 @@ class BizLogEntry(BaseModel):
 
 
 class Breadcrumb(BaseModel):
+    """关键操作轨迹节点（面包屑），用于在故障发生时回溯此前最近的状态流转。"""
+
     ts: str
     module: str
     event: str
@@ -25,6 +29,8 @@ class Breadcrumb(BaseModel):
 
 
 class SourceLocation(BaseModel):
+    """日志触发点的源码行号锚点，便于开发与 AI 快速定位异常代码位置。"""
+
     file: str
     function: str
     line: int
@@ -37,6 +43,8 @@ class ExceptionDetail(BaseModel):
 
 
 class AiLogEvent(BaseModel):
+    """第三层（L3 AI 诊断日志）全量上下文事件，聚合指标快照、面包屑轨迹与异常堆栈。"""
+
     event_id: str
     ts: str
     level: str

@@ -31,6 +31,7 @@ export interface StreamPlayerProps {
   className?: string;
 }
 
+// 将 useWhepPlayer 返回的连接状态机映射为状态圆点、文案与文字颜色
 const STATUS_BADGE: Record<PlayerStatus, { label: string; dot: string; text: string }> = {
   idle: { label: "IDLE", dot: "bg-[#767676]", text: "text-[#767676]" },
   connecting: { label: "SYNCING", dot: "bg-[#d4a017] animate-pulse", text: "text-[#d4a017]" },
@@ -58,6 +59,7 @@ export function StreamPlayer({
   const streams = useStreamStore((s) => s.streams);
   const restartBackendStream = useStreamStore((s) => s.restart);
 
+  // 1) 从全局流列表中解析当前 streamId 对应的运行态元数据，供拉流地址、FPS/耗时展示与后端重启使用
   const stream = useMemo(
     () => streams.find((item) => item.stream_id === streamId) ?? null,
     [streams, streamId],
@@ -66,6 +68,7 @@ export function StreamPlayer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  // 2) 挂载 WHEP WebRTC 播放器 Hook：自动管理信令协商、断线重连以及基于当前视频帧的本地截图
   const { status, errorText, reconnect, captureSnapshot } = useWhepPlayer(
     stream?.play_urls.webrtc_whep,
     videoRef,
@@ -73,6 +76,7 @@ export function StreamPlayer({
 
   const badge = STATUS_BADGE[status];
 
+  // 3) 对整个播放器容器（而非仅 <video> 元素）申请全屏，确保顶部工具栏与自定义 overlay 在全屏下仍可见
   const handleFullscreen = () => {
     const el = containerRef.current;
     if (!el) return;
@@ -119,6 +123,7 @@ export function StreamPlayer({
           {showSelector ? (
             <select
               value={streamId ?? ""}
+              // 阻止冒泡，避免点击下拉框切换流时误触发外层 onFocus / onDoubleClick
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => onSelectStream?.(e.target.value || null)}
               className="max-w-[180px] truncate rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-xs font-medium text-white outline-none focus:border-white"
@@ -137,6 +142,7 @@ export function StreamPlayer({
           )}
         </div>
 
+        {/* 工具栏按钮区同样阻止事件冒泡，避免误触发外层焦点切换或双击放大 */}
         <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
           {stream && (
             <span className="plt-mono hidden border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa] sm:inline">
@@ -185,6 +191,7 @@ export function StreamPlayer({
 
       {/* 视频画面区域 */}
       <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-[#0d0f12]">
+        {/* muted + playsInline 满足浏览器自动播放策略，确保 WebRTC 流无需手动点击即可直接起播 */}
         <video
           ref={videoRef}
           autoPlay
@@ -214,7 +221,7 @@ export function StreamPlayer({
           </div>
         )}
 
-        {/* 业务自定义浮层插槽 */}
+        {/* 业务自定义浮层插槽：pointer-events-none 避免遮挡底层点击聚焦与双击放大交互 */}
         {overlay && <div className="pointer-events-none absolute inset-0">{overlay}</div>}
       </div>
     </div>

@@ -105,6 +105,9 @@ export function BizLogPanel({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  // 1) 双模式目标流解析：
+  //    - fixed 模式：锁定组件绑定的单个 streamId（单流专属日志框）
+  //    - switchable 模式：开启“跟随焦点”且存在有效焦点流时追踪 activeStreamId，否则按手动下拉框过滤（all 代表全量）
   const effectiveStreamId =
     mode === "fixed"
       ? (streamId ?? null)
@@ -114,6 +117,7 @@ export function BizLogPanel({
           ? null
           : selectedStream;
 
+  // 2) 对实时日志池执行组合过滤：流 ID -> 级别 -> 多字段关键词（消息正文、错误码、流名称）
   const filteredEntries = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return entries.filter((item) => {
@@ -127,13 +131,14 @@ export function BizLogPanel({
     });
   }, [entries, effectiveStreamId, levelFilter, keyword]);
 
-  // 未暂停时自动滚动至最新一条日志
+  // 3) 未暂停滚屏时，每次新日志到达自动滚到底部，方便现场值守持续盯屏
   useEffect(() => {
     if (paused || !scrollRef.current) return;
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [filteredEntries.length, paused]);
 
-  // 打开历史复盘弹窗时加载近 15 天可用日期列表
+  // 4) 历史复盘弹窗两段式加载：
+  //    4.1) 打开弹窗时先拉取近 15 天有日志落盘的日期列表，若未选日期则默认选中最新一天
   useEffect(() => {
     if (!historyOpen) return;
     void (async () => {
@@ -149,6 +154,7 @@ export function BizLogPanel({
     })();
   }, [historyOpen, apiBaseUrl, selectedDate]);
 
+  //    4.2) 日期就绪或当前过滤条件（流/级别/关键词）变化时，复用实时面板的过滤条件查询后端历史日志
   useEffect(() => {
     if (!historyOpen || !selectedDate) return;
     setHistoryLoading(true);
@@ -169,6 +175,7 @@ export function BizLogPanel({
     })();
   }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, keyword]);
 
+  // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 内容）便于发给 IT 排查，1.5s 后复位图标状态
   const handleCopyError = (entry: BizLogEntry) => {
     const text = `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${entry.message}`;
     void navigator.clipboard?.writeText(text);

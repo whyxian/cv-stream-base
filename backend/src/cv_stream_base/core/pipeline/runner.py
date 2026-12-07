@@ -39,6 +39,7 @@ class StreamPipeline:
         self._renderer = FrameRenderer(show_hud=True)
         self._heartbeat_interval = heartbeat_interval_sec
 
+        # 1) 装配阶段1：按流配置初始化 RTSP 拉流器
         self.ingest = (
             RtspStream(config.rtsp_url, stream_id=config.stream_id, name=config.name, log_hub=log_hub)
             .set_fps(config.target_fps)
@@ -54,6 +55,7 @@ class StreamPipeline:
             )
         )
 
+        # 2) 装配阶段3：开启推流时初始化 FFmpeg 推流器，并启用连接中占位帧保活
         self.publisher: VideoPublisher | None = None
         if config.publish_enabled:
             self.publisher = (
@@ -81,6 +83,7 @@ class StreamPipeline:
         self._avg_algo_ms = 0.0
         self._started_at: float | None = None
 
+        # 3) 向 LogHub 注册实时指标回调，供监控接口与异常诊断快照采集运行态
         self._log_hub.register_stream(
             self.stream_id,
             name=self.name,
@@ -105,8 +108,10 @@ class StreamPipeline:
         self._log.breadcrumb("pipeline_started", adapter=self.config.adapter)
 
     def stop(self) -> None:
+        # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
         self._stop_event.set()
         self.ingest.stop()
+        # 2) 等待算法处理线程退出后，再依次停止推流器、释放算法资源并注销指标回调
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=5.0)
         if self.publisher:
@@ -140,10 +145,12 @@ class StreamPipeline:
         frames_since_heartbeat = 0
 
         while not self._stop_event.is_set():
+            # 1) 阻塞等待拉流侧产出新帧（only_new=True 防止算法对同一帧重复推理）
             packet = self.ingest.get_latest_frame(timeout=0.5, only_new=True)
             if packet is None:
                 continue
 
+            # 2) 分配单帧 trace_id 并执行算法推理，使用指数滑动平均（EMA）平滑统计耗时
             trace_id = uuid.uuid4().hex[:10]
             t0 = time.perf_counter()
             try:
@@ -160,7 +167,7 @@ class StreamPipeline:
                     else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
                 )
 
-                # 将算法产出的业务告警推送至现场操作员日志框
+                # 3) 将算法产出的业务告警按级别路由至现场操作员日志框
                 for alert in result.alerts:
                     if alert.level == "ERROR":
                         self._log.biz_error(
@@ -184,11 +191,13 @@ class StreamPipeline:
                             trace_id=trace_id,
                         )
 
+                # 4) 渲染检测框与 HUD 状态条，并以非阻塞单槽方式喂给推流器
                 rendered = self._renderer.render(packet, result, stream_name=self.name)
                 if self.publisher:
                     self.publisher.push(rendered)
 
             except Exception as exc:
+                # 5) 算法异常隔离与降级：记录错误但不中断管线，透传原始画面保障现场监控不黑屏
                 self._algo_errors += 1
                 self._log.breadcrumb("algo_error", frame_id=packet.frame_id, error=type(exc).__name__)
                 self._log.biz_error(
@@ -200,11 +209,10 @@ class StreamPipeline:
                     frame_id=packet.frame_id,
                     trace_id=trace_id,
                 )
-                # 算法临时异常时仍透传原始画面，保证现场能持续看到实时监控
                 if self.publisher:
                     self.publisher.push(packet.image)
 
-            # 定时发送业务心跳摘要，让现场人员确认系统运行正常且不刷屏
+            # 6) 定时发送业务心跳摘要，让现场人员确认管线健康且不刷屏
             now = time.monotonic()
             if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
                 self._log.biz_info(

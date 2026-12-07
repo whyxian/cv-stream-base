@@ -57,6 +57,7 @@ class VideoFileRtspFeeder:
         self._thread: threading.Thread | None = None
 
     def build_command(self) -> list[str]:
+        # 1) 使用 -re 按原始帧率匀速推流、-stream_loop -1 无限循环，模拟 7x24 真实摄像头
         cmd = [
             self._ffmpeg_bin,
             "-hide_banner",
@@ -69,6 +70,7 @@ class VideoFileRtspFeeder:
             str(self.video_path),
             "-an",
         ]
+        # 2) 默认走 -c:v copy 零转码以节省 CPU；若源文件非 H.264 或需要改帧率则降级为低延迟软编
         if self._reencode or self._fps is not None:
             if self._fps is not None:
                 cmd.extend(["-r", str(self._fps)])
@@ -121,11 +123,13 @@ class VideoFileRtspFeeder:
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            # 1) 拉起 FFmpeg 子进程向 MediaMTX 推送测试视频流
             cmd = self.build_command()
             print(f"[mock-rtsp] Publishing {self.video_path.name} -> {self.rtsp_url}", flush=True)
             self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
             started = time.monotonic()
 
+            # 2) 守护子进程状态；若开启断流故障注入，到达间隔后主动强杀并静默等待恢复
             while not self._stop_event.is_set():
                 if self._proc.poll() is not None:
                     break
@@ -139,6 +143,7 @@ class VideoFileRtspFeeder:
                     break
                 self._stop_event.wait(0.25)
 
+            # 3) 清理残留进程并在短暂退避后自动重推，保证故障注入或偶发退出后能自愈
             self._terminate()
             if not self._stop_event.is_set():
                 self._stop_event.wait(1.0)
@@ -254,6 +259,7 @@ class SyntheticRtspFeeder:
         frame_idx = 0
 
         while not self._stop_event.is_set():
+            # 1) 启动接收 stdin 裸 bgr24 帧的 FFmpeg 进程，以低延迟 H.264 经 TCP 推送至 MediaMTX
             cmd = [
                 self._ffmpeg_bin,
                 "-hide_banner",
@@ -297,6 +303,7 @@ class SyntheticRtspFeeder:
                 while not self._stop_event.is_set():
                     if self._proc.poll() is not None:
                         break
+                    # 2) 可选断流故障注入：到点主动中断推流并等待指定时长，验证下游拉流重连机制
                     if self._drop_every_sec > 0 and (time.monotonic() - started) >= self._drop_every_sec:
                         print(
                             f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
@@ -306,6 +313,7 @@ class SyntheticRtspFeeder:
                         self._stop_event.wait(self._drop_duration_sec)
                         break
 
+                    # 3) 生成带实时时钟的合成帧并写入 FFmpeg 管道，采用单调时钟补偿漂移以稳住目标 FPS
                     frame_idx += 1
                     frame = self.render_synthetic_frame(frame_idx)
                     assert self._proc.stdin is not None

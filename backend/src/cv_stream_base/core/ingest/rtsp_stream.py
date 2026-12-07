@@ -125,9 +125,11 @@ class RtspStream:
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
+        # 1) 置位停止事件并立即唤醒所有阻塞在 get_latest_frame() 上的消费线程
         self._stop_event.set()
         with self._slot_cond:
             self._slot_cond.notify_all()
+        # 2) 等待后台拉流线程安全退出并刷新状态
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=timeout)
         self._metrics.state = StreamState.STOPPED
@@ -156,9 +158,11 @@ class RtspStream:
         避免算法端对同一帧画面重复推理。
         """
         with self._slot_cond:
+            # 1) 非严格新帧模式：直接返回当前单槽快照
             if not only_new:
                 return self._latest_packet
 
+            # 2) 严格新帧模式：在条件变量上等待更高 frame_id 的新帧或停止信号，避免重复推理
             def _has_new() -> bool:
                 return (
                     self._latest_packet is not None
@@ -168,6 +172,7 @@ class RtspStream:
             if not _has_new():
                 self._slot_cond.wait_for(_has_new, timeout=timeout)
 
+            # 3) 二次校验帧号并推进消费游标，防止超时唤醒或停止信号导致返回旧帧
             if self._latest_packet is None:
                 return None
             if self._latest_packet.frame_id <= self._last_consumed_id:
@@ -198,6 +203,7 @@ class RtspStream:
     # ---- 后台拉流与解码主循环 ----
 
     def _build_av_options(self) -> dict[str, str]:
+        """构造低延迟、带读超时的 FFmpeg/PyAV 拆包参数，防止半开连接永久卡死。"""
         timeout_us = str(int(self._read_timeout_sec * 1_000_000))
         options: dict[str, str] = {
             "fflags": "nobuffer",
@@ -215,6 +221,7 @@ class RtspStream:
         min_interval = 1.0 / self._target_fps
         had_connected_once = False
 
+        # 1) 外层重连循环：维护 CONNECTING / RECONNECTING 状态并按指数退避恢复断连
         while not self._stop_event.is_set():
             self._metrics.state = (
                 StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
@@ -230,6 +237,7 @@ class RtspStream:
 
             container = None
             try:
+                # 2) 打开 PyAV 容器、定位视频轨并启用多线程解码，连接成功后重置重试计数
                 container = av.open(
                     self.rtsp_url,
                     options=self._build_av_options(),
@@ -269,6 +277,7 @@ class RtspStream:
                 decoded_in_window = 0
                 emitted_in_window = 0
 
+                # 3) 内层全速解码循环：持续排空解码器缓冲防延迟积压，每秒更新一次滑动窗口 FPS
                 for frame in container.decode(video_stream):
                     if self._stop_event.is_set():
                         break
@@ -277,7 +286,6 @@ class RtspStream:
                     self._metrics.total_decoded_frames += 1
                     decoded_in_window += 1
 
-                    # 每秒更新一次滑动窗口 FPS 统计
                     elapsed = now_mono - fps_window_start
                     if elapsed >= 1.0:
                         self._metrics.src_fps = decoded_in_window / elapsed
@@ -286,10 +294,11 @@ class RtspStream:
                         decoded_in_window = 0
                         emitted_in_window = 0
 
-                    # 在执行昂贵的 YUV->BGR 转换前先按目标帧率节流，大幅节省 CPU
+                    # 4) 懒加载 YUV->BGR 节流：未命中目标 FPS 窗口时直接跳过昂贵的色彩转换与缩放
                     if last_emit_mono > 0 and (now_mono - last_emit_mono) < min_interval:
                         continue
 
+                    # 5) 命中窗口后执行 BGR 转换与分辨率变换，写入单槽缓冲唤醒下游消费端
                     bgr = frame.to_ndarray(format="bgr24")
                     orig_h, orig_w = bgr.shape[:2]
                     processed = transform_frame(
@@ -318,13 +327,14 @@ class RtspStream:
                 if self._stop_event.is_set():
                     break
 
-                # 视频流意外到达结尾（EOF），触发重连逻辑
+                # 视频流意外到达结尾（EOF），主动抛错进入下方重连流程
                 raise EOFError("Stream ended unexpectedly (EOF)")
 
             except Exception as exc:
                 if self._stop_event.is_set():
                     break
 
+                # 6) 异常归类与指数退避重连：超出最大重试次数进入 ERROR 态，否则可中断等待
                 attempt += 1
                 self._metrics.reconnect_count += 1
                 self._metrics.last_error = f"{type(exc).__name__}: {exc}"
@@ -365,11 +375,13 @@ class RtspStream:
 
                 self._stop_event.wait(delay)
             finally:
+                # 7) 无论正常退出还是异常中断，都确保关闭底层容器释放网络连接与解码器内存
                 if container is not None:
                     with contextlib.suppress(Exception):
                         container.close()
 
     def _publish_slot(self, packet: FramePacket) -> None:
+        """单槽位覆盖写入（丢旧保新）：若上一帧未被消费则计入丢帧，随后唤醒所有等待方。"""
         with self._slot_cond:
             if (
                 self._latest_packet is not None
@@ -381,6 +393,7 @@ class RtspStream:
 
     @staticmethod
     def _classify_error(exc: Exception) -> ErrorCode:
+        """将底层 PyAV / 网络异常映射为标准三层日志错误码。"""
         msg = str(exc).lower()
         if "timeout" in msg or "timed out" in msg:
             return ErrorCode.RTSP_READ_TIMEOUT

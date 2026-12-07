@@ -59,6 +59,7 @@ class PipelineManager:
         self._pipelines: dict[str, StreamPipeline] = {}
 
     def start_all(self) -> None:
+        # 1) 启用 SQLite 时：空库先用 settings.yaml 播种，再以持久化数据库为准加载全量流列表
         if self._db is not None:
             seeded = self._db.seed_streams_if_empty(self._settings.streams)
             if seeded > 0:
@@ -67,6 +68,7 @@ class PipelineManager:
         else:
             items = list(self._settings.streams)
 
+        # 2) 登记全部流配置并仅拉起 enabled=True 的管线
         for item in items:
             with self._lock:
                 self._configs[item.stream_id] = item
@@ -86,9 +88,11 @@ class PipelineManager:
 
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
         with self._lock:
+            # 1) 若同名管线已在运行，先彻底停止以避免重复拉流与推流通道冲突
             if item.stream_id in self._pipelines:
                 self.stop_stream(item.stream_id)
 
+            # 2) 通过适配器工厂实例化算法对象，装配并启动新管线
             factory = self._adapter_factories.get(item.adapter)
             if factory is None:
                 msg = f"Unknown algorithm adapter: {item.adapter}"
@@ -119,16 +123,17 @@ class PipelineManager:
         新增或热更新单路摄像头全量配置（支持失败自动回滚与密码保留）。
         """
         with self._lock:
+            # 1) 快照旧配置与运行态，供后续热启动或写库失败时回滚
             old_cfg = self._configs.get(item.stream_id)
             was_running = (
                 item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
             )
 
-            # 保留未改动的脱敏密码，并对适配器参数执行 Pydantic 强校验
+            # 2) 还原未改动的脱敏密码（***），并对适配器参数执行 Pydantic 强校验
             resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
             candidate = self._validate_adapter_params(item.model_copy(update={"rtsp_url": resolved_url}))
 
-            # 停止旧管线后按新配置热启动，若启动失败则自动回滚至旧配置
+            # 3) 停止并移除旧管线，按新配置热启动并持久化到 SQLite
             if item.stream_id in self._pipelines:
                 self.stop_stream(item.stream_id)
                 self._pipelines.pop(item.stream_id, None)
@@ -140,6 +145,7 @@ class PipelineManager:
                 if self._db is not None:
                     self._db.upsert_stream(candidate)
             except Exception:
+                # 4) 热更新失败自动回滚：恢复旧配置，若旧管线原先在运行则尝试重新拉起
                 if old_cfg is not None:
                     self._configs[old_cfg.stream_id] = old_cfg
                     if old_cfg.enabled and was_running:
@@ -149,6 +155,7 @@ class PipelineManager:
                     self._configs.pop(candidate.stream_id, None)
                 raise
 
+            # 5) 记录业务审计日志并返回最新摘要
             action_zh = "更新" if old_cfg is not None else "新增"
             self._log.biz_info(
                 f"已{action_zh}摄像头配置：{candidate.name}（{candidate.stream_id}）",
@@ -228,12 +235,14 @@ class PipelineManager:
         replace: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
+            # 1) 覆盖导入模式：先删除不在导入清单中的既有摄像头配置与管线
             if replace:
                 incoming_ids = {item.stream_id for item in items}
                 for existing_id in list(self._configs.keys()):
                     if existing_id not in incoming_ids:
                         self.delete_stream(existing_id)
 
+            # 2) 逐路执行参数校验、热更新与持久化
             applied: list[str] = []
             for item in items:
                 self.upsert_stream(item)
@@ -248,6 +257,7 @@ class PipelineManager:
         timeout_sec: float = 3.0,
     ) -> dict[str, Any]:
         """探测 RTSP 地址连通性并尝试解 1 帧，返回分辨率、帧率与编码信息。"""
+        # 1) 构造低延迟、带读超时的探测参数，防止坏地址阻塞接口线程
         timeout_us = str(int(max(0.5, timeout_sec) * 1_000_000))
         options: dict[str, str] = {
             "fflags": "nobuffer",
@@ -260,6 +270,7 @@ class PipelineManager:
 
         container = None
         try:
+            # 2) 打开容器定位首个视频轨，并实测解码 1 帧以验证可读性（顺便兜底补全宽高）
             container = av.open(rtsp_url, options=options, timeout=(timeout_sec, timeout_sec))
             video_stream = next((s for s in container.streams if s.type == "video"), None)
             if video_stream is None:
@@ -270,7 +281,6 @@ class PipelineManager:
             fps = float(video_stream.average_rate) if video_stream.average_rate else 0.0
             codec = video_stream.codec_context.name if video_stream.codec_context else "unknown"
 
-            # 尝试解码第一帧以验证流真实可读
             for frame in container.decode(video_stream):
                 width = width or frame.width
                 height = height or frame.height
@@ -284,6 +294,7 @@ class PipelineManager:
                 "codec": codec,
             }
         except Exception as exc:
+            # 3) 将连接/解码异常转为前端可直接展示的结构化探测失败结果
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         finally:
             if container is not None:

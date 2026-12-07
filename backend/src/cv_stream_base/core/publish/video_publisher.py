@@ -40,6 +40,7 @@ def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
 
 def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     """自动探测当前主机可用的最佳 H.264 编码器（优先硬编，不可用时回退 libx264）。"""
+    # 1) 优先命中进程级缓存，避免每路流启动时重复拉起 FFmpeg 探测子进程
     resolved = resolve_ffmpeg_binary(ffmpeg_bin)
     if resolved is None:
         return "libx264"
@@ -47,6 +48,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
         return _DETECTED_ENCODER_CACHE[resolved]
 
     try:
+        # 2) 查询 FFmpeg 编译支持的编码器列表，按 NVENC -> QSV -> VideoToolbox 优先级筛查
         proc = subprocess.run(
             [resolved, "-hide_banner", "-encoders"],
             capture_output=True,
@@ -57,7 +59,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
         out = proc.stdout
         for enc in _HW_ENCODER_CANDIDATES:
             if enc in out:
-                # 冒烟测试：确认该硬件编码器在当前宿主机上确实能够正常初始化
+                # 3) 对候选硬编执行 1 帧空输出冒烟测试：部分容器虽编译了硬编但无 GPU/驱动，必须实测通过才采用
                 test = subprocess.run(
                     [
                         resolved,
@@ -86,6 +88,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     except Exception:
         pass
 
+    # 4) 所有硬编不可用或探测异常时，安全回退到通用软编 libx264 并写入缓存
     _DETECTED_ENCODER_CACHE[resolved] = "libx264"
     return "libx264"
 
@@ -258,9 +261,11 @@ class VideoPublisher:
         if self._stop_event.is_set():
             return False
 
+        # 1) FFmpeg rawvideo 管道按固定帧字节数读入，输入分辨率不一致时必须先缩放对齐
         if frame.shape[1] != self._width or frame.shape[0] != self._height:
             frame = cv2.resize(frame, (self._width, self._height), interpolation=cv2.INTER_LINEAR)
 
+        # 2) 加锁执行单槽覆盖：若上一帧尚未被推流线程取走则记为丢帧，并保证内存连续以便高效 tobytes()
         with self._lock:
             if self._latest_seq > self._last_written_seq:
                 self._metrics.dropped_frames += 1
@@ -282,6 +287,7 @@ class VideoPublisher:
     # ---- FFmpeg 子进程管理与看门狗 ----
 
     def build_ffmpeg_command(self) -> list[str]:
+        # 1) 构造 stdin(bgr24) -> H.264(yuv420p) -> RTSP/TCP 推流参数；GOP 约 1 秒兼顾首屏秒开与码率
         target_url = f"{self._rtsp_publish_base}/{self._path}"
         gop = max(int(round(self._fps)), 10)
         enc = self._metrics.encoder
@@ -318,6 +324,7 @@ class VideoPublisher:
             str(gop),
         ]
 
+        # 2) 按所选编码器追加对应的零延迟/实时编码调优参数
         if enc == "libx264":
             cmd.extend(["-preset", "ultrafast", "-tune", "zerolatency"])
         elif enc == "h264_nvenc":
@@ -364,6 +371,7 @@ class VideoPublisher:
             pass
 
     def _terminate_process(self) -> None:
+        """优雅终止 FFmpeg 子进程：先关 stdin 触发正常收尾，超时未退出再 terminate/kill。"""
         proc = self._proc
         self._proc = None
         if proc is None:
@@ -400,6 +408,7 @@ class VideoPublisher:
         frame_interval = 1.0 / self._fps
         backoff = 1.0
 
+        # 1) 外层看门狗循环：负责拉起 FFmpeg 并在管道断开/进程崩溃时按指数退避自动重建
         while not self._stop_event.is_set():
             try:
                 self._proc = self._spawn_process()
@@ -411,6 +420,7 @@ class VideoPublisher:
                 win_frames = 0
                 next_tick = time.monotonic()
 
+                # 2) 内层定频写帧循环：按目标 FPS 持续喂帧，保证 MediaMTX 与 WebRTC 播放器不断流
                 while not self._stop_event.is_set():
                     if self._proc.poll() is not None:
                         raise RuntimeError(
@@ -418,6 +428,7 @@ class VideoPublisher:
                             + " | ".join(list(self._stderr_tail)[-5:])
                         )
 
+                    # 3) 从单槽读取最新帧；尚未收到真实画面时按保活开关输出占位帧，无新帧时复用旧帧保活
                     with self._lock:
                         frame = self._latest_frame
                         is_new = self._latest_seq > self._last_written_seq
@@ -436,6 +447,7 @@ class VideoPublisher:
                         if not is_new:
                             self._metrics.keepalive_frames += 1
 
+                    # 4) 写入 FFmpeg stdin 管道并每秒刷新一次推流 FPS 指标
                     assert self._proc.stdin is not None
                     self._proc.stdin.write(frame_to_write.tobytes())
                     self._metrics.pushed_frames += 1
@@ -447,6 +459,7 @@ class VideoPublisher:
                         win_start = now
                         win_frames = 0
 
+                    # 5) 漂移补偿节拍器：按单调时钟休眠至下一帧时刻；若已落后则重置基准避免追帧突刺
                     next_tick += frame_interval
                     sleep_sec = next_tick - time.monotonic()
                     if sleep_sec > 0:
@@ -454,6 +467,7 @@ class VideoPublisher:
                     else:
                         next_tick = time.monotonic()
 
+            # 6) 异常恢复与清理：区分管道断开与进程崩溃，指数退避后重建，finally 确保回收旧子进程
             except BrokenPipeError as exc:
                 self._handle_crash(ErrorCode.PUSH_PIPE_BROKEN, exc, backoff)
                 self._stop_event.wait(backoff)

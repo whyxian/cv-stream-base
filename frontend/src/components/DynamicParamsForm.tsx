@@ -20,6 +20,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
   const keys = Object.keys(properties);
   const [rawJsonError, setRawJsonError] = useState<string | null>(null);
 
+  // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为原始 JSON 编辑器并实时校验语法
   if (keys.length === 0) {
     return (
       <div className="space-y-1.5">
@@ -49,6 +50,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
     onChange({ ...value, [key]: fieldValue });
   };
 
+  // 2) 按 JSON Schema 字段定义依次映射为具体控件；未手动编辑过的字段回落到 Schema 的 default 默认值
   return (
     <div className="space-y-3">
       {keys.map((key) => {
@@ -56,6 +58,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         const current = value[key] !== undefined ? value[key] : prop.default;
         const label = prop.title || key;
 
+        // 2.1) 布尔型 -> 复选开关
         if (prop.type === "boolean") {
           return (
             <label
@@ -78,6 +81,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
+        // 2.2) 枚举型 -> 下拉单选框（优先于普通 string/number 匹配）
         if (prop.enum && prop.enum.length > 0) {
           return (
             <div key={key} className="space-y-1">
@@ -100,6 +104,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
+        // 2.3) 数值型 -> 数字输入（integer 步长 1，number 步长 0.1；忽略 NaN 避免用户清空输入框时写入非法值）
         if (prop.type === "integer" || prop.type === "number") {
           return (
             <div key={key} className="space-y-1">
@@ -128,6 +133,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
+        // 2.4) 数组/对象型 -> JSON 文本框，仅在失焦（onBlur）时解析提交，避免编辑中途括号未闭合时中断输入
         if (prop.type === "array" || prop.type === "object") {
           return (
             <div key={key} className="space-y-1">
@@ -153,6 +159,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
+        // 2.5) 字符串及其他未特化类型 -> 通用单行文本输入框
         return (
           <div key={key} className="space-y-1">
             <label className="block text-xs font-medium text-white">{label}</label>

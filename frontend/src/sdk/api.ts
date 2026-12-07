@@ -7,7 +7,10 @@ import type {
   StreamSummary,
 } from "../types";
 
-// Docker Web 模式默认同源相对路径（由 Nginx 反代 /api）；Electron 桌面端（file://）默认连本机 8000
+// 默认后端 API 基地址三级回退策略：
+// 1) 优先使用构建时注入的 VITE_API_BASE_URL
+// 2) 生产 Web 模式（http/https 且非 Vite dev）使用同源相对路径 ""，由 Nginx 反代 /api
+// 3) 本地开发或 Electron 桌面端（file://）默认直连本机 8000 端口
 export const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL !== undefined
     ? import.meta.env.VITE_API_BASE_URL
@@ -19,6 +22,7 @@ function normalizeBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
 }
 
+// 统一解析 FastAPI 错误体（兼容 detail 为字符串或校验错误数组），非 JSON 时退回 HTTP 状态码
 async function parseError(res: Response, fallback: string): Promise<string> {
   try {
     const body = (await res.json()) as { detail?: unknown };
@@ -29,6 +33,8 @@ async function parseError(res: Response, fallback: string): Promise<string> {
   }
   return `${fallback} (HTTP ${res.status})`;
 }
+
+// --- 视频流状态查询与全量配置 CRUD ---
 
 export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`);
@@ -106,6 +112,8 @@ export async function deleteStreamConfig(baseUrl: string, streamId: string): Pro
   }
 }
 
+// --- RTSP 探测与配置批量导入/导出 ---
+
 export async function probeRtspStream(
   baseUrl: string,
   params: { rtsp_url: string; transport?: "tcp" | "udp"; timeout_sec?: number },
@@ -146,6 +154,8 @@ export async function importStreamConfigs(
   return (await res.json()) as { imported: number; stream_ids: string[] };
 }
 
+// --- 单路视频流运行时控制（重启 / 停止） ---
+
 export async function restartStream(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/restart`,
@@ -165,6 +175,8 @@ export async function stopStream(baseUrl: string, streamId: string): Promise<voi
     throw new Error(`Failed to stop stream ${streamId} (${res.status})`);
   }
 }
+
+// --- 业务日志 SSE 实时流与历史复盘查询 ---
 
 export function buildBizLogSseUrl(baseUrl: string, replay = 150): string {
   return `${normalizeBase(baseUrl)}/api/logs/biz/stream?replay=${replay}`;
@@ -189,6 +201,7 @@ export async function fetchBizLogHistory(
     limit?: number;
   },
 ): Promise<BizLogEntry[]> {
+  // 仅拼接非空筛选条件，避免向后端传递空参数导致误过滤
   const qs = new URLSearchParams({ date: params.date });
   if (params.streamId) qs.set("stream_id", params.streamId);
   if (params.level) qs.set("level", params.level);

@@ -14,9 +14,11 @@ def resolve_target_size(
     aspect_ratio: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     """根据可选的目标宽高和长宽比约束，推算最终输出分辨率 (width, height)。"""
+    # 1) 宽高均已显式指定时直接采用
     if target_w and target_h:
         return int(target_w), int(target_h)
 
+    # 2) 指定了目标长宽比约束：已知单边则按比例推算另一边，均未指定则按该比例内接适配原图
     if aspect_ratio is not None:
         rw, rh = aspect_ratio
         ratio = rw / rh
@@ -24,12 +26,12 @@ def resolve_target_size(
             return int(target_w), max(2, int(round(target_w / ratio)))
         if target_h and not target_w:
             return max(2, int(round(target_h * ratio))), int(target_h)
-        # 宽高均未指定时，按指定长宽比内接适配原图尺寸
         src_ratio = src_w / max(1, src_h)
         if src_ratio > ratio:
             return max(2, int(round(src_h * ratio))), src_h
         return src_w, max(2, int(round(src_w / ratio)))
 
+    # 3) 未指定长宽比但指定了单边：按原图比例等比推算另一边（下限 2 像素以防极端缩放归零）
     if target_w and not target_h:
         scale = target_w / max(1, src_w)
         return int(target_w), max(2, int(round(src_h * scale)))
@@ -50,6 +52,7 @@ def transform_frame(
     pad_color: tuple[int, int, int] = (0, 0, 0),
 ) -> np.ndarray:
     """按目标分辨率与长宽比模式（保持/拉伸/黑边填充/居中裁剪）变换 BGR 帧画面。"""
+    # 1) 计算最终目标尺寸；若与原图一致则零拷贝直接返回
     mode = AspectMode(aspect_mode) if not isinstance(aspect_mode, AspectMode) else aspect_mode
     src_h, src_w = image.shape[:2]
     dst_w, dst_h = resolve_target_size(src_w, src_h, width, height, aspect_ratio)
@@ -57,6 +60,7 @@ def transform_frame(
     if dst_w == src_w and dst_h == src_h:
         return image
 
+    # 2) 按长宽比模式变换：下采样用 INTER_AREA 抑制锯齿，上采样用 INTER_LINEAR 兼顾速度与画质
     if mode == AspectMode.KEEP:
         # 等比缩放至不超过目标尺寸，不拉伸也不补黑边
         scale = min(dst_w / src_w, dst_h / src_h)
@@ -66,10 +70,12 @@ def transform_frame(
         return cv2.resize(image, (new_w, new_h), interpolation=interp)
 
     if mode == AspectMode.STRETCH:
+        # 强制拉伸至目标分辨率，忽略原图比例
         interp = cv2.INTER_AREA if (dst_w < src_w or dst_h < src_h) else cv2.INTER_LINEAR
         return cv2.resize(image, (dst_w, dst_h), interpolation=interp)
 
     if mode == AspectMode.LETTERBOX:
+        # 等比缩放后居中贴入固定尺寸画布，四周以 pad_color 补边，保证目标不变形
         scale = min(dst_w / src_w, dst_h / src_h)
         new_w = max(1, int(round(src_w * scale)))
         new_h = max(1, int(round(src_h * scale)))
@@ -82,6 +88,7 @@ def transform_frame(
         return canvas
 
     if mode == AspectMode.CENTER_CROP:
+        # 按覆盖目标区域的最小倍率等比缩放，再居中裁剪并拷贝为连续内存数组
         scale = max(dst_w / src_w, dst_h / src_h)
         new_w = max(dst_w, int(round(src_w * scale)))
         new_h = max(dst_h, int(round(src_h * scale)))

@@ -22,17 +22,20 @@ async def stream_biz_logs(
     现场业务日志实时 SSE（Server-Sent Events）推送流。
     前端建立连接时会自动补发最近内存缓存，防止刷新页面后日志框白屏。
     """
+    # 1) 先注册当前事件循环的异步订阅队列，再执行历史补发，避免补发期间漏掉新产生的实时日志
     log_hub: LogHub = request.app.state.log_hub
     loop = asyncio.get_running_loop()
     sub_queue = log_hub.subscribe_biz_logs(loop)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
+            # 2) 建连补发最近内存缓冲日志，避免前端刷新或重连后日志面板空白
             if replay > 0:
                 recent = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=replay)
                 for entry in recent:
                     yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
 
+            # 3) 持续推送增量日志；每 15 秒发送一次 SSE 注释心跳，防止 Nginx/代理空闲断连
             while True:
                 if await request.is_disconnected():
                     break
@@ -46,8 +49,10 @@ async def stream_biz_logs(
                     continue
                 yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
         finally:
+            # 4) 连接断开或异常退出时务必退订，防止残留队列泄漏内存
             log_hub.unsubscribe_biz_logs(sub_queue)
 
+    # 关闭 Nginx/代理层响应缓冲（X-Accel-Buffering: no），确保每条日志实时送达浏览器
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",

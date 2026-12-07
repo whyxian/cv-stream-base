@@ -24,7 +24,9 @@ export function App() {
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
   const [cardStreams, setCardStreams] = useState<Array<string | null>>([]);
 
-  // 定时轮询流状态，并维护全局唯一的业务日志 SSE 实时连接
+  // 全局数据生命周期管理：
+  // 1) 首帧立即拉取流列表并建立全局唯一业务日志 SSE 连接
+  // 2) 每 3 秒轮询刷新各路 FPS / 运行状态；切换 apiBaseUrl 或卸载时清理定时器并断开 SSE
   useEffect(() => {
     void refreshStreams();
     connectBizLogs(apiBaseUrl);
@@ -37,7 +39,7 @@ export function App() {
     };
   }, [apiBaseUrl, refreshStreams, connectBizLogs, disconnectBizLogs]);
 
-  // 根据后端返回的流列表初始化“工位独立卡片”模式的默认绑定
+  // 仅在首次拿到后端流列表时初始化“工位卡片”默认绑定，后续保留用户手动切换的选择
   useEffect(() => {
     if (streams.length === 0) return;
     setCardStreams((prev) => (prev.length > 0 ? prev : streams.map((s) => s.stream_id)));
@@ -140,7 +142,7 @@ export function App() {
         </div>
       )}
 
-      {/* 主工作区 */}
+      {/* 主工作区：两种布局共享同一套 Store 与通用组件（中控大屏 = 电视墙 + 跟随焦点日志；工位卡片 = 独立多流卡片） */}
       <main className="min-h-0 flex-1 overflow-hidden p-3">
         {demoMode === "control-room" ? (
           <div className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-12">

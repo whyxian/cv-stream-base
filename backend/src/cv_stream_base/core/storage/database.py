@@ -29,6 +29,7 @@ class AppDatabase:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # 使用单连接 + 可重入锁：FastAPI 路由线程与日志后台写线程共享同一 SQLite 连接
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(
             str(self.db_path),
@@ -41,10 +42,12 @@ class AppDatabase:
     def _init_schema(self) -> None:
         with self._lock:
             cur = self._conn.cursor()
+            # 1) 开启 WAL 模式与忙等待超时：允许读查询与后台日志写入并发，避免工控机磁盘抖动触发 database is locked
             cur.execute("PRAGMA journal_mode=WAL;")
             cur.execute("PRAGMA synchronous=NORMAL;")
             cur.execute("PRAGMA busy_timeout=5000;")
 
+            # 2) 初始化三张核心表及联合索引（配置热更新、跨天业务日志双写查询、业务告警事件归档）
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS streams (
@@ -197,6 +200,7 @@ class AppDatabase:
         keyword: str | None = None,
         limit: int = 500,
     ) -> list[BizLogEntry]:
+        # 1) 动态拼接参数化条件，防止 SQL 注入并尽量命中 (date_str, stream_id, level) 联合索引
         clauses: list[str] = []
         params: list[Any] = []
         if start_date:
@@ -219,6 +223,7 @@ class AppDatabase:
             like = f"%{keyword}%"
             params.extend([like, like, like])
 
+        # 2) 先按时间倒序截断最新 limit 条，再在内存中反转为正序，既保证性能又符合日志从旧到新的阅读习惯
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"""
             SELECT id, ts, level, stream_id, stream_name, message, error_code, hint, repeat_count
@@ -231,7 +236,6 @@ class AppDatabase:
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
 
-        # 按时间正序返回以匹配日志阅读习惯
         entries = [BizLogEntry(**dict(row)) for row in reversed(rows)]
         return entries
 

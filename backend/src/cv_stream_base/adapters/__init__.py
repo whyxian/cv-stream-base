@@ -69,6 +69,7 @@ class AdapterSpec:
     factory: AdapterFactory
 
 
+# 内置适配器元数据注册表：将 Pydantic 参数 Schema 与工厂函数绑定，供 /api/streams/meta 下发给前端动态表单
 BUILTIN_ADAPTER_SPECS: dict[str, AdapterSpec] = {
     "mock_json": AdapterSpec(
         name="mock_json",
@@ -100,6 +101,7 @@ BUILTIN_ADAPTER_SPECS: dict[str, AdapterSpec] = {
     ),
 }
 
+# 精简工厂映射表：供 PipelineManager 按名称实例化对应算法适配器
 BUILTIN_ADAPTERS: dict[str, AdapterFactory] = {
     name: spec.factory for name, spec in BUILTIN_ADAPTER_SPECS.items()
 }

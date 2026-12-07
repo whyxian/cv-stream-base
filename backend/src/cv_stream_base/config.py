@@ -58,6 +58,8 @@ class MediaMtxConfig(BaseModel):
 
 
 class ReconnectConfig(BaseModel):
+    """RTSP 断连指数退避重试参数（max_retries=-1 表示无限重试）。"""
+
     max_retries: int = -1
     base_delay_sec: float = 1.0
     max_delay_sec: float = 30.0
@@ -65,6 +67,8 @@ class ReconnectConfig(BaseModel):
 
 
 class StreamItemConfig(BaseModel):
+    """单路摄像头的拉流、算法适配器与推流全量配置。"""
+
     stream_id: str
     name: str
     rtsp_url: str
@@ -104,6 +108,7 @@ class AppSettings(BaseModel):
 
 def load_settings(config_path: str | Path | None = None) -> AppSettings:
     """从 YAML 文件加载应用配置，未找到默认文件时回退到内置默认配置。"""
+    # 1) 未显式指定路径时，依次在当前工作目录与项目根目录下探测默认 settings.yaml
     if config_path is None:
         default_candidates = [
             Path("config/settings.yaml"),
@@ -114,6 +119,7 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
                 config_path = candidate
                 break
 
+    # 2) 未探测到默认文件则回退内置默认值；若调用方显式传参但文件缺失则立即报错
     if config_path is None:
         return AppSettings()
 
@@ -121,12 +127,13 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
     if not path.exists():
         raise FileNotFoundError(f"Settings file not found: {path}")
 
+    # 3) 解析 YAML 并通过 Pydantic 校验为强类型配置对象
     with path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
 
     settings = AppSettings.model_validate(raw)
 
-    # 支持通过环境变量覆盖容器部署相关的地址与路径（无需修改 settings.yaml）
+    # 4) 应用环境变量覆盖（便于 Docker/K8s 部署时免改 settings.yaml）
     if v := os.getenv("CV_MEDIAMTX_RTSP_PUBLISH_BASE"):
         settings.mediamtx.rtsp_publish_base = v
         # 容器内若默认配置指向宿主机 127.0.0.1:8554 的 Mock 流，自动改写为容器内网关地址

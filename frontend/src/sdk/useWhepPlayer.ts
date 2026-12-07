@@ -23,6 +23,7 @@ export function useWhepPlayer(
   const sessionRef = useRef<WhepSession | null>(null);
   const retryTimerRef = useRef<number | null>(null);
 
+  // 通过递增 nonce 触发 Effect 重建会话，供外部“手动重连”动作使用
   const reconnect = useCallback(() => {
     setNonce((n) => n + 1);
   }, []);
@@ -31,6 +32,7 @@ export function useWhepPlayer(
     let cancelled = false;
     let attempt = 0;
 
+    // 1) 统一清理函数：取消挂起的重连定时器、关闭当前 WHEP 会话并清空 video.srcObject
     const cleanup = () => {
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
@@ -45,6 +47,7 @@ export function useWhepPlayer(
       }
     };
 
+    // 2) 无有效 WHEP 地址（流未运行或未开启推流）时直接标记 offline 并停止重连
     if (!whepUrl) {
       cleanup();
       setStatus("offline");
@@ -52,6 +55,7 @@ export function useWhepPlayer(
       return;
     }
 
+    // 3) 建立 WHEP 会话：先清理旧连接，再绑定流到达与状态机回调
     const connect = async () => {
       if (cancelled) return;
       cleanup();
@@ -59,6 +63,7 @@ export function useWhepPlayer(
       const session = new WhepSession(whepUrl, {
         onStream: (mediaStream) => {
           if (cancelled) return;
+          // 首帧媒体流到达后归零退避计数，并尝试自动播放（吞掉浏览器自动播放策略异常）
           attempt = 0;
           setErrorText(null);
           if (videoRef.current) {
@@ -88,6 +93,7 @@ export function useWhepPlayer(
       }
     };
 
+    // 4) 指数退避重连调度：基础 1s、倍率 1.6x、上限 15s；通过 retryTimerRef 防止同一断线周期重复排期
     const scheduleRetry = () => {
       if (cancelled || retryTimerRef.current !== null) return;
       attempt += 1;
@@ -100,12 +106,14 @@ export function useWhepPlayer(
 
     void connect();
 
+    // 5) 组件卸载或 whepUrl/nonce 变更时置 cancelled，防止旧会话异步回调污染新连接
     return () => {
       cancelled = true;
       cleanup();
     };
   }, [whepUrl, videoRef, nonce]);
 
+  // 利用离屏 Canvas 按视频原始分辨率截取当前帧，并触发浏览器 PNG 文件下载
   const captureSnapshot = useCallback(
     (filename = "snapshot.png") => {
       const video = videoRef.current;

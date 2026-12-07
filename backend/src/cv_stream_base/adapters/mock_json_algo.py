@@ -18,6 +18,7 @@ class MockJsonAlgorithmAdapter:
         self._alert_every = max(1, int(cfg.get("alert_every_frames", 60)))
 
     def process(self, packet: FramePacket) -> AlgoResult:
+        # 1) 根据帧号计算平滑椭圆轨迹检测框，便于肉眼验证叠加渲染、跳帧与端到端延迟
         h, w = packet.height, packet.width
         phase = (packet.frame_id % 120) / 120.0 * 2.0 * math.pi
         cx = int(w * (0.5 + 0.22 * math.cos(phase)))
@@ -26,6 +27,7 @@ class MockJsonAlgorithmAdapter:
         x1, y1 = max(8, cx - bw // 2), max(40, cy - bh // 2)
         x2, y2 = min(w - 8, x1 + bw), min(h - 8, y1 + bh)
 
+        # 2) 按固定帧间隔周期性触发模拟告警，用于联调告警框变色与 L1 业务日志推送链路
         is_alert = packet.frame_id % self._alert_every == 0
         det = Detection(
             bbox=(x1, y1, x2, y2),

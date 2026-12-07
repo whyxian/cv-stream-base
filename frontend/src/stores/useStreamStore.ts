@@ -4,6 +4,7 @@ import type { StreamSummary } from "../types";
 
 const STORAGE_KEY = "cv_stream_base_api_url";
 
+// 优先恢复用户上次保存的后端地址；隐私模式或存储受限时静默回退默认地址
 function getInitialApiUrl(): string {
   try {
     return window.localStorage.getItem(STORAGE_KEY) || DEFAULT_API_BASE_URL;
@@ -32,6 +33,7 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
   loading: false,
   error: null,
 
+  // 1) 规范化并持久化后端 API 地址，随后立即刷新流列表以验证连通性
   setApiBaseUrl: (url) => {
     const clean = url.trim().replace(/\/+$/, "") || DEFAULT_API_BASE_URL;
     try {
@@ -49,7 +51,9 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
     const { apiBaseUrl, activeStreamId } = get();
     set({ loading: true });
     try {
+      // 1) 拉取后端最新流状态摘要列表
       const items = await fetchStreams(apiBaseUrl);
+      // 2) 保持焦点连续性：当前选中流仍在列表中时保留，否则自动回落到第一路流
       const nextActive =
         activeStreamId && items.some((s) => s.stream_id === activeStreamId)
           ? activeStreamId
@@ -63,6 +67,7 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
     }
   },
 
+  // 控制指令下发后立即刷新列表，减少等待下一轮 3s 定时轮询的状态延迟
   restart: async (streamId) => {
     await restartStream(get().apiBaseUrl, streamId);
     await get().refreshStreams();

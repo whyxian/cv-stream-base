@@ -21,6 +21,7 @@ class StreamImportRequest(BaseModel):
     replace: bool = False
 
 
+# 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta")
 def get_streams_meta(request: Request) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（算法适配器 Schema、可用编码器等）。"""
@@ -69,8 +70,10 @@ def list_streams(request: Request) -> dict[str, Any]:
 def create_stream(payload: StreamItemConfig, request: Request) -> dict[str, Any]:
     """新增一路摄像头配置并热启动。"""
     manager = request.app.state.pipeline_manager
+    # 1) 新增接口显式校验唯一性，冲突返回 409，避免误覆盖已有摄像头配置
     if manager.get_stream_config(payload.stream_id) is not None:
         raise HTTPException(status_code=409, detail=f"流 ID 已存在：{payload.stream_id}")
+    # 2) 校验并持久化配置，同时热启动对应视频管线
     try:
         item = manager.upsert_stream(payload)
         return {"status": "created", "item": item}
@@ -92,6 +95,7 @@ def get_stream_config(stream_id: str, request: Request) -> dict[str, Any]:
 def update_stream(stream_id: str, payload: StreamItemConfig, request: Request) -> dict[str, Any]:
     """全量更新单路摄像头配置并热生效（失败自动回滚）。"""
     manager = request.app.state.pipeline_manager
+    # 以 URL 路径中的 stream_id 为准，防止请求体篡改主键导致配置错位
     fixed = payload.model_copy(update={"stream_id": stream_id})
     try:
         item = manager.upsert_stream(fixed)

@@ -53,7 +53,7 @@ export function StreamWall({
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
-  // 后端流列表到达后自动填充空余网格槽位
+  // 1) 后端流列表到达或切换宫格数量时，自动填充新增空槽位并保留用户已手动绑定的槽位；同时修正越界的 heroSlot
   useEffect(() => {
     setSlotBindings((prev) => {
       const next = Array.from({ length: slotCount }, (_, idx) => {
@@ -67,7 +67,9 @@ export function StreamWall({
     setHeroSlot((cur) => (cur >= slotCount ? 0 : cur));
   }, [slotCount, streams]);
 
-  // 执行 FLIP 平滑过渡动画（不卸载重建 StreamPlayer，WebRTC 画面不断流）
+  // 2) FLIP 四步平滑动画（First -> Last -> Invert -> Play）：
+  //    切布局、1+5 切焦点或双击放大/还原时，仅通过 CSS transform 过渡位移和缩放，
+  //    全程不卸载重建各槽位内的 StreamPlayer，从而避免 WebRTC 断流与重新协商。
   useLayoutEffect(() => {
     const prevRects = prevRectsRef.current;
     if (!prevRects) return;
@@ -78,6 +80,7 @@ export function StreamWall({
     cellRefs.current.forEach((el, idx) => {
       const prev = prevRects.get(idx);
       if (!prev) return;
+      // 2.1) Last：DOM 已按新网格布局完成，读取目标位置尺寸并计算与旧位置的位移/缩放差值
       const next = el.getBoundingClientRect();
       if (next.width === 0 || next.height === 0) return;
 
@@ -86,6 +89,7 @@ export function StreamWall({
       const sx = prev.width / next.width;
       const sy = prev.height / next.height;
 
+      // 位置与尺寸几乎未变化时跳过动画，减少无效合成层开销
       if (
         Math.abs(dx) < 1 &&
         Math.abs(dy) < 1 &&
@@ -95,15 +99,17 @@ export function StreamWall({
         return;
       }
 
+      // 2.2) Invert：先禁用过渡，用 transform 将元素瞬间“拉回”切换前的位置和大小，并抬高焦点格层级
       el.style.transformOrigin = "top left";
       el.style.transition = "none";
       el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
       el.style.zIndex = idx === heroSlot ? "20" : "10";
       el.style.willChange = "transform";
 
-      // 强制浏览器读取布局，确保起始帧生效
+      // 强制浏览器同步回流（reflow），确保 Invert 起始帧在开启 transition 前落地
       void el.offsetWidth;
 
+      // 2.3) Play：下一帧开启缓动过渡并将 transform 归零，由浏览器平滑过渡到目标网格位置
       const rafId = window.requestAnimationFrame(() => {
         el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
         el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
@@ -117,6 +123,7 @@ export function StreamWall({
         el.style.willChange = "";
       };
 
+      // 监听 transitionend 并辅以兜底定时器清理内联样式，防止动画被打断时残留 transform/willChange
       const onEnd = (e: TransitionEvent) => {
         if (e.propertyName === "transform") {
           resetStyle();
@@ -142,6 +149,7 @@ export function StreamWall({
     };
   }, [heroSlot, layout, maximizedSlot]);
 
+  // FLIP 第 1 步（First）：在触发会改变网格排布的状态更新前，快照记录每个槽位当前的屏幕坐标与尺寸
   const snapshotRects = () => {
     const rects = new Map<number, DOMRect>();
     cellRefs.current.forEach((el, idx) => {
@@ -161,9 +169,9 @@ export function StreamWall({
     }
   };
 
+  // 3) 点击槽位同步外部焦点流；在 1+5 模式下点击非焦点小格，先快照坐标再切换 heroSlot 触发 FLIP 放大
   const handleFocusCell = (idx: number, boundStreamId: string | null) => {
     onActiveStreamChange?.(boundStreamId);
-    // 1+5 模式下点击任意非焦点小画面，触发 FLIP 过渡并自动切为焦点大画面
     if (layout === "1+5" && maximizedSlot === null && idx !== heroSlot) {
       snapshotRects();
       setHeroSlot(idx);
@@ -177,7 +185,7 @@ export function StreamWall({
         ? "grid-cols-2 grid-rows-2"
         : "grid-cols-3 grid-rows-3";
 
-  // 计算 1+5 模式下每个非焦点格子的显式网格位置
+  // 4) 1+5 模式下按槽位序号计算其余 5 个周边小格的显式网格位置，防止切焦点时自动流排造成格子跳序
   const secondaryOrder = slotBindings
     .map((_, idx) => idx)
     .filter((idx) => idx !== heroSlot);
@@ -259,6 +267,7 @@ export function StreamWall({
           }
 
           return (
+            // 关键：以固定槽位索引 idx 作为 key，配合 FLIP 动画确保切焦点/切布局时底层 WebRTC 实例不销毁重建
             <div
               key={idx}
               ref={(node) => {

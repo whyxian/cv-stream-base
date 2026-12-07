@@ -40,6 +40,7 @@ const RESOLUTION_PRESETS = [
   { label: "VGA (640×480)", w: 640, h: 480 },
 ];
 
+// 生成新增摄像头时的默认配置草稿（默认 TCP 防花屏、无限指数退避重连、auto 自动选最优编码器）
 function createDefaultDraft(index: number): StreamItemConfig {
   return {
     stream_id: `cam_${String(index).padStart(2, "0")}`,
@@ -90,7 +91,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 打开弹窗时加载后端元信息并选中第一路流
+  // 1) 弹窗打开初始化：拉取后端元信息（可用编码器、已注册适配器及参数 Schema），并默认选中第一路流或进入新建态
   useEffect(() => {
     if (!open) return;
     setFeedback(null);
@@ -112,7 +113,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   }, [open, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 切换左侧流时拉取该路完整配置
+  // 2) 切换左侧流时同步加载右侧 4-Tab 草稿：新建态生成默认模板，已有流则拉取后端完整配置并清空旧探测/反馈
   useEffect(() => {
     if (!open) return;
     setProbeResult(null);
@@ -144,6 +145,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const isCreating = selectedId === "__new__";
   const currentAdapterMeta = meta?.adapters.find((a) => a.name === draft.adapter);
 
+  // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
   const handleProbe = async () => {
     setProbing(true);
     setProbeResult(null);
@@ -164,6 +166,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
+  // 4) 保存配置并热生效：按新建/编辑分支落盘 SQLite 并触发后端热启停，完成后刷新全局流列表
   const handleSave = async () => {
     setSaving(true);
     setFeedback(null);
@@ -187,6 +190,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
+  // 5) 删除摄像头并停止后端管线，刷新列表后切回新建态，避免草稿继续指向已删除的 stream_id
   const handleDelete = async () => {
     if (isCreating) return;
     setSaving(true);
@@ -206,6 +210,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
+  // 6) 批量导出：拉取后端全量配置并生成带日期戳的 JSON Blob，通过临时 ObjectURL 触发下载后立即释放
   const handleExport = async () => {
     try {
       const items = await exportStreamConfigs(apiBaseUrl);
@@ -226,6 +231,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
+  // 7) 批量导入：兼容 { items: [...] } 包装结构与纯数组 JSON，导入热生效后刷新列表；重置 input.value 以支持重复导入同名文件
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -349,7 +355,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             </div>
           </aside>
 
-          {/* 右侧 4-Tab 表单区 */}
+          {/* 右侧 4-Tab 表单区：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* Tab 切换栏 */}
             <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-5 py-2">
@@ -805,7 +811,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     </div>
                   )}
 
-                  {/* Tab 4: 算法与动态业务参数 */}
+                  {/* Tab 4: 算法与动态业务参数（切换适配器时清空 adapter_params，防止旧适配器字段残留污染新 Schema） */}
                   {activeTab === "adapter" && (
                     <div className="space-y-4">
                       <div className="space-y-1">

@@ -77,6 +77,7 @@ def main() -> None:
     rtsp_base = args.rtsp_base.rstrip("/")
     prefix = args.prefix.strip("/")
 
+    # 1) 汇总 --file 与 --dir 指定的本地视频素材，并为每个文件构建一路 RTSP 循环推流器
     files: list[Path] = [Path(f) for f in args.file]
     if args.dir:
         files.extend(discover_video_files(Path(args.dir)))
@@ -100,6 +101,7 @@ def main() -> None:
             )
         )
 
+    # 2) 无可用本地视频且启用兜底开关时，自动退化为实时合成测试流，保证开箱即跑
     if not feeders and args.synthetic_if_empty:
         for idx in range(1, max(1, args.synthetic_count) + 1):
             label = f"synthetic_{idx}"
@@ -122,6 +124,7 @@ def main() -> None:
         )
         sys.exit(1)
 
+    # 3) 监听 SIGINT/SIGTERM 信号并在 finally 中统一停止所有 FFmpeg 子进程，防止产生孤儿推流进程
     stop_requested = False
 
     def _handle_sig(_signum: int, _frame: object) -> None:

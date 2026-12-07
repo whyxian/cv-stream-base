@@ -19,15 +19,16 @@ class MockImageAlgorithmAdapter:
         self._defect_interval = max(1, int(cfg.get("defect_interval_frames", 45)))
 
     def process(self, packet: FramePacket) -> AlgoResult:
+        # 1) 拷贝原帧作为画布（避免原地污染上游共享帧），并绘制 ROI 质检区域框
         canvas = packet.image.copy()
         h, w = canvas.shape[:2]
         has_defect = packet.frame_id % self._defect_interval == 0
 
-        # 绘制 ROI 质检区域框
         roi = (int(w * 0.2), int(h * 0.2), int(w * 0.8), int(h * 0.8))
         roi_color = (40, 50, 235) if has_defect else (60, 200, 120)
         cv2.rectangle(canvas, (roi[0], roi[1]), (roi[2], roi[3]), roi_color, 2)
 
+        # 2) 命中模拟缺陷周期时在画布上直接标注红框与文字，并透传 rendered_image 给下游推流器
         alerts: list[AlgoAlert] = []
         if has_defect:
             dx1, dy1 = int(w * 0.42), int(h * 0.42)
