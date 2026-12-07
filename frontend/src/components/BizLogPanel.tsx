@@ -303,36 +303,39 @@ export function BizLogPanel({
         </div>
       </div>
 
-      {/* 级别筛选与关键词搜索栏 */}
-      {!compact && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[#aaaaaa]/20 bg-[#141619] px-3 py-1.5">
-          {(["ALL", "INFO", "WARNING", "ERROR"] as const).map((lvl) => (
-            <button
-              key={lvl}
-              type="button"
-              onClick={() => setLevelFilter(lvl)}
-              className={clsx(
-                "rounded-[3px] px-2 py-0.5 text-[11px] font-medium transition-colors",
-                levelFilter === lvl
-                  ? "bg-white text-[#1e2124]"
-                  : "border border-[#aaaaaa]/20 bg-[#1e2124] text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              {lvl === "ALL" ? t("ui.logs.level_all") : t(LEVEL_STYLES[lvl].labelKey)}
-            </button>
-          ))}
+      {/* 级别筛选与关键词搜索栏（紧凑模式下同样保留，仅收紧内边距以节省卡片高度） */}
+      <div
+        className={clsx(
+          "flex flex-wrap items-center gap-1.5 border-b border-[#aaaaaa]/20 bg-[#141619]",
+          compact ? "px-2.5 py-1" : "px-3 py-1.5",
+        )}
+      >
+        {(["ALL", "INFO", "WARNING", "ERROR"] as const).map((lvl) => (
+          <button
+            key={lvl}
+            type="button"
+            onClick={() => setLevelFilter(lvl)}
+            className={clsx(
+              "rounded-[3px] px-2 py-0.5 text-[11px] font-medium transition-colors",
+              levelFilter === lvl
+                ? "bg-white text-[#1e2124]"
+                : "border border-[#aaaaaa]/20 bg-[#1e2124] text-[#aaaaaa] hover:text-white",
+            )}
+          >
+            {lvl === "ALL" ? t("ui.logs.level_all") : t(LEVEL_STYLES[lvl].labelKey)}
+          </button>
+        ))}
 
-          <div className="relative ml-auto min-w-[120px] max-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#767676]" />
-            <input
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder={t("ui.logs.search_placeholder")}
-              className="plt-mono w-full rounded-[3px] border border-[#aaaaaa]/25 bg-[#1e2124] py-0.5 pl-6 pr-2 text-[11px] text-white placeholder:text-[#767676] outline-none focus:border-white"
-            />
-          </div>
+        <div className="relative ml-auto min-w-[110px] max-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#767676]" />
+          <input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder={t("ui.logs.search_placeholder")}
+            className="plt-mono w-full rounded-[3px] border border-[#aaaaaa]/25 bg-[#1e2124] py-0.5 pl-6 pr-2 text-[11px] text-white placeholder:text-[#767676] outline-none focus:border-white"
+          />
         </div>
-      )}
+      </div>
 
       {/* 实时日志列表（Palantir feed-row 1px 细线分隔风格；支持一键切语言实时重渲染） */}
       <div
