@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import clsx from "clsx";
+import { useI18n, type MessageKey } from "../i18n";
 import {
   buildBizLogDownloadUrl,
   fetchBizLogDates,
@@ -40,23 +41,23 @@ export interface BizLogPanelProps {
 
 const LEVEL_STYLES: Record<
   BizLogLevel,
-  { dot: string; label: string; text: string; border: string }
+  { dot: string; labelKey: MessageKey; text: string; border: string }
 > = {
   INFO: {
     dot: "bg-[#3d8b68]",
-    label: "正常",
+    labelKey: "ui.logs.level_info",
     text: "text-[#aaaaaa]",
     border: "border-l-[#2b5945]",
   },
   WARNING: {
     dot: "bg-[#d4a017]",
-    label: "提醒",
+    labelKey: "ui.logs.level_warning",
     text: "text-[#d4a017]",
     border: "border-l-[#d4a017]",
   },
   ERROR: {
     dot: "bg-[#ff4136]",
-    label: "异常",
+    labelKey: "ui.logs.level_error",
     text: "text-[#ff4136]",
     border: "border-l-[#ff4136]",
   },
@@ -83,6 +84,7 @@ export function BizLogPanel({
   compact = false,
   className,
 }: BizLogPanelProps) {
+  const { t, formatBizLog } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const entries = useBizLogStore((s) => s.entries);
@@ -117,19 +119,21 @@ export function BizLogPanel({
           ? null
           : selectedStream;
 
-  // 2) 对实时日志池执行组合过滤：流 ID -> 级别 -> 多字段关键词（消息正文、错误码、流名称）
+  // 2) 对实时日志池执行组合过滤：流 ID -> 级别 -> 多字段关键词（当前语言翻译正文、排查建议、错误码、流名称）
   const filteredEntries = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return entries.filter((item) => {
       if (effectiveStreamId && item.stream_id !== effectiveStreamId) return false;
       if (levelFilter !== "ALL" && item.level !== levelFilter) return false;
       if (kw) {
-        const hay = `${item.message} ${item.error_code ?? ""} ${item.stream_name ?? ""}`.toLowerCase();
+        const localized = formatBizLog(item);
+        const hay =
+          `${localized.message} ${localized.hint ?? ""} ${item.message} ${item.error_code ?? ""} ${item.stream_name ?? ""}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [entries, effectiveStreamId, levelFilter, keyword]);
+  }, [entries, effectiveStreamId, levelFilter, keyword, formatBizLog]);
 
   // 3) 未暂停滚屏时，每次新日志到达自动滚到底部，方便现场值守持续盯屏
   useEffect(() => {
@@ -175,9 +179,10 @@ export function BizLogPanel({
     })();
   }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, keyword]);
 
-  // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 内容）便于发给 IT 排查，1.5s 后复位图标状态
+  // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 当前语言翻译后的内容）便于发给 IT 排查，1.5s 后复位图标状态
   const handleCopyError = (entry: BizLogEntry) => {
-    const text = `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${entry.message}`;
+    const localized = formatBizLog(entry);
+    const text = `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${localized.message}`;
     void navigator.clipboard?.writeText(text);
     setCopiedId(entry.id);
     window.setTimeout(() => setCopiedId((cur) => (cur === entry.id ? null : cur)), 1500);
@@ -208,10 +213,10 @@ export function BizLogPanel({
                   ? "bg-[#d4a017] animate-pulse"
                   : "bg-[#ff4136]",
             )}
-            title={`实时日志通道：${sseStatus}`}
+            title={t("ui.logs.sse_channel", { status: sseStatus })}
           />
           <span className="text-xs font-semibold tracking-[0.02em] text-white">
-            {title || (mode === "fixed" ? "运行日志" : "现场业务运行日志")}
+            {title || (mode === "fixed" ? t("ui.logs.title_fixed") : t("ui.logs.title_switchable"))}
           </span>
           <span className="plt-mono border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
             {filteredEntries.length}
@@ -233,8 +238,8 @@ export function BizLogPanel({
                 }}
                 className="max-w-[140px] rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[11px] text-white outline-none focus:border-white"
               >
-                <option value="all">全部视频流</option>
-                <option value="__follow__">跟随选中画面</option>
+                <option value="all">{t("ui.logs.all_streams")}</option>
+                <option value="__follow__">{t("ui.logs.follow_focus")}</option>
                 {streams.map((s) => (
                   <option key={s.stream_id} value={s.stream_id}>
                     {s.name}
@@ -243,7 +248,7 @@ export function BizLogPanel({
               </select>
               <button
                 type="button"
-                title="切换跟随当前焦点画面"
+                title={t("ui.logs.toggle_follow_focus")}
                 onClick={() => setFollowFocus((v) => !v)}
                 className={clsx(
                   "rounded-[3px] p-1 transition-colors",
@@ -259,7 +264,7 @@ export function BizLogPanel({
 
           <button
             type="button"
-            title={paused ? "恢复自动滚屏" : "暂停自动滚屏"}
+            title={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}
             onClick={() => setPaused((p) => !p)}
             className={clsx(
               "rounded-[3px] p-1",
@@ -272,7 +277,7 @@ export function BizLogPanel({
           </button>
           <button
             type="button"
-            title="近15天历史复盘与导出"
+            title={t("ui.logs.open_history")}
             onClick={() => setHistoryOpen(true)}
             className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
@@ -280,7 +285,7 @@ export function BizLogPanel({
           </button>
           <button
             type="button"
-            title="清空当前显示"
+            title={t("ui.logs.clear_display")}
             onClick={() => clearLogs(effectiveStreamId ?? undefined)}
             className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#ff4136]"
           >
@@ -304,7 +309,7 @@ export function BizLogPanel({
                   : "border border-[#aaaaaa]/20 bg-[#1e2124] text-[#aaaaaa] hover:text-white",
               )}
             >
-              {lvl === "ALL" ? "全部" : LEVEL_STYLES[lvl].label}
+              {lvl === "ALL" ? t("ui.logs.level_all") : t(LEVEL_STYLES[lvl].labelKey)}
             </button>
           ))}
 
@@ -313,25 +318,26 @@ export function BizLogPanel({
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜关键词 / 错误码..."
+              placeholder={t("ui.logs.search_placeholder")}
               className="plt-mono w-full rounded-[3px] border border-[#aaaaaa]/25 bg-[#1e2124] py-0.5 pl-6 pr-2 text-[11px] text-white placeholder:text-[#767676] outline-none focus:border-white"
             />
           </div>
         </div>
       )}
 
-      {/* 实时日志列表（Palantir feed-row 1px 细线分隔风格） */}
+      {/* 实时日志列表（Palantir feed-row 1px 细线分隔风格；支持一键切语言实时重渲染） */}
       <div
         ref={scrollRef}
         className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs"
       >
         {filteredEntries.length === 0 ? (
           <div className="flex h-full min-h-[100px] items-center justify-center text-[#767676]">
-            暂无运行日志，等待系统推送...
+            {t("ui.logs.empty")}
           </div>
         ) : (
           filteredEntries.map((entry) => {
             const style = LEVEL_STYLES[entry.level];
+            const localized = formatBizLog(entry);
             return (
               <div
                 key={entry.id}
@@ -347,7 +353,7 @@ export function BizLogPanel({
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-medium">
                       <span className={clsx("h-1.5 w-1.5 rounded-full", style.dot)} />
-                      <span className={style.text}>{style.label}</span>
+                      <span className={style.text}>{t(style.labelKey)}</span>
                     </span>
                     {mode === "switchable" && (entry.stream_name || entry.stream_id) && (
                       <span className="plt-mono border border-[#aaaaaa]/20 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa]">
@@ -358,7 +364,7 @@ export function BizLogPanel({
                       <button
                         type="button"
                         onClick={() => handleCopyError(entry)}
-                        title="复制错误码发给 IT"
+                        title={t("ui.logs.copy_error")}
                         className="plt-mono inline-flex items-center gap-1 rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
                       >
                         {entry.error_code}
@@ -377,10 +383,10 @@ export function BizLogPanel({
                   )}
                 </div>
 
-                <p className="mt-1 leading-relaxed text-white/90">{entry.message}</p>
-                {entry.hint && (
+                <p className="mt-1 leading-relaxed text-white/90">{localized.message}</p>
+                {localized.hint && (
                   <p className="mt-0.5 text-[11px] text-[#767676]">
-                    排查建议：{entry.hint}
+                    {t("ui.logs.hint_prefix", { hint: localized.hint })}
                   </p>
                 )}
               </div>
@@ -398,7 +404,7 @@ export function BizLogPanel({
                 <span className="plt-mono text-[11px] text-[#767676]">/0.2.1</span>
                 <History className="h-4 w-4 text-[#aaaaaa]" />
                 <span className="text-sm font-semibold text-white">
-                  现场日志历史复盘（保留近 15 天）
+                  {t("ui.logs.history_title")}
                 </span>
               </div>
               <button
@@ -411,14 +417,14 @@ export function BizLogPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-b border-[#aaaaaa]/20 bg-[#141619] px-4 py-2.5">
-              <span className="text-xs text-[#aaaaaa]">选择日期：</span>
+              <span className="text-xs text-[#aaaaaa]">{t("ui.logs.select_date")}</span>
               <select
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="plt-mono rounded-[3px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2 py-1 text-xs text-white outline-none focus:border-white"
               >
                 {dates.length === 0 ? (
-                  <option value="">暂无历史文件</option>
+                  <option value="">{t("ui.logs.no_history_files")}</option>
                 ) : (
                   dates.map((d) => (
                     <option key={d} value={d}>
@@ -435,19 +441,20 @@ export function BizLogPanel({
                   className="ml-auto inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  导出当天 .log 给 IT
+                  {t("ui.logs.download_daily_log")}
                 </a>
               )}
             </div>
 
             <div className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs">
               {historyLoading ? (
-                <div className="py-12 text-center text-[#aaaaaa]">正在加载历史日志...</div>
+                <div className="py-12 text-center text-[#aaaaaa]">{t("ui.logs.loading_history")}</div>
               ) : historyEntries.length === 0 ? (
-                <div className="py-12 text-center text-[#767676]">该条件下无历史日志记录</div>
+                <div className="py-12 text-center text-[#767676]">{t("ui.logs.empty_history")}</div>
               ) : (
                 historyEntries.map((entry) => {
                   const style = LEVEL_STYLES[entry.level];
+                  const localized = formatBizLog(entry);
                   return (
                     <div
                       key={entry.id}
@@ -456,7 +463,7 @@ export function BizLogPanel({
                       <div className="flex items-center gap-2">
                         <span className="plt-mono text-[11px] text-[#767676]">{entry.ts}</span>
                         <span className={clsx("text-[10px] font-medium", style.text)}>
-                          ● {style.label}
+                          ● {t(style.labelKey)}
                         </span>
                         {entry.error_code && (
                           <span className="plt-mono text-[11px] font-semibold text-[#ff4136]">
@@ -464,9 +471,11 @@ export function BizLogPanel({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-white/90">{entry.message}</p>
-                      {entry.hint && (
-                        <p className="mt-0.5 text-[11px] text-[#767676]">排查建议：{entry.hint}</p>
+                      <p className="mt-1 text-white/90">{localized.message}</p>
+                      {localized.hint && (
+                        <p className="mt-0.5 text-[11px] text-[#767676]">
+                          {t("ui.logs.hint_prefix", { hint: localized.hint })}
+                        </p>
                       )}
                     </div>
                   );

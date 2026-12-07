@@ -23,9 +23,11 @@ class Detection:
 class AlgoAlert:
     """算法触发的业务告警，会自动推送到现场人员的实时日志框。"""
 
-    message: str
+    message: str = ""
     level: Literal["INFO", "WARNING", "ERROR"] = "WARNING"
     detail: dict[str, Any] = field(default_factory=dict)
+    message_key: str | None = None
+    message_params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

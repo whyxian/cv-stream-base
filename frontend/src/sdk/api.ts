@@ -1,3 +1,4 @@
+import { getCurrentLocale, t } from "../i18n";
 import type {
   BizLogEntry,
   BizLogLevel,
@@ -22,6 +23,14 @@ function normalizeBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
 }
 
+// 统一构造带 Accept-Language 的请求头，确保后端路由报错与适配器 Schema 自动跟随前端当前语言
+function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  return {
+    "Accept-Language": getCurrentLocale(),
+    ...extra,
+  };
+}
+
 // 统一解析 FastAPI 错误体（兼容 detail 为字符串或校验错误数组），非 JSON 时退回 HTTP 状态码
 async function parseError(res: Response, fallback: string): Promise<string> {
   try {
@@ -37,18 +46,22 @@ async function parseError(res: Response, fallback: string): Promise<string> {
 // --- 视频流状态查询与全量配置 CRUD ---
 
 export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`, {
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(await parseError(res, "获取视频流列表失败"));
+    throw new Error(await parseError(res, t("ui.sdk.fetch_streams_failed")));
   }
   const data = (await res.json()) as { items: StreamSummary[] };
   return data.items ?? [];
 }
 
 export async function fetchStreamsMeta(baseUrl: string): Promise<StreamsMeta> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/meta`);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/meta`, {
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(await parseError(res, "获取流配置元信息失败"));
+    throw new Error(await parseError(res, t("ui.sdk.fetch_meta_failed")));
   }
   return (await res.json()) as StreamsMeta;
 }
@@ -59,9 +72,12 @@ export async function fetchStreamConfig(
 ): Promise<StreamItemConfig> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/config`,
+    { headers: apiHeaders() },
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, `获取流配置失败: ${streamId}`));
+    throw new Error(
+      await parseError(res, t("ui.sdk.fetch_config_failed", { stream_id: streamId })),
+    );
   }
   return (await res.json()) as StreamItemConfig;
 }
@@ -72,11 +88,11 @@ export async function createStreamConfig(
 ): Promise<StreamSummary> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(config),
   });
   if (!res.ok) {
-    throw new Error(await parseError(res, "新增摄像头配置失败"));
+    throw new Error(await parseError(res, t("ui.sdk.create_stream_failed")));
   }
   const data = (await res.json()) as { item: StreamSummary };
   return data.item;
@@ -91,12 +107,12 @@ export async function updateStreamConfig(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
     {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(config),
     },
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, "更新摄像头配置失败"));
+    throw new Error(await parseError(res, t("ui.sdk.update_stream_failed")));
   }
   const data = (await res.json()) as { item: StreamSummary };
   return data.item;
@@ -105,10 +121,10 @@ export async function updateStreamConfig(
 export async function deleteStreamConfig(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
-    { method: "DELETE" },
+    { method: "DELETE", headers: apiHeaders() },
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, "删除摄像头配置失败"));
+    throw new Error(await parseError(res, t("ui.sdk.delete_stream_failed")));
   }
 }
 
@@ -120,19 +136,21 @@ export async function probeRtspStream(
 ): Promise<RtspProbeResult> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/probe`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(params),
   });
   if (!res.ok) {
-    throw new Error(await parseError(res, "RTSP 连通性探测失败"));
+    throw new Error(await parseError(res, t("ui.sdk.probe_failed")));
   }
   return (await res.json()) as RtspProbeResult;
 }
 
 export async function exportStreamConfigs(baseUrl: string): Promise<StreamItemConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/export`);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/export`, {
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(await parseError(res, "导出配置失败"));
+    throw new Error(await parseError(res, t("ui.sdk.export_failed")));
   }
   const data = (await res.json()) as { items: StreamItemConfig[] };
   return data.items ?? [];
@@ -145,11 +163,11 @@ export async function importStreamConfigs(
 ): Promise<{ imported: number; stream_ids: string[] }> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/import`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items, replace }),
   });
   if (!res.ok) {
-    throw new Error(await parseError(res, "批量导入配置失败"));
+    throw new Error(await parseError(res, t("ui.sdk.import_failed")));
   }
   return (await res.json()) as { imported: number; stream_ids: string[] };
 }

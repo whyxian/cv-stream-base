@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import FramePacket
 from cv_stream_base.core.pipeline import AlgoAlert, AlgoResult, Detection
 
@@ -27,11 +28,11 @@ class MockJsonAlgorithmAdapter:
         x1, y1 = max(8, cx - bw // 2), max(40, cy - bh // 2)
         x2, y2 = min(w - 8, x1 + bw), min(h - 8, y1 + bh)
 
-        # 2) 按固定帧间隔周期性触发模拟告警，用于联调告警框变色与 L1 业务日志推送链路
+        # 2) 按固定帧间隔周期性触发模拟告警：画面叠加标签跟随后端部署语言，告警日志携带结构化 message_key 供前端实时切语言
         is_alert = packet.frame_id % self._alert_every == 0
         det = Detection(
             bbox=(x1, y1, x2, y2),
-            label="未佩戴安全帽" if is_alert else "正常作业",
+            label=t("api.overlay.helmet_missing") if is_alert else t("api.overlay.normal_operation"),
             score=0.94 if is_alert else 0.91,
             is_alert=is_alert,
         )
@@ -40,7 +41,8 @@ class MockJsonAlgorithmAdapter:
         if is_alert:
             alerts.append(
                 AlgoAlert(
-                    message=f"检测到异常动作：未佩戴安全帽（置信度 {det.score:.0%}）",
+                    message_key="log.biz.algo_helmet_missing",
+                    message_params={"confidence": f"{det.score:.0%}"},
                     level="WARNING",
                     detail={"bbox": det.bbox, "score": det.score, "label": det.label},
                 )

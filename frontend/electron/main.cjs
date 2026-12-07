@@ -41,7 +41,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: "#020617",
-    title: "CV Stream Base · 视觉流监控基座",
+    title: "CV Stream Base",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

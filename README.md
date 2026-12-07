@@ -219,6 +219,16 @@ log.biz_error(
 
 ---
 
+## 国际化（i18n）支持
+
+本项目内置前后端一体化国际化体系，默认支持 `zh-CN`（中文）与 `en-US`（英文），所有词条键遵循统一三段式 `<layer>.<domain>.<id>` 规范（`ui.*` / `log.*` / `api.*`）：
+
+- **后端默认语言**：在 `backend/config/settings.yaml` 中配置 `locale: "zh-CN"`（或通过环境变量 `CV_LOCALE=en-US` 覆盖），控制落盘 L1 业务日志、L2 开发日志与脚手架绘制叠加层的默认语言。
+- **REST API 与动态表单按请求语言返回**：前端自动在所有请求中附带 `Accept-Language` 头，后端据此动态返回对应语言的接口错误提示与 `/api/streams/meta` 算法参数表单 Schema（也可通过 `?lang=en-US` 覆盖）。
+- **前端一键切换 + 实时/历史日志即时重渲染**：顶栏右上角提供 `中 / EN` 一键切换，持久化至 `localStorage`；L1 业务日志采用“默认语言文本 + 结构化 `message_key` / `message_params`”双轨落盘，切换语言时实时 SSE 日志与近 15 天历史复盘日志均会即时翻译。
+
+---
+
 ## 测试与校验
 
 ```bash

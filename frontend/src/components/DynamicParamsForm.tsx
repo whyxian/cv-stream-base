@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useI18n } from "../i18n";
 import type { JsonSchemaProperty } from "../types";
 
 export interface DynamicParamsFormProps {
@@ -16,16 +17,17 @@ export interface DynamicParamsFormProps {
  * 新项目在后端新增 Pydantic 参数类后，前端无需改代码即可自动获得对应输入控件。
  */
 export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsFormProps) {
+  const { t } = useI18n();
   const properties = schema?.properties ?? {};
   const keys = Object.keys(properties);
-  const [rawJsonError, setRawJsonError] = useState<string | null>(null);
+  const [rawJsonError, setRawJsonError] = useState(false);
 
   // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为原始 JSON 编辑器并实时校验语法
   if (keys.length === 0) {
     return (
       <div className="space-y-1.5">
         <label className="block text-xs font-medium text-[#aaaaaa]">
-          自定义算法参数（JSON）
+          {t("ui.modal.custom_params_json")}
         </label>
         <textarea
           rows={5}
@@ -33,15 +35,15 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           onChange={(e) => {
             try {
               const parsed = JSON.parse(e.target.value) as Record<string, unknown>;
-              setRawJsonError(null);
+              setRawJsonError(false);
               onChange(parsed);
             } catch {
-              setRawJsonError("JSON 格式无效，请检查括号与引号");
+              setRawJsonError(true);
             }
           }}
           className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
         />
-        {rawJsonError && <p className="text-[11px] text-[#ff4136]">{rawJsonError}</p>}
+        {rawJsonError && <p className="text-[11px] text-[#ff4136]">{t("ui.modal.invalid_json")}</p>}
       </div>
     );
   }

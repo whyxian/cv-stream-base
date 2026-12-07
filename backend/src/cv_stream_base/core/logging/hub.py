@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TextIO
 
 from cv_stream_base.config import LoggingConfig
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.logging.error_codes import ErrorCode, get_error_hint
 from cv_stream_base.core.logging.models import (
     AiLogEvent,
@@ -371,8 +372,10 @@ class LogHub:
         self,
         level: Literal["INFO", "WARNING", "ERROR"],
         module: str,
-        biz_msg: str,
+        biz_msg: str = "",
         *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
         stream_id: str | None = None,
         code: ErrorCode | str | None = None,
         hint: str | None = None,
@@ -384,10 +387,12 @@ class LogHub:
         deduplicate: bool = True,
         source: SourceLocation | None = None,
     ) -> BizLogEntry | None:
-        # 1) 解析排查提示并对业务文案/上下文统一脱敏
+        # 1) 双轨国际化：若提供 message_key 则按后端默认语言渲染兜底文案，同时保留结构化键供前端实时切语言
         code_str = str(code) if code is not None else None
         resolved_hint = hint or get_error_hint(code)
-        clean_biz_msg = str(sanitize_value(biz_msg))
+        clean_params = sanitize_value(message_params or {}) if message_params else {}
+        rendered_msg = biz_msg or (t(message_key, **clean_params) if message_key else "")
+        clean_biz_msg = str(sanitize_value(rendered_msg))
         clean_ctx = sanitize_value(context or {})
 
         # 2) 三层日志自动分流：同步写入 L2 开发日志与 L3 AI 诊断日志（不重复记录）
@@ -447,6 +452,8 @@ class LogHub:
             stream_id=stream_id,
             stream_name=stream_name,
             message=clean_biz_msg,
+            message_key=message_key,
+            message_params=clean_params,
             error_code=code_str,
             hint=resolved_hint,
             repeat_count=repeat_count,
@@ -594,13 +601,26 @@ class LogHub:
                 self._write_queue.task_done()
 
     def _write_biz_entry(self, entry: BizLogEntry, today: str) -> None:
-        # 1) 写入面向现场运维阅读的纯文本中文日志（按天切分）
-        level_zh = {"INFO": "正常", "WARNING": "提醒", "ERROR": "异常"}.get(entry.level, entry.level)
+        # 1) 写入面向现场运维阅读的纯文本日志（按后端默认语言格式化并按天切分）
+        level_key = {
+            "INFO": "log.fmt.level_info",
+            "WARNING": "log.fmt.level_warning",
+            "ERROR": "log.fmt.level_error",
+        }.get(entry.level)
+        level_label = t(level_key) if level_key else entry.level
         stream_tag = f"[{entry.stream_name or entry.stream_id}] " if entry.stream_id else ""
-        code_tag = f"（错误码：{entry.error_code}）" if entry.error_code else ""
-        hint_tag = f" | 排查建议：{entry.hint}" if entry.hint else ""
-        repeat_tag = f" (此前折叠 {entry.repeat_count} 次)" if entry.repeat_count > 1 else ""
-        line = f"[{entry.ts}] [{level_zh}] {stream_tag}{entry.message}{code_tag}{repeat_tag}{hint_tag}\n"
+        code_tag = (
+            t("log.fmt.error_code_suffix", code=entry.error_code)
+            if entry.error_code
+            else ""
+        )
+        hint_tag = t("log.fmt.hint_suffix", hint=entry.hint) if entry.hint else ""
+        repeat_tag = (
+            t("log.fmt.repeat_suffix", count=entry.repeat_count)
+            if entry.repeat_count > 1
+            else ""
+        )
+        line = f"[{entry.ts}] [{level_label}] {stream_tag}{entry.message}{code_tag}{repeat_tag}{hint_tag}\n"
 
         biz_fh = self._get_daily_handle(self.biz_dir / f"{today}.log", today)
         biz_fh.write(line)
@@ -896,8 +916,10 @@ class ScopedLogger:
 
     def biz_info(
         self,
-        biz_msg: str,
+        biz_msg: str = "",
         *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
         dev_msg: str | None = None,
         context: dict[str, Any] | None = None,
         deduplicate: bool = False,
@@ -908,6 +930,8 @@ class ScopedLogger:
             "INFO",
             self._module,
             biz_msg,
+            message_key=message_key,
+            message_params=message_params,
             stream_id=self._stream_id,
             dev_msg=dev_msg,
             context=context,
@@ -919,8 +943,10 @@ class ScopedLogger:
 
     def biz_warning(
         self,
-        biz_msg: str,
+        biz_msg: str = "",
         *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
         code: ErrorCode | str | None = None,
         hint: str | None = None,
         dev_msg: str | None = None,
@@ -934,6 +960,8 @@ class ScopedLogger:
             "WARNING",
             self._module,
             biz_msg,
+            message_key=message_key,
+            message_params=message_params,
             stream_id=self._stream_id,
             code=code,
             hint=hint,
@@ -948,8 +976,10 @@ class ScopedLogger:
 
     def biz_error(
         self,
-        biz_msg: str,
+        biz_msg: str = "",
         *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
         code: ErrorCode | str | None = None,
         hint: str | None = None,
         dev_msg: str | None = None,
@@ -963,6 +993,8 @@ class ScopedLogger:
             "ERROR",
             self._module,
             biz_msg,
+            message_key=message_key,
+            message_params=message_params,
             stream_id=self._stream_id,
             code=code,
             hint=hint,

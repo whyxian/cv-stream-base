@@ -16,60 +16,60 @@ from cv_stream_base.mock_rtsp.publisher import (
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="通过 MediaMTX 将本地测试视频文件（或合成测试画面）循环转为实时 RTSP 测试流。"
+        description="Loop local video files (or synthetic test frames) as live RTSP streams via MediaMTX."
     )
     parser.add_argument(
         "--file",
         action="append",
         default=[],
-        help="指定要推流的视频文件（可重复传入多个）",
+        help="Local video file to publish (repeatable)",
     )
     parser.add_argument(
         "--dir",
         type=str,
         default=None,
-        help="扫描该目录下所有视频文件（支持 .mp4/.avi/.mkv/.mov/.flv）",
+        help="Scan a directory for video files (.mp4/.avi/.mkv/.mov/.flv)",
     )
     parser.add_argument(
         "--rtsp-base",
         type=str,
         default="rtsp://127.0.0.1:8554",
-        help="MediaMTX RTSP 基础地址",
+        help="MediaMTX RTSP base URL",
     )
     parser.add_argument(
         "--prefix",
         type=str,
         default="mock",
-        help="RTSP 路径前缀（例如 mock -> rtsp://host:8554/mock/<文件名>）",
+        help="RTSP path prefix (e.g. mock -> rtsp://host:8554/mock/<stem>)",
     )
-    parser.add_argument("--fps", type=float, default=25.0, help="合成流或重编码推流的目标帧率")
+    parser.add_argument("--fps", type=float, default=25.0, help="Target FPS for synthetic or re-encoded streams")
     parser.add_argument(
         "--reencode",
         action="store_true",
-        help="循环推本地视频时强制转码为 H.264（适用于非 H.264 编码的 AVI/MOV 文件）",
+        help="Force H.264 re-encoding for local files (needed for non-H.264 AVI/MOV sources)",
     )
     parser.add_argument(
         "--synthetic-if-empty",
         action="store_true",
-        help="未发现本地视频文件时，自动生成合成测试 RTSP 流",
+        help="Generate synthetic test RTSP streams when no local video files are found",
     )
     parser.add_argument(
         "--synthetic-count",
         type=int,
         default=2,
-        help="触发 --synthetic-if-empty 时生成的合成流路数",
+        help="Number of synthetic streams to spawn when --synthetic-if-empty triggers",
     )
     parser.add_argument(
         "--drop-every",
         type=float,
         default=0.0,
-        help="故障注入：每隔 N 秒模拟一次断流（0 表示关闭）",
+        help="Fault injection: simulate a stream drop every N seconds (0 disables)",
     )
     parser.add_argument(
         "--drop-duration",
         type=float,
         default=5.0,
-        help="故障注入：每次模拟断流持续的秒数",
+        help="Fault injection: duration in seconds for each simulated stream drop",
     )
     parser.add_argument("--ffmpeg-bin", type=str, default="ffmpeg")
 

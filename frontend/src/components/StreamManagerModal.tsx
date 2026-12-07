@@ -13,6 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import clsx from "clsx";
+import { t as translate, useI18n } from "../i18n";
 import {
   createStreamConfig,
   deleteStreamConfig,
@@ -44,7 +45,7 @@ const RESOLUTION_PRESETS = [
 function createDefaultDraft(index: number): StreamItemConfig {
   return {
     stream_id: `cam_${String(index).padStart(2, "0")}`,
-    name: `${index}号工位摄像头`,
+    name: translate("ui.modal.default_cam_name", { index }),
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_1",
     enabled: true,
     target_fps: 12,
@@ -75,6 +76,7 @@ function createDefaultDraft(index: number): StreamItemConfig {
  * 支持摄像头增删改查、RTSP 连通性探测、4 分组参数表单、动态算法参数 Schema 表单及批量导入导出。
  */
 export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
+  const { locale, t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
@@ -91,11 +93,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 1) 弹窗打开初始化：拉取后端元信息（可用编码器、已注册适配器及参数 Schema），并默认选中第一路流或进入新建态
+  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（适配器描述与参数 Schema）
   useEffect(() => {
     if (!open) return;
-    setFeedback(null);
-    setProbeResult(null);
     void (async () => {
       try {
         const m = await fetchStreamsMeta(apiBaseUrl);
@@ -104,6 +104,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
         // 忽略元信息加载错误，表单仍可降级运行
       }
     })();
+  }, [open, apiBaseUrl, locale]);
+
+  // 1.1) 弹窗打开初始化选中流与反馈状态
+  useEffect(() => {
+    if (!open) return;
+    setFeedback(null);
+    setProbeResult(null);
 
     if (streams.length > 0) {
       setSelectedId(streams[0].stream_id);
@@ -174,10 +181,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       if (isCreating) {
         await createStreamConfig(apiBaseUrl, draft);
         setSelectedId(draft.stream_id);
-        setFeedback({ type: "ok", text: `已新增并热启动：${draft.name}` });
+        setFeedback({ type: "ok", text: t("ui.modal.feedback_created", { name: draft.name }) });
       } else {
         await updateStreamConfig(apiBaseUrl, draft.stream_id, draft);
-        setFeedback({ type: "ok", text: `配置已保存并热生效：${draft.name}` });
+        setFeedback({ type: "ok", text: t("ui.modal.feedback_updated", { name: draft.name }) });
       }
       await refreshStreams();
     } catch (err) {
@@ -199,7 +206,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       await deleteStreamConfig(apiBaseUrl, draft.stream_id);
       await refreshStreams();
       setSelectedId("__new__");
-      setFeedback({ type: "ok", text: `已删除摄像头：${draft.stream_id}` });
+      setFeedback({ type: "ok", text: t("ui.modal.feedback_deleted", { stream_id: draft.stream_id }) });
     } catch (err) {
       setFeedback({
         type: "err",
@@ -241,7 +248,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
       const res = await importStreamConfigs(apiBaseUrl, items, false);
       await refreshStreams();
-      setFeedback({ type: "ok", text: `已批量导入 ${res.imported} 路摄像头配置并热生效` });
+      setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
     } catch (err) {
       setFeedback({
         type: "err",
@@ -261,7 +268,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             <span className="plt-mono text-[11px] text-[#767676]">/0.3</span>
             <Settings2 className="h-4 w-4 text-[#aaaaaa]" />
             <span className="text-sm font-semibold text-white">
-              视频流全量配置中心（SQLite 热持久化）
+              {t("ui.modal.title")}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -271,7 +278,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
             >
               <Download className="h-3.5 w-3.5" />
-              导出 JSON
+              {t("ui.modal.export_json")}
             </button>
             <button
               type="button"
@@ -279,7 +286,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
             >
               <Upload className="h-3.5 w-3.5" />
-              导入 JSON
+              {t("ui.modal.import_json")}
             </button>
             <input
               ref={fileInputRef}
@@ -313,7 +320,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               )}
             >
               <Plus className="h-3.5 w-3.5" />
-              新增摄像头
+              {t("ui.modal.add_camera")}
             </button>
 
             <div className="flex-1 space-y-1.5 overflow-y-auto">
@@ -361,10 +368,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-5 py-2">
               {(
                 [
-                  { id: "ingest", label: "/01 基础与拉流" },
-                  { id: "reconnect", label: "/02 断连重试" },
-                  { id: "publish", label: "/03 推流与编码" },
-                  { id: "adapter", label: "/04 算法与业务参数" },
+                  { id: "ingest", label: t("ui.modal.tab_ingest") },
+                  { id: "reconnect", label: t("ui.modal.tab_reconnect") },
+                  { id: "publish", label: t("ui.modal.tab_publish") },
+                  { id: "adapter", label: t("ui.modal.tab_adapter") },
                 ] as const
               ).map((tab) => (
                 <button
@@ -388,7 +395,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               {loadingConfig ? (
                 <div className="flex h-full items-center justify-center text-[#aaaaaa]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  正在加载流配置...
+                  {t("ui.modal.loading_config")}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -398,7 +405,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            流 ID（唯一标识）
+                            {t("ui.modal.stream_id_label")}
                           </label>
                           <input
                             value={draft.stream_id}
@@ -406,25 +413,27 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             onChange={(e) =>
                               setDraft({ ...draft, stream_id: e.target.value.trim() })
                             }
-                            placeholder="例如 cam_03"
+                            placeholder={t("ui.modal.stream_id_placeholder")}
                             className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white disabled:opacity-50"
                           />
                         </div>
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            摄像头显示名称
+                            {t("ui.modal.camera_name_label")}
                           </label>
                           <input
                             value={draft.name}
                             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                            placeholder="例如 3号工位-包装工序"
+                            placeholder={t("ui.modal.camera_name_placeholder")}
                             className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                       </div>
 
                       <div className="space-y-1">
-                        <label className="block font-medium text-[#aaaaaa]">RTSP 视频流地址</label>
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.rtsp_url_label")}
+                        </label>
                         <div className="flex gap-2">
                           <input
                             value={draft.rtsp_url}
@@ -443,7 +452,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             ) : (
                               <Radio className="h-3.5 w-3.5" />
                             )}
-                            测试连接
+                            {t("ui.modal.test_connection")}
                           </button>
                         </div>
                         {probeResult && (
@@ -458,13 +467,17 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             {probeResult.ok ? (
                               <>
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3d8b68]" />
-                                连接成功：{probeResult.width}×{probeResult.height} @{" "}
-                                {probeResult.fps} FPS（编码：{probeResult.codec}）
+                                {t("ui.modal.probe_ok", {
+                                  width: probeResult.width ?? 0,
+                                  height: probeResult.height ?? 0,
+                                  fps: probeResult.fps ?? 0,
+                                  codec: probeResult.codec ?? "unknown",
+                                })}
                               </>
                             ) : (
                               <>
                                 <XCircle className="h-3.5 w-3.5 shrink-0 text-[#ff4136]" />
-                                连接失败：{probeResult.error}
+                                {t("ui.modal.probe_fail", { error: probeResult.error ?? "" })}
                               </>
                             )}
                           </div>
@@ -474,7 +487,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            目标采样帧率（FPS）
+                            {t("ui.modal.target_fps_label")}
                           </label>
                           <input
                             type="number"
@@ -488,7 +501,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">传输协议</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.transport_label")}
+                          </label>
                           <select
                             value={draft.transport}
                             onChange={(e) =>
@@ -499,13 +514,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             }
                             className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           >
-                            <option value="tcp">TCP（推荐，防花屏）</option>
+                            <option value="tcp">{t("ui.modal.transport_tcp")}</option>
                             <option value="udp">UDP</option>
                           </select>
                         </div>
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            读流超时（秒）
+                            {t("ui.modal.read_timeout_label")}
                           </label>
                           <input
                             type="number"
@@ -526,7 +541,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-3">
                         <div className="flex items-center justify-between">
-                          <span className="font-medium text-white">目标分辨率与比例</span>
+                          <span className="font-medium text-white">
+                            {t("ui.modal.resolution_title")}
+                          </span>
                           <div className="flex gap-1">
                             {RESOLUTION_PRESETS.map((p) => (
                               <button
@@ -550,7 +567,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 width: e.target.value ? Number(e.target.value) : null,
                               })
                             }
-                            placeholder="宽（如 1280）"
+                            placeholder={t("ui.modal.width_placeholder")}
                             className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           />
                           <input
@@ -562,7 +579,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 height: e.target.value ? Number(e.target.value) : null,
                               })
                             }
-                            placeholder="高（如 720）"
+                            placeholder={t("ui.modal.height_placeholder")}
                             className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           />
                           <select
@@ -575,19 +592,21 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             }
                             className="rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
                           >
-                            <option value="letterbox">letterbox（等比补黑边）</option>
-                            <option value="keep">keep（等比不补边）</option>
-                            <option value="center_crop">center_crop（居中裁剪）</option>
-                            <option value="stretch">stretch（直接拉伸）</option>
+                            <option value="letterbox">{t("ui.modal.aspect_letterbox")}</option>
+                            <option value="keep">{t("ui.modal.aspect_keep")}</option>
+                            <option value="center_crop">{t("ui.modal.aspect_center_crop")}</option>
+                            <option value="stretch">{t("ui.modal.aspect_stretch")}</option>
                           </select>
                         </div>
                       </div>
 
                       <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-white">启用该路视频流</div>
+                          <div className="font-medium text-white">
+                            {t("ui.modal.enable_stream_title")}
+                          </div>
                           <div className="text-[11px] text-[#767676]">
-                            关闭后仅保存配置不占用拉流与编码资源
+                            {t("ui.modal.enable_stream_desc")}
                           </div>
                         </div>
                         <input
@@ -605,9 +624,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     <div className="space-y-4">
                       <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-white">断连无限重试（推荐）</div>
+                          <div className="font-medium text-white">
+                            {t("ui.modal.infinite_retry_title")}
+                          </div>
                           <div className="text-[11px] text-[#767676]">
-                            工业现场相机断网或重启后持续按指数退避重连，直到恢复
+                            {t("ui.modal.infinite_retry_desc")}
                           </div>
                         </div>
                         <input
@@ -628,7 +649,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       {draft.reconnect.max_retries >= 0 && (
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">最大重试次数</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.max_retries_label")}
+                          </label>
                           <input
                             type="number"
                             min={0}
@@ -650,7 +673,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            初始重试间隔（秒）
+                            {t("ui.modal.base_delay_label")}
                           </label>
                           <input
                             type="number"
@@ -671,7 +694,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                         </div>
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            最大重试间隔（秒）
+                            {t("ui.modal.max_delay_label")}
                           </label>
                           <input
                             type="number"
@@ -690,7 +713,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">指数退避倍数</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.backoff_factor_label")}
+                          </label>
                           <input
                             type="number"
                             min={1}
@@ -717,9 +742,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     <div className="space-y-4">
                       <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                         <div>
-                          <div className="font-medium text-white">开启 MediaMTX 实时推流</div>
+                          <div className="font-medium text-white">
+                            {t("ui.modal.enable_publish_title")}
+                          </div>
                           <div className="text-[11px] text-[#767676]">
-                            关闭后仅在后端跑算法和业务日志，不向前端推送实时画面
+                            {t("ui.modal.enable_publish_desc")}
                           </div>
                         </div>
                         <input
@@ -734,7 +761,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       <div className="grid grid-cols-3 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">推流帧率（FPS）</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.publish_fps_label")}
+                          </label>
                           <input
                             type="number"
                             min={1}
@@ -747,7 +776,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">推流宽度（偶数）</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.publish_width_label")}
+                          </label>
                           <input
                             type="number"
                             step={2}
@@ -759,7 +790,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">推流高度（偶数）</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.publish_height_label")}
+                          </label>
                           <input
                             type="number"
                             step={2}
@@ -774,22 +807,26 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">目标码率</label>
+                          <label className="block font-medium text-[#aaaaaa]">
+                            {t("ui.modal.publish_bitrate_label")}
+                          </label>
                           <input
                             value={draft.publish_bitrate}
                             onChange={(e) =>
                               setDraft({ ...draft, publish_bitrate: e.target.value })
                             }
-                            placeholder="例如 1.5M / 2M / 4M"
+                            placeholder={t("ui.modal.publish_bitrate_placeholder")}
                             className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                           />
                         </div>
                         <div className="space-y-1">
                           <label className="block font-medium text-[#aaaaaa]">
-                            H.264 编码器
+                            {t("ui.modal.encoder_label")}
                             {meta?.recommended_encoder && (
                               <span className="plt-mono ml-2 font-normal text-[#3d8b68]">
-                                （探测推荐：{meta.recommended_encoder}）
+                                {t("ui.modal.encoder_recommended", {
+                                  encoder: meta.recommended_encoder,
+                                })}
                               </span>
                             )}
                           </label>
@@ -802,7 +839,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                           >
                             {(meta?.encoders ?? ["auto", "libx264", "h264_nvenc"]).map((enc) => (
                               <option key={enc} value={enc}>
-                                {enc === "auto" ? "auto（自动探测最优编码器）" : enc}
+                                {enc === "auto" ? t("ui.modal.encoder_auto") : enc}
                               </option>
                             ))}
                           </select>
@@ -815,7 +852,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   {activeTab === "adapter" && (
                     <div className="space-y-4">
                       <div className="space-y-1">
-                        <label className="block font-medium text-[#aaaaaa]">算法适配器</label>
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.adapter_label")}
+                        </label>
                         <select
                           value={draft.adapter}
                           onChange={(e) =>
@@ -842,7 +881,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
                       <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
                         <div className="mb-3 text-xs font-semibold text-white">
-                          适配器专属参数（由后端 Schema 自动生成）
+                          {t("ui.modal.adapter_params_title")}
                         </div>
                         <DynamicParamsForm
                           schema={currentAdapterMeta?.params_schema}
@@ -880,7 +919,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    删除
+                    {t("ui.modal.delete")}
                   </button>
                 )}
                 <button
@@ -894,7 +933,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  {isCreating ? "保存并热启动" : "保存并热生效"}
+                  {isCreating ? t("ui.modal.save_create") : t("ui.modal.save_update")}
                 </button>
               </div>
             </div>

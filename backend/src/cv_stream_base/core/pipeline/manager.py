@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import av
 
 from cv_stream_base.config import AppSettings, StreamItemConfig
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import AspectMode, StreamState
 from cv_stream_base.core.logging import ErrorCode, LogHub, sanitize_url
 from cv_stream_base.core.pipeline.models import AlgorithmAdapter
@@ -63,7 +64,7 @@ class PipelineManager:
         if self._db is not None:
             seeded = self._db.seed_streams_if_empty(self._settings.streams)
             if seeded > 0:
-                self._log.dev_info("Seeded initial streams from settings.yaml into SQLite", count=seeded)
+                self._log.dev_info(t("log.dev.manager_seeded_streams"), count=seeded)
             items = self._db.list_streams()
         else:
             items = list(self._settings.streams)
@@ -73,13 +74,18 @@ class PipelineManager:
             with self._lock:
                 self._configs[item.stream_id] = item
             if not item.enabled:
-                self._log.dev_info("Skipping disabled stream", stream_id=item.stream_id)
+                self._log.dev_info(t("log.dev.manager_skip_disabled"), stream_id=item.stream_id)
                 continue
             self.add_and_start(item)
 
-    def _validate_adapter_params(self, item: StreamItemConfig) -> StreamItemConfig:
+    def _validate_adapter_params(
+        self,
+        item: StreamItemConfig,
+        *,
+        locale: str | None = None,
+    ) -> StreamItemConfig:
         if item.adapter not in self._adapter_factories:
-            raise ValueError(f"未找到算法适配器：{item.adapter}")
+            raise ValueError(t("api.stream.adapter_not_found", locale=locale, adapter=item.adapter))
         spec = self._adapter_specs.get(item.adapter)
         if spec is not None:
             validated = spec.params_model.model_validate(item.adapter_params)
@@ -95,11 +101,12 @@ class PipelineManager:
             # 2) 通过适配器工厂实例化算法对象，装配并启动新管线
             factory = self._adapter_factories.get(item.adapter)
             if factory is None:
-                msg = f"Unknown algorithm adapter: {item.adapter}"
+                msg = t("api.stream.adapter_not_found", adapter=item.adapter)
                 self._log.biz_error(
-                    f"{item.name} 启动失败：未找到算法适配器 {item.adapter}",
+                    message_key="log.biz.pipeline_adapter_missing",
+                    message_params={"name": item.name, "adapter": item.adapter},
                     code=ErrorCode.PIPE_INIT_ERROR,
-                    dev_msg=msg,
+                    dev_msg=t("log.dev.manager_adapter_missing"),
                     context={"stream_id": item.stream_id, "adapter": item.adapter},
                 )
                 raise KeyError(msg)
@@ -118,7 +125,7 @@ class PipelineManager:
             pipeline.start()
             return pipeline
 
-    def upsert_stream(self, item: StreamItemConfig) -> dict[str, Any]:
+    def upsert_stream(self, item: StreamItemConfig, *, locale: str | None = None) -> dict[str, Any]:
         """
         新增或热更新单路摄像头全量配置（支持失败自动回滚与密码保留）。
         """
@@ -131,7 +138,10 @@ class PipelineManager:
 
             # 2) 还原未改动的脱敏密码（***），并对适配器参数执行 Pydantic 强校验
             resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
-            candidate = self._validate_adapter_params(item.model_copy(update={"rtsp_url": resolved_url}))
+            candidate = self._validate_adapter_params(
+                item.model_copy(update={"rtsp_url": resolved_url}),
+                locale=locale,
+            )
 
             # 3) 停止并移除旧管线，按新配置热启动并持久化到 SQLite
             if item.stream_id in self._pipelines:
@@ -156,10 +166,10 @@ class PipelineManager:
                 raise
 
             # 5) 记录业务审计日志并返回最新摘要
-            action_zh = "更新" if old_cfg is not None else "新增"
+            msg_key = "log.biz.stream_updated" if old_cfg is not None else "log.biz.stream_created"
             self._log.biz_info(
-                f"已{action_zh}摄像头配置：{candidate.name}（{candidate.stream_id}）",
-                dev_msg=f"Stream config upserted: {candidate.stream_id}",
+                message_key=msg_key,
+                message_params={"name": candidate.name, "stream_id": candidate.stream_id},
                 context={"stream_id": candidate.stream_id, "enabled": candidate.enabled, "rtsp_url": candidate.rtsp_url},
             )
             return self._serialize_summary(candidate.stream_id)
@@ -175,8 +185,8 @@ class PipelineManager:
             if existed:
                 name = cfg.name if cfg else stream_id
                 self._log.biz_info(
-                    f"已删除摄像头配置：{name}（{stream_id}）",
-                    dev_msg=f"Stream config deleted: {stream_id}",
+                    message_key="log.biz.stream_deleted",
+                    message_params={"name": name, "stream_id": stream_id},
                 )
             return existed
 
@@ -255,6 +265,7 @@ class PipelineManager:
         *,
         transport: str = "tcp",
         timeout_sec: float = 3.0,
+        locale: str | None = None,
     ) -> dict[str, Any]:
         """探测 RTSP 地址连通性并尝试解 1 帧，返回分辨率、帧率与编码信息。"""
         # 1) 构造低延迟、带读超时的探测参数，防止坏地址阻塞接口线程
@@ -274,7 +285,7 @@ class PipelineManager:
             container = av.open(rtsp_url, options=options, timeout=(timeout_sec, timeout_sec))
             video_stream = next((s for s in container.streams if s.type == "video"), None)
             if video_stream is None:
-                return {"ok": False, "error": "流中未检测到视频轨道"}
+                return {"ok": False, "error": t("api.stream.no_video_track", locale=locale)}
 
             width = int(video_stream.width or 0)
             height = int(video_stream.height or 0)
@@ -301,26 +312,19 @@ class PipelineManager:
                 with contextlib.suppress(Exception):
                     container.close()
 
-    def get_meta(self) -> dict[str, Any]:
-        """返回前端动态配置表单所需的元信息（适配器 Schema、可用编码器与枚举项）。"""
+    def get_meta(self, *, locale: str | None = None) -> dict[str, Any]:
+        """返回前端动态配置表单所需的元信息（按请求语言本地化适配器 Schema、可用编码器与枚举项）。"""
         adapters_meta: list[dict[str, Any]] = []
         for name in sorted(self._adapter_factories.keys()):
             spec = self._adapter_specs.get(name)
             if spec is not None:
-                adapters_meta.append(
-                    {
-                        "name": spec.name,
-                        "label": spec.label,
-                        "description": spec.description,
-                        "params_schema": spec.params_model.model_json_schema(),
-                    }
-                )
+                adapters_meta.append(spec.localize_meta(locale=locale))
             else:
                 adapters_meta.append(
                     {
                         "name": name,
                         "label": name,
-                        "description": "自定义算法适配器",
+                        "description": t("api.adapter.custom_desc", locale=locale),
                         "params_schema": {"type": "object", "properties": {}},
                     }
                 )

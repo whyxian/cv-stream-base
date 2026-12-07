@@ -11,6 +11,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger
 
 _HW_ENCODER_CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_videotoolbox")
@@ -224,9 +225,10 @@ class VideoPublisher:
             self._metrics.last_error = f"FFmpeg binary not found: {self._ffmpeg_bin}"
             if self._log:
                 self._log.biz_error(
-                    f"{self.name} 推流启动失败：未检测到 FFmpeg",
+                    message_key="log.biz.push_ffmpeg_missing",
+                    message_params={"name": self.name},
                     code=ErrorCode.PUSH_FFMPEG_MISSING,
-                    dev_msg=self._metrics.last_error,
+                    dev_msg=t("log.dev.push_ffmpeg_missing"),
                     context={"ffmpeg_bin": self._ffmpeg_bin},
                 )
             return self
@@ -340,7 +342,7 @@ class VideoPublisher:
         self._stderr_tail.clear()
         if self._log:
             self._log.breadcrumb("ffmpeg_starting", encoder=self._metrics.encoder, path=self._path)
-            self._log.dev_info("Starting FFmpeg publisher", cmd=" ".join(cmd))
+            self._log.dev_info(t("log.dev.push_ffmpeg_starting"), cmd=" ".join(cmd))
 
         proc = subprocess.Popen(
             cmd,
@@ -487,10 +489,16 @@ class VideoPublisher:
         self._metrics.last_error = str(exc)
         if self._log:
             self._log.breadcrumb("ffmpeg_crashed", restart_count=self._metrics.restart_count)
+            dev_key = (
+                "log.dev.push_pipe_broken"
+                if code == ErrorCode.PUSH_PIPE_BROKEN
+                else "log.dev.push_process_crashed"
+            )
             self._log.biz_error(
-                f"{self.name} 视频推流中断，{backoff:.1f}秒后自动重建通道",
+                message_key="log.biz.push_restarting",
+                message_params={"name": self.name, "delay": f"{backoff:.1f}"},
                 code=code,
-                dev_msg=f"FFmpeg publisher failed: {exc}",
+                dev_msg=t(dev_key),
                 context={
                     "encoder": self._metrics.encoder,
                     "path": self._path,

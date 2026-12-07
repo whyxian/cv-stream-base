@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { WhepSession, type PlayerStatus } from "./whepClient";
 
 export type { PlayerStatus };
@@ -75,7 +76,7 @@ export function useWhepPlayer(
           if (cancelled) return;
           setStatus(nextStatus);
           if (nextStatus === "reconnecting") {
-            setErrorText(detail ?? "连接已断开，正在重连...");
+            setErrorText(detail ?? t("ui.sdk.whep_disconnected"));
             scheduleRetry();
           }
         },

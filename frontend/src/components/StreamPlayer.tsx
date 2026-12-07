@@ -7,6 +7,7 @@ import {
   VideoOff,
 } from "lucide-react";
 import clsx from "clsx";
+import { useI18n } from "../i18n";
 import { useWhepPlayer, type PlayerStatus } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
 
@@ -56,6 +57,7 @@ export function StreamPlayer({
   compact = false,
   className,
 }: StreamPlayerProps) {
+  const { t } = useI18n();
   const streams = useStreamStore((s) => s.streams);
   const restartBackendStream = useStreamStore((s) => s.restart);
 
@@ -128,7 +130,7 @@ export function StreamPlayer({
               onChange={(e) => onSelectStream?.(e.target.value || null)}
               className="max-w-[180px] truncate rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-xs font-medium text-white outline-none focus:border-white"
             >
-              <option value="">-- 未绑定流 --</option>
+              <option value="">{t("ui.player.unbound_option")}</option>
               {streams.map((item) => (
                 <option key={item.stream_id} value={item.stream_id}>
                   {item.name} ({item.stream_id})
@@ -137,7 +139,7 @@ export function StreamPlayer({
             </select>
           ) : (
             <span className="truncate text-xs font-medium text-white">
-              {stream ? stream.name : streamId || "未选择视频流"}
+              {stream ? stream.name : streamId || t("ui.player.unselected")}
             </span>
           )}
         </div>
@@ -152,7 +154,7 @@ export function StreamPlayer({
           {headerExtra}
           <button
             type="button"
-            title="本地截图"
+            title={t("ui.player.screenshot")}
             onClick={() =>
               captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)
             }
@@ -162,7 +164,7 @@ export function StreamPlayer({
           </button>
           <button
             type="button"
-            title="重连播放器"
+            title={t("ui.player.reconnect")}
             onClick={reconnect}
             className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
@@ -171,7 +173,7 @@ export function StreamPlayer({
           {stream && (
             <button
               type="button"
-              title="重启后端拉流管线"
+              title={t("ui.player.restart_pipeline")}
               onClick={() => void restartBackendStream(stream.stream_id)}
               className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
             >
@@ -180,7 +182,7 @@ export function StreamPlayer({
           )}
           <button
             type="button"
-            title="全屏"
+            title={t("ui.player.fullscreen")}
             onClick={handleFullscreen}
             className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
@@ -208,10 +210,10 @@ export function StreamPlayer({
             <VideoOff className="h-7 w-7 text-[#767676]" />
             <div className="text-xs font-medium text-[#aaaaaa]">
               {!stream
-                ? "请从左上角下拉框选择视频流"
+                ? t("ui.player.select_stream_prompt")
                 : status === "connecting"
-                  ? "正在建立 WebRTC 低延迟连接..."
-                  : "画面等待中 / 正在自动重连..."}
+                  ? t("ui.player.connecting_webrtc")
+                  : t("ui.player.waiting_stream")}
             </div>
             {errorText && (
               <div className="plt-mono max-w-xs truncate rounded-[2px] border border-[#ff4136]/40 bg-[#1e2124] px-2 py-1 text-[10px] text-[#ff4136]">

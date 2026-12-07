@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from cv_stream_base.api.deps import get_locale
 from cv_stream_base.config import StreamItemConfig
+from cv_stream_base.core.i18n import t
 
 router = APIRouter(prefix="/api/streams", tags=["streams"])
 
@@ -23,27 +25,32 @@ class StreamImportRequest(BaseModel):
 
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta")
-def get_streams_meta(request: Request) -> dict[str, Any]:
+def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（算法适配器 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
-    return manager.get_meta()
+    return manager.get_meta(locale=locale)
 
 
 @router.post("/probe")
-def probe_rtsp_stream(payload: RtspProbeRequest, request: Request) -> dict[str, Any]:
+def probe_rtsp_stream(
+    payload: RtspProbeRequest,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     """探测 RTSP 地址连通性并返回源分辨率、帧率与编码格式。"""
     manager = request.app.state.pipeline_manager
     return manager.probe_rtsp(
         payload.rtsp_url,
         transport=payload.transport,
         timeout_sec=payload.timeout_sec,
+        locale=locale,
     )
 
 
 @router.get("/export")
 def export_streams(
     request: Request,
-    sanitize_password: bool = Query(default=False, description="是否脱敏 RTSP 密码"),
+    sanitize_password: bool = Query(default=False, description="Mask RTSP credentials in exported URLs"),
 ) -> dict[str, Any]:
     """导出全部摄像头全量配置（JSON）。"""
     manager = request.app.state.pipeline_manager
@@ -67,58 +74,91 @@ def list_streams(request: Request) -> dict[str, Any]:
 
 
 @router.post("")
-def create_stream(payload: StreamItemConfig, request: Request) -> dict[str, Any]:
+def create_stream(
+    payload: StreamItemConfig,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     """新增一路摄像头配置并热启动。"""
     manager = request.app.state.pipeline_manager
     # 1) 新增接口显式校验唯一性，冲突返回 409，避免误覆盖已有摄像头配置
     if manager.get_stream_config(payload.stream_id) is not None:
-        raise HTTPException(status_code=409, detail=f"流 ID 已存在：{payload.stream_id}")
+        raise HTTPException(
+            status_code=409,
+            detail=t("api.stream.already_exists", locale=locale, stream_id=payload.stream_id),
+        )
     # 2) 校验并持久化配置，同时热启动对应视频管线
     try:
-        item = manager.upsert_stream(payload)
+        item = manager.upsert_stream(payload, locale=locale)
         return {"status": "created", "item": item}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{stream_id}/config")
-def get_stream_config(stream_id: str, request: Request) -> dict[str, Any]:
+def get_stream_config(
+    stream_id: str,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     """获取单路摄像头完整可编辑配置（RTSP 密码已脱敏）。"""
     manager = request.app.state.pipeline_manager
     cfg = manager.get_stream_config(stream_id, sanitize_password=True)
     if cfg is None:
-        raise HTTPException(status_code=404, detail=f"未找到视频流：{stream_id}")
+        raise HTTPException(
+            status_code=404,
+            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        )
     return cfg.model_dump()
 
 
 @router.put("/{stream_id}")
-def update_stream(stream_id: str, payload: StreamItemConfig, request: Request) -> dict[str, Any]:
+def update_stream(
+    stream_id: str,
+    payload: StreamItemConfig,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     """全量更新单路摄像头配置并热生效（失败自动回滚）。"""
     manager = request.app.state.pipeline_manager
     # 以 URL 路径中的 stream_id 为准，防止请求体篡改主键导致配置错位
     fixed = payload.model_copy(update={"stream_id": stream_id})
     try:
-        item = manager.upsert_stream(fixed)
+        item = manager.upsert_stream(fixed, locale=locale)
         return {"status": "updated", "item": item}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/{stream_id}")
-def delete_stream(stream_id: str, request: Request) -> dict[str, Any]:
+def delete_stream(
+    stream_id: str,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     """停止管线并删除该路摄像头配置。"""
     manager = request.app.state.pipeline_manager
     if not manager.delete_stream(stream_id):
-        raise HTTPException(status_code=404, detail=f"未找到视频流：{stream_id}")
+        raise HTTPException(
+            status_code=404,
+            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        )
     return {"status": "deleted", "stream_id": stream_id}
 
 
 @router.get("/{stream_id}")
-def get_stream_detail(stream_id: str, request: Request) -> dict[str, Any]:
+def get_stream_detail(
+    stream_id: str,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     pipeline = manager.get_pipeline(stream_id)
     if pipeline is None:
-        raise HTTPException(status_code=404, detail=f"Stream not found: {stream_id}")
+        raise HTTPException(
+            status_code=404,
+            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        )
     return {
         "metrics": pipeline.get_metrics(),
         "play_urls": pipeline.get_play_urls(),
@@ -126,16 +166,30 @@ def get_stream_detail(stream_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/{stream_id}/restart")
-def restart_stream(stream_id: str, request: Request) -> dict[str, Any]:
+def restart_stream(
+    stream_id: str,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     if not manager.restart_stream(stream_id):
-        raise HTTPException(status_code=404, detail=f"Stream not found: {stream_id}")
+        raise HTTPException(
+            status_code=404,
+            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        )
     return {"status": "restarted", "stream_id": stream_id}
 
 
 @router.post("/{stream_id}/stop")
-def stop_stream(stream_id: str, request: Request) -> dict[str, Any]:
+def stop_stream(
+    stream_id: str,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     if not manager.stop_stream(stream_id):
-        raise HTTPException(status_code=404, detail=f"Stream not found: {stream_id}")
+        raise HTTPException(
+            status_code=404,
+            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        )
     return {"status": "stopped", "stream_id": stream_id}

@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Columns2, LayoutGrid, RefreshCw, Server, Settings2 } from "lucide-react";
 import clsx from "clsx";
 import { BizLogPanel, StreamLogCard, StreamManagerModal, StreamWall } from "./components";
+import { useI18n } from "./i18n";
 import { useBizLogStore } from "./stores/useBizLogStore";
 import { useStreamStore } from "./stores/useStreamStore";
 
 type DemoMode = "control-room" | "workstation-cards";
 
 export function App() {
+  const { locale, setLocale, t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const activeStreamId = useStreamStore((s) => s.activeStreamId);
@@ -64,7 +66,7 @@ export function App() {
               CV STREAM BASE
             </h1>
             <span className="plt-mono text-[10px] tracking-[0.08em] text-[#767676] uppercase">
-              / 视觉流基座控制台
+              {t("ui.app.subtitle")}
             </span>
           </div>
         </div>
@@ -82,7 +84,7 @@ export function App() {
             )}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            中控大屏
+            {t("ui.app.mode_control_room")}
           </button>
           <button
             type="button"
@@ -95,18 +97,18 @@ export function App() {
             )}
           >
             <Columns2 className="h-3.5 w-3.5" />
-            工位卡片
+            {t("ui.app.mode_workstation_cards")}
           </button>
         </div>
 
-        {/* 后端服务地址快捷配置与摄像头配置入口 */}
+        {/* 后端服务地址快捷配置、摄像头配置与语言切换入口 */}
         <form onSubmit={handleSaveApiUrl} className="flex items-center gap-2">
           <div className="relative">
             <Server className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#767676]" />
             <input
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="同源 /api 或 http://IP:8000"
+              placeholder={t("ui.app.api_placeholder")}
               className="plt-mono w-48 rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] py-1 pl-8 pr-2 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
             />
           </div>
@@ -114,7 +116,7 @@ export function App() {
             type="submit"
             className="rounded-[4px] border border-[#aaaaaa]/40 bg-transparent px-2.5 py-1 text-xs font-medium text-white transition-colors hover:border-white hover:bg-white/10"
           >
-            连接
+            {t("ui.app.connect")}
           </button>
           <button
             type="button"
@@ -122,23 +124,56 @@ export function App() {
             className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6]"
           >
             <Settings2 className="h-3.5 w-3.5" />
-            摄像头配置
+            {t("ui.app.camera_config")}
           </button>
           <button
             type="button"
-            title="刷新流列表"
+            title={t("ui.app.refresh_streams")}
             onClick={() => void refreshStreams()}
             className="rounded-[4px] border border-[#aaaaaa]/30 p-1.5 text-[#aaaaaa] transition-colors hover:border-white hover:text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
+          {/* Palantir 紧凑战术语言切换器（中 / EN） */}
+          <div
+            title={t("ui.app.switch_language")}
+            className="plt-mono flex items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              onClick={() => setLocale("zh-CN")}
+              className={clsx(
+                "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                locale === "zh-CN"
+                  ? "bg-[#2b5945] text-white"
+                  : "text-[#aaaaaa] hover:text-white",
+              )}
+            >
+              中
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale("en-US")}
+              className={clsx(
+                "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                locale === "en-US"
+                  ? "bg-[#2b5945] text-white"
+                  : "text-[#aaaaaa] hover:text-white",
+              )}
+            >
+              EN
+            </button>
+          </div>
         </form>
       </header>
 
       {error && (
         <div className="border-b border-[#ff4136]/50 bg-[#ff4136]/15 px-5 py-1.5 text-xs text-[#ff857e]">
           <span className="plt-mono mr-2 font-semibold text-[#ff4136]">[CONNECTION_ERR]</span>
-          后端服务连接异常（{apiBaseUrl || "同源 /api"}）：{error}
+          {t("ui.app.connection_error", {
+            base: apiBaseUrl || t("ui.app.same_origin_api"),
+            error,
+          })}
         </div>
       )}
 

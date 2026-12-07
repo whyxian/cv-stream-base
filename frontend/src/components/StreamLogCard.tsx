@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PanelBottomClose, PanelBottomOpen } from "lucide-react";
 import clsx from "clsx";
+import { useI18n } from "../i18n";
 import { BizLogPanel } from "./BizLogPanel";
 import { StreamPlayer } from "./StreamPlayer";
 
@@ -26,6 +27,7 @@ export function StreamLogCard({
   className,
 }: StreamLogCardProps) {
   // 1) 控制专属日志区的展开/收起状态，兼顾单工位盯屏与多卡同屏时的可视面积
+  const { t } = useI18n();
   const [logCollapsed, setLogCollapsed] = useState(defaultLogCollapsed);
 
   return (
@@ -45,7 +47,7 @@ export function StreamLogCard({
         headerExtra={
           <button
             type="button"
-            title={logCollapsed ? "展开专属日志框" : "收起专属日志框"}
+            title={logCollapsed ? t("ui.logs.expand_card_log") : t("ui.logs.collapse_card_log")}
             onClick={() => setLogCollapsed((v) => !v)}
             className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
           >
@@ -63,7 +65,7 @@ export function StreamLogCard({
         <BizLogPanel
           mode="fixed"
           streamId={streamId ?? undefined}
-          title="专属运行日志"
+          title={t("ui.logs.title_card")}
           compact
           className={orientation === "horizontal" ? "min-w-[260px] flex-[2]" : "h-56"}
         />

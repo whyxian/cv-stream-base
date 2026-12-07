@@ -115,6 +115,8 @@ export interface BizLogEntry {
   stream_id: string | null;
   stream_name: string | null;
   message: string;
+  message_key?: string | null;
+  message_params?: Record<string, unknown>;
   error_code: string | null;
   hint: string | null;
   repeat_count: number;

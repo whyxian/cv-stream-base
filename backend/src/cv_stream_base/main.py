@@ -13,6 +13,7 @@ from cv_stream_base import __version__
 from cv_stream_base.adapters import BUILTIN_ADAPTER_SPECS, BUILTIN_ADAPTERS
 from cv_stream_base.api import logs_router, streams_router
 from cv_stream_base.config import AppSettings, load_settings
+from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.logging import LogHub
 from cv_stream_base.core.pipeline import AdapterFactory, PipelineManager
 from cv_stream_base.core.storage import AppDatabase
@@ -25,6 +26,7 @@ def create_app(
     auto_start_streams: bool = True,
 ) -> FastAPI:
     cfg = settings or load_settings()
+    set_default_locale(cfg.locale)
     adapters = {**BUILTIN_ADAPTERS, **(extra_adapters or {})}
 
     @asynccontextmanager
@@ -47,7 +49,10 @@ def create_app(
         app.state.pipeline_manager = manager
 
         # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）
-        sys_log.biz_info(f"{cfg.app_name} 服务启动完成")
+        sys_log.biz_info(
+            message_key="log.biz.system_started",
+            message_params={"app_name": cfg.app_name},
+        )
         if auto_start_streams:
             manager.start_all()
 
@@ -55,7 +60,10 @@ def create_app(
             yield
         finally:
             # 3) 按逆序优雅停机：先停全部视频管线，再刷盘并关闭日志中枢，最后关闭数据库避免异步写库撞上已关连接
-            sys_log.biz_info(f"{cfg.app_name} 服务正在停止...")
+            sys_log.biz_info(
+                message_key="log.biz.system_stopping",
+                message_params={"app_name": cfg.app_name},
+            )
             manager.stop_all()
             log_hub.flush()
             log_hub.close()
@@ -85,12 +93,12 @@ def create_app(
 
 
 def run() -> None:
-    parser = argparse.ArgumentParser(description="启动 cv-stream-base 后端视频流服务")
+    parser = argparse.ArgumentParser(description="Start the cv-stream-base backend video streaming service")
     parser.add_argument(
         "--config",
         type=str,
         default=None,
-        help="settings.yaml 配置文件路径（默认读取 backend/config/settings.yaml）",
+        help="Path to settings.yaml (defaults to backend/config/settings.yaml)",
     )
     args = parser.parse_args()
     settings = load_settings(args.config)

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Grid2x2, Grid3x3, LayoutPanelLeft, Square } from "lucide-react";
 import clsx from "clsx";
+import { useI18n, type MessageKey } from "../i18n";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { WallLayout } from "../types";
 import { StreamPlayer } from "./StreamPlayer";
@@ -13,11 +14,16 @@ export interface StreamWallProps {
   className?: string;
 }
 
-const LAYOUT_OPTIONS: Array<{ id: WallLayout; label: string; slots: number; icon: typeof Square }> = [
-  { id: "1x1", label: "单画面", slots: 1, icon: Square },
-  { id: "2x2", label: "4宫格", slots: 4, icon: Grid2x2 },
-  { id: "1+5", label: "1+5焦点", slots: 6, icon: LayoutPanelLeft },
-  { id: "3x3", label: "9宫格", slots: 9, icon: Grid3x3 },
+const LAYOUT_OPTIONS: Array<{
+  id: WallLayout;
+  labelKey: MessageKey;
+  slots: number;
+  icon: typeof Square;
+}> = [
+  { id: "1x1", labelKey: "ui.wall.layout_1x1", slots: 1, icon: Square },
+  { id: "2x2", labelKey: "ui.wall.layout_2x2", slots: 4, icon: Grid2x2 },
+  { id: "1+5", labelKey: "ui.wall.layout_1_5", slots: 6, icon: LayoutPanelLeft },
+  { id: "3x3", labelKey: "ui.wall.layout_3x3", slots: 9, icon: Grid3x3 },
 ];
 
 // 1+5 布局中，除左上 2x2 焦点大格外的其余 5 个周边小格显式网格坐标
@@ -41,6 +47,7 @@ export function StreamWall({
   renderCellOverlay,
   className,
 }: StreamWallProps) {
+  const { t } = useI18n();
   const streams = useStreamStore((s) => s.streams);
   const [layout, setLayout] = useState<WallLayout>(defaultLayout);
   const [maximizedSlot, setMaximizedSlot] = useState<number | null>(null);
@@ -196,13 +203,13 @@ export function StreamWall({
       <div className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-3 py-2">
         <div className="flex items-center gap-2.5 text-xs">
           <span className="plt-mono text-[11px] text-[#767676]">/0.1</span>
-          <span className="font-semibold tracking-[0.02em] text-white">实时视频墙</span>
+          <span className="font-semibold tracking-[0.02em] text-white">{t("ui.wall.title")}</span>
           <span className="plt-mono border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
             CHANNELS: {streams.length}
           </span>
           {layout === "1+5" && maximizedSlot === null && (
             <span className="hidden border-l border-[#aaaaaa]/25 pl-2.5 text-[11px] text-[#aaaaaa] md:inline">
-              点击任意小画面平滑切为焦点
+              {t("ui.wall.focus_hint")}
             </span>
           )}
           {maximizedSlot !== null && (
@@ -214,7 +221,7 @@ export function StreamWall({
               }}
               className="rounded-[3px] border border-white/60 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-white/20"
             >
-              退出放大
+              {t("ui.wall.exit_zoom")}
             </button>
           )}
         </div>
@@ -240,7 +247,7 @@ export function StreamWall({
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{opt.label}</span>
+                <span className="hidden sm:inline">{t(opt.labelKey)}</span>
               </button>
             );
           })}

@@ -15,8 +15,8 @@ router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
 @router.get("/stream")
 async def stream_biz_logs(
     request: Request,
-    stream_id: str | None = Query(default=None, description="可选：按 stream_id 过滤"),
-    replay: int = Query(default=100, ge=0, le=500, description="建连时补发的内存历史日志条数"),
+    stream_id: str | None = Query(default=None, description="Optional stream_id filter"),
+    replay: int = Query(default=100, ge=0, le=500, description="Number of buffered entries to replay on connect"),
 ) -> StreamingResponse:
     """
     现场业务日志实时 SSE（Server-Sent Events）推送流。
@@ -84,7 +84,7 @@ def list_biz_log_dates(request: Request) -> dict[str, Any]:
 @router.get("/history")
 def query_biz_log_history(
     request: Request,
-    date: str = Query(..., description="查询日期，格式 YYYY-MM-DD"),
+    date: str = Query(..., description="Query date in YYYY-MM-DD format"),
     stream_id: str | None = Query(default=None),
     level: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
@@ -104,8 +104,8 @@ def query_biz_log_history(
 @router.get("/search")
 def search_biz_logs(
     request: Request,
-    start_date: str | None = Query(default=None, description="开始日期 YYYY-MM-DD"),
-    end_date: str | None = Query(default=None, description="结束日期 YYYY-MM-DD"),
+    start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
+    end_date: str | None = Query(default=None, description="End date (YYYY-MM-DD)"),
     stream_id: str | None = Query(default=None),
     level: str | None = Query(default=None),
     error_code: str | None = Query(default=None),
@@ -129,7 +129,7 @@ def search_biz_logs(
 @router.get("/download")
 def download_biz_log_file(
     request: Request,
-    date: str = Query(..., description="下载日期，格式 YYYY-MM-DD"),
+    date: str = Query(..., description="Download date in YYYY-MM-DD format"),
 ) -> FileResponse:
     log_hub: LogHub = request.app.state.log_hub
     path = log_hub.get_biz_log_file_path(date)

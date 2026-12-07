@@ -46,7 +46,7 @@ class MockImageAlgorithmAdapter:
             )
             alerts.append(
                 AlgoAlert(
-                    message="检测到产品表面缺陷（算法已标注画面）",
+                    message_key="log.biz.algo_surface_defect",
                     level="WARNING",
                     detail={"defect_box": [dx1, dy1, dx2, dy2]},
                 )

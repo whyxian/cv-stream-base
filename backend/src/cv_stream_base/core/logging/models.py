@@ -14,6 +14,8 @@ class BizLogEntry(BaseModel):
     stream_id: str | None = None
     stream_name: str | None = None
     message: str
+    message_key: str | None = None
+    message_params: dict[str, Any] = Field(default_factory=dict)
     error_code: str | None = None
     hint: str | None = None
     repeat_count: int = 1

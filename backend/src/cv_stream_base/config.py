@@ -98,6 +98,7 @@ class ServerConfig(BaseModel):
 
 class AppSettings(BaseModel):
     app_name: str = "cv-stream-base"
+    locale: Literal["zh-CN", "en-US"] = "zh-CN"
     server: ServerConfig = Field(default_factory=ServerConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     mediamtx: MediaMtxConfig = Field(default_factory=MediaMtxConfig)
@@ -150,5 +151,9 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
         settings.storage.db_path = v
     if v := os.getenv("CV_LOG_ROOT_DIR"):
         settings.logging.root_dir = v
+    if v := os.getenv("CV_LOCALE"):
+        from cv_stream_base.core.i18n import normalize_locale
+
+        settings.locale = normalize_locale(v)  # type: ignore[assignment]
 
     return settings

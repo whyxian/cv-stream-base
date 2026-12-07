@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from cv_stream_base.config import MediaMtxConfig, StreamItemConfig
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import RtspStream
 from cv_stream_base.core.logging import ErrorCode, LogHub
 from cv_stream_base.core.pipeline.models import AlgorithmAdapter
@@ -167,11 +168,13 @@ class StreamPipeline:
                     else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
                 )
 
-                # 3) 将算法产出的业务告警按级别路由至现场操作员日志框
+                # 3) 将算法产出的业务告警按级别路由至现场操作员日志框（支持结构化 message_key 与裸文本兼容）
                 for alert in result.alerts:
                     if alert.level == "ERROR":
                         self._log.biz_error(
                             alert.message,
+                            message_key=alert.message_key,
+                            message_params=alert.message_params,
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
@@ -179,6 +182,8 @@ class StreamPipeline:
                     elif alert.level == "WARNING":
                         self._log.biz_warning(
                             alert.message,
+                            message_key=alert.message_key,
+                            message_params=alert.message_params,
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
@@ -186,6 +191,8 @@ class StreamPipeline:
                     else:
                         self._log.biz_info(
                             alert.message,
+                            message_key=alert.message_key,
+                            message_params=alert.message_params,
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
@@ -201,9 +208,10 @@ class StreamPipeline:
                 self._algo_errors += 1
                 self._log.breadcrumb("algo_error", frame_id=packet.frame_id, error=type(exc).__name__)
                 self._log.biz_error(
-                    f"{self.name} 算法处理异常，正在继续处理后续画面",
+                    message_key="log.biz.pipeline_algo_error",
+                    message_params={"name": self.name},
                     code=ErrorCode.ALGO_RUNTIME_ERROR,
-                    dev_msg=f"Adapter {self.config.adapter} failed on frame #{packet.frame_id}",
+                    dev_msg=t("log.dev.pipeline_algo_error"),
                     context={"adapter": self.config.adapter, "frame_id": packet.frame_id},
                     exc=exc,
                     frame_id=packet.frame_id,
@@ -216,8 +224,13 @@ class StreamPipeline:
             now = time.monotonic()
             if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
                 self._log.biz_info(
-                    f"{self.name} 运行正常（近 {int(now - last_heartbeat)} 秒处理 {frames_since_heartbeat} 帧，平均算法耗时 {self._avg_algo_ms:.0f}ms）",
-                    dev_msg="Stream heartbeat",
+                    message_key="log.biz.pipeline_heartbeat",
+                    message_params={
+                        "name": self.name,
+                        "window_sec": int(now - last_heartbeat),
+                        "frames": frames_since_heartbeat,
+                        "avg_ms": f"{self._avg_algo_ms:.0f}",
+                    },
                     context={
                         "frames_interval": frames_since_heartbeat,
                         "avg_algo_ms": round(self._avg_algo_ms, 2),

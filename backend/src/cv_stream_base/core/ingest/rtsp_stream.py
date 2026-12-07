@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 import av
 
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest.models import AspectMode, FramePacket, IngestMetrics, StreamState
 from cv_stream_base.core.ingest.transforms import transform_frame
 from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger, sanitize_url
@@ -135,7 +136,7 @@ class RtspStream:
         self._metrics.state = StreamState.STOPPED
         if self._log:
             self._log.breadcrumb("stopped")
-            self._log.dev_info("RTSP ingest stopped")
+            self._log.dev_info(t("log.dev.rtsp_stopped"))
 
     def __enter__(self) -> RtspStream:
         return self.start()
@@ -229,7 +230,7 @@ class RtspStream:
             if self._log:
                 self._log.breadcrumb("connecting", attempt=attempt, url=self.rtsp_url)
                 self._log.dev_info(
-                    "Opening media stream",
+                    t("log.dev.rtsp_connected"),
                     attempt=attempt,
                     url=self.rtsp_url,
                     transport=self._transport,
@@ -258,14 +259,16 @@ class RtspStream:
                     self._log.breadcrumb("connected", attempt=attempt)
                     if had_connected_once and attempt > 0:
                         self._log.biz_info(
-                            f"{self.name} 摄像头已重新连接并恢复画面",
-                            dev_msg="RTSP stream reconnected",
+                            message_key="log.biz.rtsp_reconnected",
+                            message_params={"name": self.name},
+                            dev_msg=t("log.biz.rtsp_reconnected", name=self.name),
                             context={"attempt": attempt, "url": self.rtsp_url},
                         )
                     else:
                         self._log.biz_info(
-                            f"{self.name} 摄像头连接成功，开始接收视频流",
-                            dev_msg="RTSP stream connected",
+                            message_key="log.biz.rtsp_connected",
+                            message_params={"name": self.name},
+                            dev_msg=t("log.dev.rtsp_connected"),
                             context={"url": self.rtsp_url},
                         )
 
@@ -345,9 +348,10 @@ class RtspStream:
                     if self._log:
                         self._log.breadcrumb("retry_exhausted", attempts=attempt - 1)
                         self._log.biz_error(
-                            f"{self.name} 摄像头重连失败且已达最大次数（{self._max_retries}次），已停止拉流",
+                            message_key="log.biz.rtsp_retry_exhausted",
+                            message_params={"name": self.name, "max_retries": self._max_retries},
                             code=ErrorCode.RTSP_RETRY_EXHAUSTED,
-                            dev_msg=f"RTSP retry exhausted after {self._max_retries} attempts",
+                            dev_msg=t("log.dev.rtsp_retry_exhausted"),
                             context=self.get_config_summary(),
                             exc=exc,
                         )
@@ -366,9 +370,14 @@ class RtspStream:
                         error_code=err_code.value,
                     )
                     self._log.biz_error(
-                        f"{self.name} 摄像头连接中断，{delay:.1f}秒后进行第{attempt}次重连",
+                        message_key="log.biz.rtsp_reconnecting",
+                        message_params={
+                            "name": self.name,
+                            "delay": f"{delay:.1f}",
+                            "attempt": attempt,
+                        },
                         code=err_code,
-                        dev_msg=f"RTSP stream error ({type(exc).__name__}), retrying in {delay:.1f}s",
+                        dev_msg=t("log.dev.rtsp_connect_error"),
                         context={"attempt": attempt, "delay_sec": delay, **self.get_config_summary()},
                         exc=exc,
                     )

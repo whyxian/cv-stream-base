@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from cv_stream_base.adapters.http_algo import HttpAlgorithmAdapter
 from cv_stream_base.adapters.mock_image_algo import MockImageAlgorithmAdapter
 from cv_stream_base.adapters.mock_json_algo import MockJsonAlgorithmAdapter
+from cv_stream_base.core.i18n import t
 from cv_stream_base.core.pipeline import AdapterFactory
 
 
@@ -17,8 +19,10 @@ class MockJsonParams(BaseModel):
         default=60,
         ge=1,
         le=3600,
-        title="模拟告警间隔（帧）",
-        description="每隔多少帧触发一次模拟异常动作告警",
+        json_schema_extra={
+            "title_key": "api.adapter.mock_json_alert_title",
+            "description_key": "api.adapter.mock_json_alert_desc",
+        },
     )
 
 
@@ -29,8 +33,10 @@ class MockImageParams(BaseModel):
         default=45,
         ge=1,
         le=3600,
-        title="模拟缺陷间隔（帧）",
-        description="每隔多少帧在画面中模拟标注一次表面缺陷",
+        json_schema_extra={
+            "title_key": "api.adapter.mock_image_defect_title",
+            "description_key": "api.adapter.mock_image_defect_desc",
+        },
     )
 
 
@@ -39,22 +45,28 @@ class HttpAlgoParams(BaseModel):
 
     endpoint: str = Field(
         default="http://127.0.0.1:9000/infer",
-        title="算法接口地址",
-        description="接收帧图像的 HTTP POST 接口 URL",
+        json_schema_extra={
+            "title_key": "api.adapter.http_url_title",
+            "description_key": "api.adapter.http_url_desc",
+        },
     )
     timeout_sec: float = Field(
         default=3.0,
         ge=0.2,
         le=60.0,
-        title="接口超时时间（秒）",
-        description="单次推理请求的最大等待时间",
+        json_schema_extra={
+            "title_key": "api.adapter.http_timeout_title",
+            "description_key": "api.adapter.http_timeout_desc",
+        },
     )
     jpeg_quality: int = Field(
         default=85,
         ge=50,
         le=100,
-        title="JPEG 压缩质量",
-        description="发送给算法端的 JPEG 编码质量（50-100，推荐 85）",
+        json_schema_extra={
+            "title_key": "api.adapter.http_jpeg_title",
+            "description_key": "api.adapter.http_jpeg_desc",
+        },
     )
 
 
@@ -63,39 +75,69 @@ class AdapterSpec:
     """算法适配器元信息：用于前端自动生成动态参数配置表单与保存前强校验。"""
 
     name: str
-    label: str
-    description: str
+    label_key: str
+    description_key: str
     params_model: type[BaseModel]
     factory: AdapterFactory
+
+    @property
+    def label(self) -> str:
+        return t(self.label_key)
+
+    @property
+    def description(self) -> str:
+        return t(self.description_key)
+
+    def localize_meta(self, locale: str | None = None) -> dict[str, Any]:
+        """按请求语言生成前端动态表单所需的元数据与本地化 JSON Schema。"""
+        schema = self.params_model.model_json_schema()
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            for prop in props.values():
+                if not isinstance(prop, dict):
+                    continue
+                # 将 json_schema_extra 中的词条键替换为当前语言的 title / description，并清理内部键
+                title_key = prop.pop("title_key", None)
+                desc_key = prop.pop("description_key", None)
+                if isinstance(title_key, str):
+                    prop["title"] = t(title_key, locale=locale)
+                if isinstance(desc_key, str):
+                    prop["description"] = t(desc_key, locale=locale)
+        return {
+            "name": self.name,
+            "label": t(self.label_key, locale=locale),
+            "description": t(self.description_key, locale=locale),
+            "params_schema": schema,
+        }
 
 
 # 内置适配器元数据注册表：将 Pydantic 参数 Schema 与工厂函数绑定，供 /api/streams/meta 下发给前端动态表单
 BUILTIN_ADAPTER_SPECS: dict[str, AdapterSpec] = {
     "mock_json": AdapterSpec(
         name="mock_json",
-        label="示例：JSON 检测框模式",
-        description="模拟 YOLO 返回检测框 JSON，由脚手架自动绘制中文标签与框体",
+        label_key="api.adapter.mock_json_label",
+        description_key="api.adapter.mock_json_desc",
         params_model=MockJsonParams,
         factory=lambda params: MockJsonAlgorithmAdapter(params),
     ),
     "mock_image": AdapterSpec(
         name="mock_image",
-        label="示例：算法返回图像模式",
-        description="模拟缺陷检测服务直接返回已标注的处理后画面",
+        label_key="api.adapter.mock_image_label",
+        description_key="api.adapter.mock_image_desc",
         params_model=MockImageParams,
         factory=lambda params: MockImageAlgorithmAdapter(params),
     ),
     "http_json": AdapterSpec(
         name="http_json",
-        label="HTTP 算法接口（JSON 检测框模式）",
-        description="通过 HTTP POST 发送 JPEG 帧，解析算法返回的 detections / alerts JSON",
+        label_key="api.adapter.http_json_label",
+        description_key="api.adapter.http_json_desc",
         params_model=HttpAlgoParams,
         factory=lambda params: HttpAlgorithmAdapter(params, response_mode="json"),
     ),
     "http_image": AdapterSpec(
         name="http_image",
-        label="HTTP 算法接口（返回图像模式）",
-        description="通过 HTTP POST 发送 JPEG 帧，直接接收算法返回的处理后图片字节流",
+        label_key="api.adapter.http_image_label",
+        description_key="api.adapter.http_image_desc",
         params_model=HttpAlgoParams,
         factory=lambda params: HttpAlgorithmAdapter(params, response_mode="image"),
     ),
