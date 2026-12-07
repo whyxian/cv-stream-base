@@ -60,19 +60,27 @@ export function StreamWall({
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
-  // 1) 后端流列表到达或切换宫格数量时，自动填充新增空槽位并保留用户已手动绑定的槽位；同时修正越界的 heroSlot
+  // 1) 后端流列表到达或切到更大宫格时补齐空槽位（只增不剪，切到 1x1 再切回多宫格时保留各槽位绑定）；同时修正越界的 heroSlot
   useEffect(() => {
     setSlotBindings((prev) => {
-      const next = Array.from({ length: slotCount }, (_, idx) => {
+      const targetLen = Math.max(prev.length, slotCount);
+      return Array.from({ length: targetLen }, (_, idx) => {
         if (idx < prev.length && prev[idx] !== undefined) {
           return prev[idx];
         }
         return streams[idx]?.stream_id ?? null;
       });
-      return next;
     });
     setHeroSlot((cur) => (cur >= slotCount ? 0 : cur));
   }, [slotCount, streams]);
+
+  // 1.1) 同步派生当前布局实际展示的槽位数组，避免依赖 useEffect 异步裁剪导致切到 1x1 时 FLIP 动画丢失
+  const visibleSlots = Array.from({ length: slotCount }, (_, idx) => {
+    if (idx < slotBindings.length && slotBindings[idx] !== undefined) {
+      return slotBindings[idx];
+    }
+    return streams[idx]?.stream_id ?? null;
+  });
 
   // 2) FLIP 四步平滑动画（First -> Last -> Invert -> Play）：
   //    切布局、1+5 切焦点或双击放大/还原时，仅通过 CSS transform 过渡位移和缩放，
@@ -193,7 +201,7 @@ export function StreamWall({
         : "grid-cols-3 grid-rows-3";
 
   // 4) 1+5 模式下按槽位序号计算其余 5 个周边小格的显式网格位置，防止切焦点时自动流排造成格子跳序
-  const secondaryOrder = slotBindings
+  const secondaryOrder = visibleSlots
     .map((_, idx) => idx)
     .filter((idx) => idx !== heroSlot);
 
@@ -229,12 +237,15 @@ export function StreamWall({
         <div className="flex items-center gap-0.5 rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
           {LAYOUT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
-            const active = layout === opt.id && maximizedSlot === null;
+            // 双击任意画面放大（maximizedSlot !== null）时，同步高亮“单画面”Tab，与当前单屏视觉状态保持一致
+            const active =
+              maximizedSlot !== null ? opt.id === "1x1" : layout === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => {
+                  if (active) return;
                   snapshotRects();
                   setMaximizedSlot(null);
                   setLayout(opt.id);
@@ -256,7 +267,7 @@ export function StreamWall({
 
       {/* 多画面网格区域 */}
       <div className={clsx("relative grid min-h-0 flex-1 gap-2", gridClass)}>
-        {slotBindings.map((boundStreamId, idx) => {
+        {visibleSlots.map((boundStreamId, idx) => {
           if (maximizedSlot !== null && maximizedSlot !== idx) {
             return null;
           }
