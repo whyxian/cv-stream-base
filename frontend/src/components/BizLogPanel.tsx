@@ -21,6 +21,7 @@ import {
 import { useBizLogStore } from "../stores/useBizLogStore";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { BizLogEntry, BizLogLevel } from "../types";
+import { Tooltip } from "./Tooltip";
 
 export interface BizLogPanelProps {
   /**
@@ -246,51 +247,59 @@ export function BizLogPanel({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                title={t("ui.logs.toggle_follow_focus")}
-                onClick={() => setFollowFocus((v) => !v)}
-                className={clsx(
-                  "rounded-[3px] p-1 transition-colors",
-                  followFocus
-                    ? "bg-white text-[#1e2124]"
-                    : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-                )}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-              </button>
+              <Tooltip label={t("ui.logs.toggle_follow_focus")}>
+                <button
+                  type="button"
+                  aria-label={t("ui.logs.toggle_follow_focus")}
+                  onClick={() => setFollowFocus((v) => !v)}
+                  className={clsx(
+                    "rounded-[3px] p-1 transition-colors",
+                    followFocus
+                      ? "bg-white text-[#1e2124]"
+                      : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
+                  )}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
             </>
           )}
 
-          <button
-            type="button"
-            title={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}
-            onClick={() => setPaused((p) => !p)}
-            className={clsx(
-              "rounded-[3px] p-1",
-              paused
-                ? "bg-[#d4a017]/20 text-[#d4a017]"
-                : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-            )}
-          >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            title={t("ui.logs.open_history")}
-            onClick={() => setHistoryOpen(true)}
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-          >
-            <History className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            title={t("ui.logs.clear_display")}
-            onClick={() => clearLogs(effectiveStreamId ?? undefined)}
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#ff4136]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          <Tooltip label={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}>
+            <button
+              type="button"
+              aria-label={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}
+              onClick={() => setPaused((p) => !p)}
+              className={clsx(
+                "rounded-[3px] p-1",
+                paused
+                  ? "bg-[#d4a017]/20 text-[#d4a017]"
+                  : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
+              )}
+            >
+              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            </button>
+          </Tooltip>
+          <Tooltip label={t("ui.logs.open_history")}>
+            <button
+              type="button"
+              aria-label={t("ui.logs.open_history")}
+              onClick={() => setHistoryOpen(true)}
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+            >
+              <History className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t("ui.logs.clear_display")}>
+            <button
+              type="button"
+              aria-label={t("ui.logs.clear_display")}
+              onClick={() => clearLogs(effectiveStreamId ?? undefined)}
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#ff4136]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 

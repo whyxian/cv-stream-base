@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { BizLogPanel, StreamLogCard, StreamManagerModal, StreamWall } from "./components";
+import { Tooltip } from "./components/Tooltip";
 import { useI18n } from "./i18n";
 import { useBizLogStore } from "./stores/useBizLogStore";
 import { useStreamStore } from "./stores/useStreamStore";
@@ -269,24 +270,26 @@ export function App() {
             {t("ui.app.camera_config")}
           </button>
 
-          <button
-            type="button"
-            title={t("ui.app.refresh_streams")}
-            disabled={refreshing}
-            onClick={() => void handleManualRefresh()}
-            className={clsx(
-              "rounded-[4px] border p-1.5 transition-colors",
-              refreshDone
-                ? "border-[#3d8b68] bg-[#2b5945]/25 text-[#3d8b68]"
-                : "border-[#aaaaaa]/30 text-[#aaaaaa] hover:border-white hover:text-white",
-            )}
-          >
-            {refreshDone ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : (
-              <RefreshCw className={clsx("h-3.5 w-3.5", refreshing && "animate-spin")} />
-            )}
-          </button>
+          <Tooltip label={t("ui.app.refresh_streams")}>
+            <button
+              type="button"
+              aria-label={t("ui.app.refresh_streams")}
+              disabled={refreshing}
+              onClick={() => void handleManualRefresh()}
+              className={clsx(
+                "rounded-[4px] border p-1.5 transition-colors",
+                refreshDone
+                  ? "border-[#3d8b68] bg-[#2b5945]/25 text-[#3d8b68]"
+                  : "border-[#aaaaaa]/30 text-[#aaaaaa] hover:border-white hover:text-white",
+              )}
+            >
+              {refreshDone ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <RefreshCw className={clsx("h-3.5 w-3.5", refreshing && "animate-spin")} />
+              )}
+            </button>
+          </Tooltip>
 
           {/* Palantir 紧凑战术语言切换器（中 / EN） */}
           <div

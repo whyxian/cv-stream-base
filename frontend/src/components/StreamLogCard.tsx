@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { useI18n } from "../i18n";
 import { BizLogPanel } from "./BizLogPanel";
 import { StreamPlayer } from "./StreamPlayer";
+import { Tooltip } from "./Tooltip";
 
 export interface StreamLogCardProps {
   streamId: string | null;
@@ -45,18 +46,24 @@ export function StreamLogCard({
         onSelectStream={onSelectStream}
         className={orientation === "horizontal" ? "flex-[3]" : "aspect-video"}
         headerExtra={
-          <button
-            type="button"
-            title={logCollapsed ? t("ui.logs.expand_card_log") : t("ui.logs.collapse_card_log")}
-            onClick={() => setLogCollapsed((v) => !v)}
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+          <Tooltip
+            label={logCollapsed ? t("ui.logs.expand_card_log") : t("ui.logs.collapse_card_log")}
           >
-            {logCollapsed ? (
-              <PanelBottomOpen className="h-3.5 w-3.5" />
-            ) : (
-              <PanelBottomClose className="h-3.5 w-3.5" />
-            )}
-          </button>
+            <button
+              type="button"
+              aria-label={
+                logCollapsed ? t("ui.logs.expand_card_log") : t("ui.logs.collapse_card_log")
+              }
+              onClick={() => setLogCollapsed((v) => !v)}
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+            >
+              {logCollapsed ? (
+                <PanelBottomOpen className="h-3.5 w-3.5" />
+              ) : (
+                <PanelBottomClose className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </Tooltip>
         }
       />
 

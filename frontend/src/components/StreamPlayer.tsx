@@ -10,6 +10,7 @@ import clsx from "clsx";
 import { useI18n } from "../i18n";
 import { useWhepPlayer, type PlayerStatus } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
+import { Tooltip } from "./Tooltip";
 
 export interface StreamPlayerProps {
   /** 要播放的视频流 ID；传 null 或空值时展示未绑定占位态。 */
@@ -152,42 +153,50 @@ export function StreamPlayer({
             </span>
           )}
           {headerExtra}
-          <button
-            type="button"
-            title={t("ui.player.screenshot")}
-            onClick={() =>
-              captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)
-            }
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-          >
-            <Camera className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            title={t("ui.player.reconnect")}
-            onClick={reconnect}
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          {stream && (
+          <Tooltip label={t("ui.player.screenshot")}>
             <button
               type="button"
-              title={t("ui.player.restart_pipeline")}
-              onClick={() => void restartBackendStream(stream.stream_id)}
-              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
+              aria-label={t("ui.player.screenshot")}
+              onClick={() =>
+                captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)
+              }
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <Camera className="h-3.5 w-3.5" />
             </button>
+          </Tooltip>
+          <Tooltip label={t("ui.player.reconnect")}>
+            <button
+              type="button"
+              aria-label={t("ui.player.reconnect")}
+              onClick={reconnect}
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          {stream && (
+            <Tooltip label={t("ui.player.restart_pipeline")}>
+              <button
+                type="button"
+                aria-label={t("ui.player.restart_pipeline")}
+                onClick={() => void restartBackendStream(stream.stream_id)}
+                className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
           )}
-          <button
-            type="button"
-            title={t("ui.player.fullscreen")}
-            onClick={handleFullscreen}
-            className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+          <Tooltip label={t("ui.player.fullscreen")}>
+            <button
+              type="button"
+              aria-label={t("ui.player.fullscreen")}
+              onClick={handleFullscreen}
+              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
