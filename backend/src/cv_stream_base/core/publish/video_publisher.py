@@ -240,12 +240,13 @@ class VideoPublisher:
             if self._encoder == "auto"
             else self._encoder
         )
-        self._worker_thread = threading.Thread(
+        worker = threading.Thread(
             target=self._push_loop,
             name=f"ffmpeg-push-{self.stream_id}",
             daemon=True,
         )
-        self._worker_thread.start()
+        self._worker_thread = worker
+        worker.start()
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
@@ -413,7 +414,8 @@ class VideoPublisher:
         # 1) 外层看门狗循环：负责拉起 FFmpeg 并在管道断开/进程崩溃时按指数退避自动重建
         while not self._stop_event.is_set():
             try:
-                self._proc = self._spawn_process()
+                proc = self._spawn_process()
+                self._proc = proc
                 self._metrics.running = True
                 self._metrics.last_error = None
                 backoff = 1.0
@@ -424,9 +426,9 @@ class VideoPublisher:
 
                 # 2) 内层定频写帧循环：按目标 FPS 持续喂帧，保证 MediaMTX 与 WebRTC 播放器不断流
                 while not self._stop_event.is_set():
-                    if self._proc.poll() is not None:
+                    if proc.poll() is not None:
                         raise RuntimeError(
-                            f"FFmpeg exited with code {self._proc.returncode}: "
+                            f"FFmpeg exited with code {proc.returncode}: "
                             + " | ".join(list(self._stderr_tail)[-5:])
                         )
 
@@ -450,8 +452,9 @@ class VideoPublisher:
                             self._metrics.keepalive_frames += 1
 
                     # 4) 写入 FFmpeg stdin 管道并每秒刷新一次推流 FPS 指标
-                    assert self._proc.stdin is not None
-                    self._proc.stdin.write(frame_to_write.tobytes())
+                    stdin = proc.stdin
+                    assert stdin is not None
+                    stdin.write(frame_to_write.tobytes())
                     self._metrics.pushed_frames += 1
                     win_frames += 1
 

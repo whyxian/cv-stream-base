@@ -112,12 +112,13 @@ class StreamPipeline:
         if self.publisher:
             self.publisher.start()
 
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._run_loop,
             name=f"pipeline-{self.stream_id}",
             daemon=True,
         )
-        self._thread.start()
+        self._thread = thread
+        thread.start()
         self._log.breadcrumb("pipeline_started", inference_service_id=self.config.inference_service_id)
 
     def stop(self) -> None:

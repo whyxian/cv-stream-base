@@ -117,12 +117,13 @@ class RtspStream:
             return self
         self._stop_event.clear()
         self._metrics.state = StreamState.CONNECTING
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._run_loop,
             name=f"rtsp-ingest-{self.stream_id}",
             daemon=True,
         )
-        self._thread.start()
+        self._thread = thread
+        thread.start()
         return self
 
     def stop(self, timeout: float = 5.0) -> None:

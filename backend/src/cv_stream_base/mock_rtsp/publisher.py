@@ -98,12 +98,13 @@ class VideoFileRtspFeeder:
             raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
         self._ffmpeg_bin = resolved
         self._stop_event.clear()
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._run_loop,
             name=f"mock-file-{self.video_path.stem}",
             daemon=True,
         )
-        self._thread.start()
+        self._thread = thread
+        thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -126,14 +127,15 @@ class VideoFileRtspFeeder:
             # 1) 拉起 FFmpeg 子进程向 MediaMTX 推送测试视频流
             cmd = self.build_command()
             print(f"[mock-rtsp] Publishing {self.video_path.name} -> {self.rtsp_url}", flush=True)
-            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+            self._proc = proc
             started = time.monotonic()
 
             # 2) 守护子进程状态；若开启断流故障注入，到达间隔后主动强杀并静默等待恢复
             while not self._stop_event.is_set():
-                if self._proc.poll() is not None:
+                if proc.poll() is not None:
                     break
-                if self._drop_every_sec > 0 and (time.monotonic() - started) >= self._drop_every_sec:
+                if 0 < self._drop_every_sec <= (time.monotonic() - started):
                     print(
                         f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
                         flush=True,
@@ -224,12 +226,13 @@ class SyntheticRtspFeeder:
             raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
         self._ffmpeg_bin = resolved
         self._stop_event.clear()
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._run_loop,
             name=f"mock-synth-{self.stream_label}",
             daemon=True,
         )
-        self._thread.start()
+        self._thread = thread
+        thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -295,16 +298,17 @@ class SyntheticRtspFeeder:
                 self.rtsp_url,
             ]
             print(f"[mock-rtsp] Publishing synthetic stream -> {self.rtsp_url}", flush=True)
-            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            self._proc = proc
             started = time.monotonic()
             next_tick = started
 
             try:
                 while not self._stop_event.is_set():
-                    if self._proc.poll() is not None:
+                    if proc.poll() is not None:
                         break
                     # 2) 可选断流故障注入：到点主动中断推流并等待指定时长，验证下游拉流重连机制
-                    if self._drop_every_sec > 0 and (time.monotonic() - started) >= self._drop_every_sec:
+                    if 0 < self._drop_every_sec <= (time.monotonic() - started):
                         print(
                             f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
                             flush=True,
@@ -316,8 +320,9 @@ class SyntheticRtspFeeder:
                     # 3) 生成带实时时钟的合成帧并写入 FFmpeg 管道，采用单调时钟补偿漂移以稳住目标 FPS
                     frame_idx += 1
                     frame = self.render_synthetic_frame(frame_idx)
-                    assert self._proc.stdin is not None
-                    self._proc.stdin.write(frame.tobytes())
+                    stdin = proc.stdin
+                    assert stdin is not None
+                    stdin.write(frame.tobytes())
 
                     next_tick += interval
                     sleep_sec = next_tick - time.monotonic()
