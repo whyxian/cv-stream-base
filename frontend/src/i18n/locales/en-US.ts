@@ -18,6 +18,21 @@ export const enUS = {
   "ui.app.same_origin_api": "same-origin /api",
   "ui.app.connection_error": "Backend connection error ({base}): {error}",
   "ui.app.switch_language": "Switch UI language",
+  "ui.app.status_summary": "{running}/{total} RUNNING · {services} SERVICES",
+
+  // --- ui.nav: Left tactical navigation rail & workspace headers ---
+  "ui.nav.monitor": "Live Monitor",
+  "ui.nav.monitor_tag": "/ LIVE MONITOR",
+  "ui.nav.services": "Inference Services",
+  "ui.nav.services_tag": "/ INFERENCE SERVICES",
+  "ui.nav.services_desc": "Manage isolated algorithm nodes & shared connection pools; updates hot-swap with zero stream restart.",
+  "ui.nav.cameras": "Cameras & Streams",
+  "ui.nav.cameras_tag": "/ CAMERA INGEST",
+  "ui.nav.cameras_desc": "Configure RTSP ingest, reconnect backoff, FFmpeg publish, bound inference service, and single-stream rules.",
+  "ui.nav.rules": "Multi-Cam Rules",
+  "ui.nav.rules_tag": "/ MULTI-CAM RULES",
+  "ui.nav.rules_desc": "Orchestrate cross-camera co-alert policies with zero-restart hot reload of global RuleCoordinator.",
+  "ui.nav.bound_cams_badge": "{count} CAM",
 
   // --- ui.wall: Live video wall ---
   "ui.wall.title": "Live Video Wall",

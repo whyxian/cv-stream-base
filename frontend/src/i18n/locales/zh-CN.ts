@@ -16,6 +16,21 @@ export const zhCN = {
   "ui.app.same_origin_api": "同源 /api",
   "ui.app.connection_error": "后端服务连接异常（{base}）：{error}",
   "ui.app.switch_language": "切换界面语言",
+  "ui.app.status_summary": "{running}/{total} 路运行中 · {services} 套推理服务",
+
+  // --- ui.nav: 左侧战术导航栏与工作区页头 ---
+  "ui.nav.monitor": "实时监控大屏",
+  "ui.nav.monitor_tag": "/ LIVE MONITOR",
+  "ui.nav.services": "推理服务池",
+  "ui.nav.services_tag": "/ INFERENCE SERVICES",
+  "ui.nav.services_desc": "管理独立算法节点与共享连接池；修改端点或参数后零断流热切换，无需重启摄像头。",
+  "ui.nav.cameras": "摄像头接入",
+  "ui.nav.cameras_tag": "/ CAMERA INGEST",
+  "ui.nav.cameras_desc": "配置 RTSP 拉流、断连重试、推流编码、绑定的推理服务与单流后处理规则链。",
+  "ui.nav.rules": "跨摄像头联动",
+  "ui.nav.rules_tag": "/ MULTI-CAM RULES",
+  "ui.nav.rules_desc": "编排跨多路摄像头的联合研判规则，保存后热重载全局 RuleCoordinator（零视频中断）。",
+  "ui.nav.bound_cams_badge": "{count} 路绑定",
 
   // --- ui.wall: 实时视频墙 ---
   "ui.wall.title": "实时视频墙",

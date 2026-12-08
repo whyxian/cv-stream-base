@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Cctv,
   CheckCircle2,
   Download,
   Loader2,
   Plus,
   Radio,
   Save,
-  Settings2,
   Trash2,
   Upload,
-  X,
   XCircle,
 } from "lucide-react";
 import clsx from "clsx";
@@ -27,15 +26,12 @@ import {
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
 import { DynamicParamsForm } from "./DynamicParamsForm";
-import { InferenceServicesEditor } from "./InferenceServicesEditor";
-import { MultiRulesEditor } from "./MultiRulesEditor";
 
-export interface StreamManagerModalProps {
-  open: boolean;
-  onClose: () => void;
+export interface StreamConfigWorkspaceProps {
+  /** 可选外部已加载的元信息；若未传入则组件自行加载 */
+  meta?: StreamsMeta | null;
 }
 
-type ModalSection = "cameras" | "services" | "multi_rules";
 type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
 
 const RESOLUTION_PRESETS = [
@@ -86,17 +82,17 @@ function createDefaultDraft(index: number): StreamItemConfig {
 }
 
 /**
- * 全量视频流配置管理弹窗（Palantir Gotham 暗色战术风）：
- * 支持摄像头增删改查、RTSP 连通性探测、4 分组参数表单、动态算法参数 Schema 表单及批量导入导出。
+ * 摄像头接入与单流规则链全页工作区（Palantir Gotham 暗色战术风）：
+ * 支持摄像头增删改查、多路草稿暂存、RTSP 连通性探测、4 分组参数表单、推理服务绑定、单流规则链编辑及批量导入导出。
  */
-export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
+export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorkspaceProps) {
   const { locale, t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
 
-  const [meta, setMeta] = useState<StreamsMeta | null>(null);
-  const [section, setSection] = useState<ModalSection>("cameras");
+  const [internalMeta, setInternalMeta] = useState<StreamsMeta | null>(null);
+  const meta = externalMeta ?? internalMeta;
   const [selectedId, setSelectedId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
   // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
@@ -125,27 +121,21 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     setActiveTab("ingest");
   };
 
-  const reloadMeta = () => {
+  // 1) 未从外部传入 meta 时自行拉取后端元信息
+  useEffect(() => {
+    if (externalMeta) return;
     void (async () => {
       try {
         const m = await fetchStreamsMeta(apiBaseUrl);
-        setMeta(m);
+        setInternalMeta(m);
       } catch {
         // 忽略元信息加载错误，表单仍可降级运行
       }
     })();
-  };
+  }, [externalMeta, apiBaseUrl, locale]);
 
-  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（协议驱动、推理服务列表与规则 Schema）
+  // 1.1) 首次挂载或切换后端地址时初始化默认选中流
   useEffect(() => {
-    if (!open) return;
-    reloadMeta();
-  }, [open, apiBaseUrl, locale]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 1.1) 弹窗重新打开时清空旧草稿暂存池并初始化默认选中流
-  useEffect(() => {
-    if (!open) return;
-    setSection("cameras");
     setFeedback(null);
     setProbeResult(null);
     setActiveTab("ingest");
@@ -163,11 +153,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       setDraftsById({ [key]: createDefaultDraft(1) });
       setSelectedId(key);
     }
-  }, [open, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 2) 切换左侧流时一律重置到 /01 基础与拉流，并优先命中本地暂存草稿，未缓存时再拉取后端完整配置
   useEffect(() => {
-    if (!open || !selectedId) return;
+    if (!selectedId) return;
     setActiveTab("ingest");
     setProbeResult(null);
 
@@ -189,9 +179,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
         setLoadingConfig(false);
       }
     })();
-  }, [open, selectedId, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!open) return null;
+  }, [selectedId, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isCreating = selectedId.startsWith("__new_");
   const draft: StreamItemConfig =
@@ -417,108 +405,49 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
-        {/* 弹窗顶栏：支持在「单路摄像头配置」与「跨摄像头联动规则」之间一键切换 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-5 py-3">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
+      {/* 工作区顶栏：标明 /02 摄像头接入 与批量导入导出工具 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-5 py-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <span className="plt-mono text-[11px] text-[#767676]">/0.3</span>
-            <Settings2 className="h-4 w-4 text-[#aaaaaa]" />
-            <span className="text-sm font-semibold text-white">
-              {t("ui.modal.title")}
+            <span className="plt-mono text-[11px] text-[#767676]">/02</span>
+            <Cctv className="h-4 w-4 text-[#aaaaaa]" />
+            <h2 className="text-sm font-semibold text-white">{t("ui.nav.cameras")}</h2>
+            <span className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+              {t("ui.nav.cameras_tag")}
             </span>
           </div>
-
-          <div className="flex items-center rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
-            <button
-              type="button"
-              onClick={() => setSection("cameras")}
-              className={clsx(
-                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
-                section === "cameras"
-                  ? "bg-white text-[#1e2124]"
-                  : "text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              {t("ui.modal.section_cameras")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection("services")}
-              className={clsx(
-                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
-                section === "services"
-                  ? "bg-white text-[#1e2124]"
-                  : "text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              {t("ui.modal.section_services")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection("multi_rules")}
-              className={clsx(
-                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
-                section === "multi_rules"
-                  ? "bg-white text-[#1e2124]"
-                  : "text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              {t("ui.modal.section_multi_rules")}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {section === "cameras" && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleExport()}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t("ui.modal.export_json")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {t("ui.modal.import_json")}
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/json"
-                  onChange={(e) => void handleImportFile(e)}
-                  className="hidden"
-                />
-              </>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <p className="mt-0.5 text-[11px] text-[#767676]">{t("ui.nav.cameras_desc")}</p>
         </div>
 
-        {/* 主体区：按顶栏三段切换展示「单路摄像头」「推理服务」「跨摄像头联动规则」 */}
-        {section === "services" ? (
-          <InferenceServicesEditor
-            driverMetas={meta?.inference_drivers ?? []}
-            onSaved={() => {
-              reloadMeta();
-              void refreshStreams();
-            }}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExport()}
+            className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t("ui.modal.export_json")}
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {t("ui.modal.import_json")}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json"
+            onChange={(e) => void handleImportFile(e)}
+            className="hidden"
           />
-        ) : section === "multi_rules" ? (
-          <MultiRulesEditor multiRuleMetas={meta?.multi_rules ?? []} />
-        ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧已配置流列表 + 待新增卡片列表 */}
           <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
             <button
@@ -1335,8 +1264,6 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             </div>
           </div>
         </div>
-        )}
       </div>
-    </div>
   );
 }

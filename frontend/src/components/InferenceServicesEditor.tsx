@@ -23,6 +23,7 @@ export function InferenceServicesEditor({
 }: InferenceServicesEditorProps) {
   const { t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
+  const streams = useStreamStore((s) => s.streams);
 
   const [services, setServices] = useState<InferenceServiceConfig[]>([]);
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
@@ -131,6 +132,9 @@ export function InferenceServicesEditor({
             const active = idx === selectedIdx;
             const mode =
               driverMetas.find((d) => d.name === item.driver)?.output_mode ?? item.output_mode;
+            const boundCount = streams.filter(
+              (s) => s.inference_service_id === item.service_id,
+            ).length;
             return (
               <button
                 key={`${item.service_id}-${idx}`}
@@ -161,8 +165,20 @@ export function InferenceServicesEditor({
                     />
                   </div>
                 </div>
-                <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                  {item.service_id} / {item.driver}
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="plt-mono truncate text-[10px] text-[#767676]">
+                    {item.service_id} / {item.driver}
+                  </span>
+                  <span
+                    className={clsx(
+                      "plt-mono shrink-0 rounded-[2px] px-1 text-[9px]",
+                      boundCount > 0
+                        ? "border border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
+                        : "border border-[#aaaaaa]/20 bg-[#141619] text-[#767676]",
+                    )}
+                  >
+                    {t("ui.nav.bound_cams_badge", { count: boundCount })}
+                  </span>
                 </div>
               </button>
             );
