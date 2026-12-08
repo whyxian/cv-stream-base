@@ -48,6 +48,16 @@ export interface RuleBindingConfig {
   params: Record<string, unknown>;
 }
 
+/** 跨摄像头联合判定规则配置（挂载在全局 RuleCoordinator 上） */
+export interface MultiStreamRuleConfig {
+  rule_id: string;
+  name: string;
+  rule: string;
+  stream_ids: string[];
+  enabled: boolean;
+  params: Record<string, unknown>;
+}
+
 /** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、推理客户端与单流后处理规则链） */
 export interface StreamItemConfig {
   stream_id: string;

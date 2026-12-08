@@ -142,3 +142,61 @@ def test_rule_coordinator_cross_camera_sync_and_event_persistence(tmp_path: Path
     hub.flush()
     hub.close()
     db.close()
+
+
+def test_multi_stream_rules_sqlite_persistence_and_hot_reload_api(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from cv_stream_base.config import AppSettings, StorageConfig
+    from cv_stream_base.main import create_app
+
+    settings = AppSettings(
+        storage=StorageConfig(db_path=str(tmp_path / "multi_rules.db")),
+        logging=LoggingConfig(root_dir=str(tmp_path / "logs")),
+        streams=[],
+        multi_stream_rules=[
+            MultiStreamRuleConfig(
+                rule_id="co_init",
+                name="初始联动规则",
+                rule="multi_cam_co_alert",
+                stream_ids=["cam_01", "cam_02"],
+                enabled=True,
+                params={"sync_window_sec": 3.0, "cooldown_sec": 15.0},
+            )
+        ],
+    )
+    app = create_app(settings, auto_start_streams=False)
+    with TestClient(app) as client:
+        # 1) 启动时应自动从 settings.yaml 播种到 SQLite 并可读出
+        r1 = client.get("/api/streams/rules/multi")
+        assert r1.status_code == 200
+        assert len(r1.json()["items"]) == 1
+        assert r1.json()["items"][0]["rule_id"] == "co_init"
+
+        # 2) 通过 PUT 热更新并落盘 SQLite（含禁用态规则保留）
+        r2 = client.put(
+            "/api/streams/rules/multi",
+            json={
+                "items": [
+                    {
+                        "rule_id": "co_01",
+                        "name": "1-2号联动",
+                        "rule": "multi_cam_co_alert",
+                        "stream_ids": ["cam_01", "cam_02"],
+                        "enabled": True,
+                        "params": {"sync_window_sec": 2.5, "cooldown_sec": 10.0},
+                    },
+                    {
+                        "rule_id": "co_02",
+                        "name": "备用联动（禁用）",
+                        "rule": "multi_cam_co_alert",
+                        "stream_ids": ["cam_01", "cam_03"],
+                        "enabled": False,
+                        "params": {"sync_window_sec": 4.0, "cooldown_sec": 20.0},
+                    },
+                ]
+            },
+        )
+        assert r2.status_code == 200
+        assert len(r2.json()["items"]) == 2
+        assert len(app.state.db.list_multi_rules()) == 2

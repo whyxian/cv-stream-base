@@ -51,6 +51,7 @@
   "log.biz.algo_surface_defect": "Surface defect detected (annotated by algorithm)",
   "log.biz.rule_consecutive_alert": "Confirmed over {frames} frames: {label} (confidence {confidence})",
   "log.biz.rule_multi_cam_alert": "Cross-camera joint alert: simultaneous anomaly on {streams}",
+  "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
 
   "log.dev.rtsp_stopped": "RTSP ingest stopped",
   "log.dev.rtsp_connected": "RTSP camera connected",

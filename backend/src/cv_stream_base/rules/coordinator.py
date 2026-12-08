@@ -19,7 +19,7 @@ from cv_stream_base.rules.models import (
 @dataclass
 class _RegisteredMultiRule:
     config: MultiStreamRuleConfig
-    instance: MultiStreamRule
+    instance: MultiStreamRule | None
 
 
 class RuleCoordinator:
@@ -45,22 +45,34 @@ class RuleCoordinator:
         self._latest: dict[str, FrameInferenceSnapshot] = {}
         self._rules: dict[str, _RegisteredMultiRule] = {}
 
-    def configure(self, configs: list[MultiStreamRuleConfig]) -> None:
-        """全量加载或热重载跨摄像头规则列表。"""
+    def configure(
+        self,
+        configs: list[MultiStreamRuleConfig],
+        *,
+        locale: str | None = None,
+    ) -> list[MultiStreamRuleConfig]:
+        """全量校验并原子热重载跨摄像头规则列表（校验失败不影响当前运行中的规则）。"""
+        validated_entries: dict[str, _RegisteredMultiRule] = {}
+        validated_configs: list[MultiStreamRuleConfig] = []
+
+        # 1) 先在锁外/临时字典完成全量校验与实例化，确保任一条规则参数非法时不会破坏旧状态
+        for cfg in configs:
+            spec = self._specs.get(cfg.rule)
+            if spec is None:
+                raise ValueError(t("api.rule.not_found", locale=locale, rule=cfg.rule))
+            validated_params = spec.params_model.model_validate(cfg.params).model_dump()
+            normalized_cfg = cfg.model_copy(update={"params": validated_params})
+            instance = spec.factory(validated_params) if normalized_cfg.enabled else None
+            validated_entries[normalized_cfg.rule_id] = _RegisteredMultiRule(
+                config=normalized_cfg,
+                instance=instance,
+            )
+            validated_configs.append(normalized_cfg)
+
+        # 2) 原子切换生效规则表（保留禁用态配置供前端管理展示，但运行期跳过执行）
         with self._lock:
-            self._rules.clear()
-            for cfg in configs:
-                if not cfg.enabled:
-                    continue
-                spec = self._specs.get(cfg.rule)
-                if spec is None:
-                    raise ValueError(t("api.rule.not_found", rule=cfg.rule))
-                validated = spec.params_model.model_validate(cfg.params)
-                instance = spec.factory(validated.model_dump())
-                self._rules[cfg.rule_id] = _RegisteredMultiRule(
-                    config=cfg.model_copy(update={"params": validated.model_dump()}),
-                    instance=instance,
-                )
+            self._rules = validated_entries
+        return validated_configs
 
     def list_rules(self) -> list[dict[str, Any]]:
         """返回当前已生效的跨摄像头规则配置列表（供管理接口查询）。"""
@@ -81,6 +93,8 @@ class RuleCoordinator:
                 return emitted
 
             for reg in self._rules.values():
+                if reg.instance is None or not reg.config.enabled:
+                    continue
                 if snapshot.stream_id not in reg.config.stream_ids:
                     continue
                 alerts = reg.instance.evaluate(

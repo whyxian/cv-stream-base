@@ -51,6 +51,7 @@
   "log.biz.algo_surface_defect": "检测到产品表面缺陷（算法已标注画面）",
   "log.biz.rule_consecutive_alert": "连续 {frames} 帧确认异常：{label}（置信度 {confidence}）",
   "log.biz.rule_multi_cam_alert": "跨摄像头联合告警：{streams} 在同步窗口内同时检测到异常",
+  "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
 
   "log.dev.rtsp_stopped": "RTSP 拉流已停止",
   "log.dev.rtsp_connected": "RTSP 摄像头已连接",

@@ -137,6 +137,21 @@ export const zhCN = {
   "ui.modal.feedback_batch_saved": "已保存并热生效 {count} 路摄像头配置",
   "ui.modal.feedback_deleted": "已删除摄像头：{stream_id}",
   "ui.modal.feedback_imported": "已批量导入 {count} 路摄像头配置并热生效",
+  "ui.modal.section_cameras": "单路摄像头",
+  "ui.modal.section_multi_rules": "跨摄像头联动规则",
+  "ui.modal.multi_add": "新增联动规则",
+  "ui.modal.multi_empty": "暂无跨摄像头联动规则，点击左侧「新增联动规则」创建",
+  "ui.modal.multi_default_name": "跨摄像头联动规则 {index}",
+  "ui.modal.multi_rule_id": "规则 ID（唯一标识）",
+  "ui.modal.multi_rule_name": "规则名称",
+  "ui.modal.multi_rule_type": "联动规则类型",
+  "ui.modal.multi_streams_label": "参与联合判定的摄像头（至少勾选 2 路）",
+  "ui.modal.multi_streams_count": "{count} 路摄像头",
+  "ui.modal.multi_enable_title": "启用该条跨摄像头联动规则",
+  "ui.modal.multi_enable_desc": "热重载立即生效，无需重启任何视频流",
+  "ui.modal.multi_params_title": "联合规则参数（由后端 Schema 自动生成）",
+  "ui.modal.multi_save": "保存联动规则并热生效",
+  "ui.modal.multi_feedback_saved": "已保存并热生效 {count} 条跨摄像头联动规则",
 
   // --- ui.sdk: SDK 兜底报错与播放器状态 ---
   "ui.sdk.fetch_streams_failed": "获取视频流列表失败",
@@ -148,6 +163,8 @@ export const zhCN = {
   "ui.sdk.probe_failed": "RTSP 连通性探测失败",
   "ui.sdk.export_failed": "导出配置失败",
   "ui.sdk.import_failed": "批量导入配置失败",
+  "ui.sdk.fetch_multi_rules_failed": "获取跨摄像头联动规则失败",
+  "ui.sdk.save_multi_rules_failed": "保存跨摄像头联动规则失败",
   "ui.sdk.whep_disconnected": "连接已断开，正在重连...",
 
   // --- log.biz: 与后端共享的 L1 现场业务日志词条（用于切换语言时即时重渲染） ---
@@ -169,6 +186,7 @@ export const zhCN = {
   "log.biz.algo_surface_defect": "检测到产品表面缺陷（算法已标注画面）",
   "log.biz.rule_consecutive_alert": "连续 {frames} 帧确认异常：{label}（置信度 {confidence}）",
   "log.biz.rule_multi_cam_alert": "跨摄像头联合告警：{streams} 在同步窗口内同时检测到异常",
+  "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
 
   // --- log.err: 与后端共享的错误码排查建议 ---
   "log.err.e_rtsp_001_hint": "请检查摄像头供电、网线连接、RTSP地址及账号密码",

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from cv_stream_base.config import StreamItemConfig
+from cv_stream_base.config import MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.logging.models import BizLogEntry
 
 
@@ -52,6 +52,17 @@ class AppDatabase:
                 """
                 CREATE TABLE IF NOT EXISTS streams (
                     stream_id   TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    config_json TEXT NOT NULL,
+                    updated_at  TEXT NOT NULL
+                )
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS multi_stream_rules (
+                    rule_id     TEXT PRIMARY KEY,
                     name        TEXT NOT NULL,
                     config_json TEXT NOT NULL,
                     updated_at  TEXT NOT NULL
@@ -180,6 +191,48 @@ class AppDatabase:
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    # ---- 跨摄像头联合规则 CRUD ----
+
+    def seed_multi_rules_if_empty(self, defaults: list[MultiStreamRuleConfig]) -> int:
+        """首次启动且数据库无跨摄像头规则记录时，从 settings.yaml 导入初始配置。"""
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM multi_stream_rules").fetchone()
+            if row and int(row["cnt"]) > 0:
+                return 0
+            now = _now_iso()
+            for item in defaults:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO multi_stream_rules (rule_id, name, config_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (item.rule_id, item.name, item.model_dump_json(), now),
+                )
+            self._conn.commit()
+            return len(defaults)
+
+    def list_multi_rules(self) -> list[MultiStreamRuleConfig]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC"
+            ).fetchall()
+        return [MultiStreamRuleConfig.model_validate_json(row["config_json"]) for row in rows]
+
+    def replace_multi_rules(self, items: list[MultiStreamRuleConfig]) -> None:
+        """以事务方式原子替换全部跨摄像头联合规则。"""
+        now = _now_iso()
+        with self._lock:
+            self._conn.execute("DELETE FROM multi_stream_rules")
+            for item in items:
+                self._conn.execute(
+                    """
+                    INSERT INTO multi_stream_rules (rule_id, name, config_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (item.rule_id, item.name, item.model_dump_json(), now),
+                )
+            self._conn.commit()
 
     # ---- L1 现场业务日志双写与跨天检索 ----
 

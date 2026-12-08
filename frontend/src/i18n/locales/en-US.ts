@@ -139,6 +139,21 @@ export const enUS = {
   "ui.modal.feedback_batch_saved": "Saved and hot-reloaded {count} camera configs",
   "ui.modal.feedback_deleted": "Deleted camera: {stream_id}",
   "ui.modal.feedback_imported": "Imported and hot-applied {count} camera configs",
+  "ui.modal.section_cameras": "Cameras",
+  "ui.modal.section_multi_rules": "Cross-Camera Rules",
+  "ui.modal.multi_add": "Add Joint Rule",
+  "ui.modal.multi_empty": "No cross-camera rules yet — click 'Add Joint Rule' on the left",
+  "ui.modal.multi_default_name": "Cross-Camera Rule {index}",
+  "ui.modal.multi_rule_id": "Rule ID (Unique)",
+  "ui.modal.multi_rule_name": "Rule Name",
+  "ui.modal.multi_rule_type": "Joint Rule Type",
+  "ui.modal.multi_streams_label": "Participating Cameras (Select 2+)",
+  "ui.modal.multi_streams_count": "{count} cameras",
+  "ui.modal.multi_enable_title": "Enable Cross-Camera Rule",
+  "ui.modal.multi_enable_desc": "Hot-reloads immediately without restarting any video stream",
+  "ui.modal.multi_params_title": "Rule Parameters (Generated from Backend Schema)",
+  "ui.modal.multi_save": "Save & Hot-Reload Rules",
+  "ui.modal.multi_feedback_saved": "Saved and hot-reloaded {count} cross-camera rules",
 
   // --- ui.sdk: SDK fallback errors & player status ---
   "ui.sdk.fetch_streams_failed": "Failed to fetch stream list",
@@ -150,6 +165,8 @@ export const enUS = {
   "ui.sdk.probe_failed": "RTSP connectivity probe failed",
   "ui.sdk.export_failed": "Failed to export configs",
   "ui.sdk.import_failed": "Failed to import configs",
+  "ui.sdk.fetch_multi_rules_failed": "Failed to fetch cross-camera rules",
+  "ui.sdk.save_multi_rules_failed": "Failed to save cross-camera rules",
   "ui.sdk.whep_disconnected": "Connection lost, reconnecting...",
 
   // --- log.biz: Shared L1 operations log catalog for instant re-translation ---
@@ -171,6 +188,7 @@ export const enUS = {
   "log.biz.algo_surface_defect": "Surface defect detected (annotated by algorithm)",
   "log.biz.rule_consecutive_alert": "Confirmed over {frames} frames: {label} (confidence {confidence})",
   "log.biz.rule_multi_cam_alert": "Cross-camera joint alert: simultaneous anomaly on {streams}",
+  "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
 
   // --- log.err: Shared error code troubleshooting hints ---
   "log.err.e_rtsp_001_hint": "Check camera power, Ethernet cable, RTSP URL, and credentials",

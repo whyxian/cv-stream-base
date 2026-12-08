@@ -2,6 +2,7 @@ import { getCurrentLocale, t } from "../i18n";
 import type {
   BizLogEntry,
   BizLogLevel,
+  MultiStreamRuleConfig,
   RtspProbeResult,
   StreamItemConfig,
   StreamsMeta,
@@ -170,6 +171,35 @@ export async function importStreamConfigs(
     throw new Error(await parseError(res, t("ui.sdk.import_failed")));
   }
   return (await res.json()) as { imported: number; stream_ids: string[] };
+}
+
+// --- 跨摄像头联合规则配置读写与热重载 ---
+
+export async function fetchMultiStreamRules(baseUrl: string): Promise<MultiStreamRuleConfig[]> {
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
+    headers: apiHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, t("ui.sdk.fetch_multi_rules_failed")));
+  }
+  const data = (await res.json()) as { items: MultiStreamRuleConfig[] };
+  return data.items ?? [];
+}
+
+export async function saveMultiStreamRules(
+  baseUrl: string,
+  items: MultiStreamRuleConfig[],
+): Promise<MultiStreamRuleConfig[]> {
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
+    method: "PUT",
+    headers: apiHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ items }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, t("ui.sdk.save_multi_rules_failed")));
+  }
+  const data = (await res.json()) as { items: MultiStreamRuleConfig[] };
+  return data.items ?? [];
 }
 
 // --- 单路视频流运行时控制（重启 / 停止） ---

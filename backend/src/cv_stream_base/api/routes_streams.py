@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from cv_stream_base.api.deps import get_locale
-from cv_stream_base.config import StreamItemConfig
+from cv_stream_base.config import MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.i18n import t
 
 router = APIRouter(prefix="/api/streams", tags=["streams"])
@@ -23,6 +23,10 @@ class StreamImportRequest(BaseModel):
     replace: bool = False
 
 
+class MultiRulesUpdateRequest(BaseModel):
+    items: list[MultiStreamRuleConfig]
+
+
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta")
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
@@ -33,9 +37,32 @@ def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dic
 
 @router.get("/rules/multi")
 def list_multi_stream_rules(request: Request) -> dict[str, Any]:
-    """返回当前全局跨摄像头规则协调器中已生效的联合规则列表。"""
+    """返回当前全局跨摄像头规则协调器中已配置的联合规则列表。"""
     coordinator = request.app.state.rule_coordinator
     return {"items": coordinator.list_rules()}
+
+
+@router.put("/rules/multi")
+def update_multi_stream_rules(
+    payload: MultiRulesUpdateRequest,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
+    """全量保存跨摄像头联合规则至 SQLite 并立即热重载（不影响正在运行的视频流）。"""
+    coordinator = request.app.state.rule_coordinator
+    db = request.app.state.db
+    log_hub = request.app.state.log_hub
+    try:
+        validated = coordinator.configure(payload.items, locale=locale)
+        db.replace_multi_rules(validated)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_hub.get_logger("rule_coordinator").biz_info(
+        message_key="log.biz.multi_rules_updated",
+        message_params={"count": len(validated)},
+    )
+    return {"status": "updated", "items": coordinator.list_rules()}
 
 
 @router.post("/probe")

@@ -27,12 +27,14 @@ import {
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
 import { DynamicParamsForm } from "./DynamicParamsForm";
+import { MultiRulesEditor } from "./MultiRulesEditor";
 
 export interface StreamManagerModalProps {
   open: boolean;
   onClose: () => void;
 }
 
+type ModalSection = "cameras" | "multi_rules";
 type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
 
 const RESOLUTION_PRESETS = [
@@ -94,6 +96,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
 
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
+  const [section, setSection] = useState<ModalSection>("cameras");
   const [selectedId, setSelectedId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
   // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
@@ -138,6 +141,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   // 1.1) 弹窗重新打开时清空旧草稿暂存池并初始化默认选中流
   useEffect(() => {
     if (!open) return;
+    setSection("cameras");
     setFeedback(null);
     setProbeResult(null);
     setActiveTab("ingest");
@@ -402,8 +406,8 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
-        {/* 弹窗顶栏 */}
-        <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-5 py-3">
+        {/* 弹窗顶栏：支持在「单路摄像头配置」与「跨摄像头联动规则」之间一键切换 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-5 py-3">
           <div className="flex items-center gap-2.5">
             <span className="plt-mono text-[11px] text-[#767676]">/0.3</span>
             <Settings2 className="h-4 w-4 text-[#aaaaaa]" />
@@ -411,30 +415,62 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               {t("ui.modal.title")}
             </span>
           </div>
+
+          <div className="flex items-center rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
+            <button
+              type="button"
+              onClick={() => setSection("cameras")}
+              className={clsx(
+                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
+                section === "cameras"
+                  ? "bg-white text-[#1e2124]"
+                  : "text-[#aaaaaa] hover:text-white",
+              )}
+            >
+              {t("ui.modal.section_cameras")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("multi_rules")}
+              className={clsx(
+                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
+                section === "multi_rules"
+                  ? "bg-white text-[#1e2124]"
+                  : "text-[#aaaaaa] hover:text-white",
+              )}
+            >
+              {t("ui.modal.section_multi_rules")}
+            </button>
+          </div>
+
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleExport()}
-              className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {t("ui.modal.export_json")}
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {t("ui.modal.import_json")}
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              onChange={(e) => void handleImportFile(e)}
-              className="hidden"
-            />
+            {section === "cameras" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleExport()}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t("ui.modal.export_json")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 bg-transparent px-2.5 py-1 text-xs text-[#aaaaaa] hover:border-white hover:text-white"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {t("ui.modal.import_json")}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json"
+                  onChange={(e) => void handleImportFile(e)}
+                  className="hidden"
+                />
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -445,7 +481,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
           </div>
         </div>
 
-        {/* 主体左右两栏 */}
+        {/* 主体区：按顶栏切换展示「单路摄像头配置」或「跨摄像头联动规则」 */}
+        {section === "multi_rules" ? (
+          <MultiRulesEditor multiRuleMetas={meta?.multi_rules ?? []} />
+        ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧已配置流列表 + 待新增卡片列表 */}
           <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
@@ -1241,6 +1280,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

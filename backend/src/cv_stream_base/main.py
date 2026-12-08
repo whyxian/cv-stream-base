@@ -45,7 +45,8 @@ def create_app(
             log_hub=log_hub,
             db=db,
         )
-        coordinator.configure(cfg.multi_stream_rules)
+        db.seed_multi_rules_if_empty(cfg.multi_stream_rules)
+        coordinator.configure(db.list_multi_rules())
         manager = PipelineManager(
             cfg,
             log_hub,
