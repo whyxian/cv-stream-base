@@ -45,6 +45,8 @@ export function App() {
 
   // 左侧战术导航栏当前激活视图：实时监控大屏 / 推理服务池 / 摄像头接入 / 跨摄像头联动
   const [activeView, setActiveView] = useState<AppNavView>("monitor");
+  const [focusStreamId, setFocusStreamId] = useState<string | null>(null);
+  const [focusServiceId, setFocusServiceId] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState<DemoMode>("control-room");
   const [cardStreams, setCardStreams] = useState<Array<string | null>>([]);
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
@@ -433,8 +435,13 @@ export function App() {
           })}
         </nav>
 
-        {/* 右侧主画布：按左侧 Rail 切换 4 个一等视图 */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3">
+        {/* 右侧主画布：监控大屏保留 p-3 网格边距，三类配置工作区全屏无缝贴合零割裂 */}
+        <main
+          className={clsx(
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            activeView === "monitor" ? "p-3" : "p-0",
+          )}
+        >
           {activeView === "monitor" &&
             (demoMode === "control-room" ? (
               <div className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-12">
@@ -471,8 +478,8 @@ export function App() {
             ))}
 
           {activeView === "services" && (
-            <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
-              <div className="border-b border-[#aaaaaa]/25 px-6 py-3.5">
+            <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+              <div className="border-b border-[#aaaaaa]/25 px-6 py-3">
                 <div className="flex items-center gap-2.5">
                   <span className="plt-mono text-[11px] text-[#767676]">/01</span>
                   <Cpu className="h-4 w-4 text-[#aaaaaa]" />
@@ -485,6 +492,12 @@ export function App() {
               </div>
               <InferenceServicesEditor
                 driverMetas={meta?.inference_drivers ?? []}
+                singleRuleMetas={meta?.single_rules ?? []}
+                initialServiceId={focusServiceId}
+                onJumpToCamera={(streamId) => {
+                  setFocusStreamId(streamId);
+                  setActiveView("cameras");
+                }}
                 onSaved={() => {
                   void refreshMeta();
                   void refreshStreams();
@@ -493,11 +506,20 @@ export function App() {
             </div>
           )}
 
-          {activeView === "cameras" && <StreamConfigWorkspace meta={meta} />}
+          {activeView === "cameras" && (
+            <StreamConfigWorkspace
+              meta={meta}
+              initialStreamId={focusStreamId}
+              onJumpToService={(serviceId) => {
+                setFocusServiceId(serviceId);
+                setActiveView("services");
+              }}
+            />
+          )}
 
           {activeView === "rules" && (
-            <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
-              <div className="border-b border-[#aaaaaa]/25 px-6 py-3.5">
+            <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+              <div className="border-b border-[#aaaaaa]/25 px-6 py-3">
                 <div className="flex items-center gap-2.5">
                   <span className="plt-mono text-[11px] text-[#767676]">/03</span>
                   <GitMerge className="h-4 w-4 text-[#aaaaaa]" />
@@ -508,7 +530,13 @@ export function App() {
                 </div>
                 <p className="mt-0.5 text-[11px] text-[#767676]">{t("ui.nav.rules_desc")}</p>
               </div>
-              <MultiRulesEditor multiRuleMetas={meta?.multi_rules ?? []} />
+              <MultiRulesEditor
+                multiRuleMetas={meta?.multi_rules ?? []}
+                onJumpToCamera={(streamId) => {
+                  setFocusStreamId(streamId);
+                  setActiveView("cameras");
+                }}
+              />
             </div>
           )}
         </main>

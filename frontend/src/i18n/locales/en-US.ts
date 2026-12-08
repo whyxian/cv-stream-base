@@ -34,6 +34,28 @@ export const enUS = {
   "ui.nav.rules_desc": "Orchestrate cross-camera co-alert policies with zero-restart hot reload of global RuleCoordinator.",
   "ui.nav.bound_cams_badge": "{count} CAM",
 
+  // --- ui.inspector: Right-hand Live Inspector ---
+  "ui.inspector.header": "LIVE INSPECTOR",
+  "ui.inspector.service_topology": "Node Topology & Compatibility",
+  "ui.inspector.service_hot_swap": "Zero-restart hot swap: endpoint, timeout, or driver updates take effect on the next frame without restarting cameras.",
+  "ui.inspector.bound_cameras": "Bound Cameras ({count})",
+  "ui.inspector.no_bound_cameras": "No cameras currently bound. Safe to modify or delete.",
+  "ui.inspector.compatible_rules": "Compatible Single Rules ({mode})",
+  "ui.inspector.camera_preview": "Live Preview & Pipeline Telemetry",
+  "ui.inspector.preview_unsaved": "Save and start this stream to connect the live WebRTC preview here.",
+  "ui.inspector.pipeline_metrics": "Pipeline Telemetry",
+  "ui.inspector.metric_state": "State",
+  "ui.inspector.metric_fps": "Live FPS",
+  "ui.inspector.metric_resolution": "Resolution",
+  "ui.inspector.metric_service": "Inference Service",
+  "ui.inspector.metric_rules": "Enabled Rules",
+  "ui.inspector.jump_service": "Open Service",
+  "ui.inspector.multi_topology": "Co-Alert Topology & Summary",
+  "ui.inspector.multi_participants": "Participating Cameras ({count})",
+  "ui.inspector.multi_need_two": "Select at least 2 cameras to form a cross-camera rule.",
+  "ui.inspector.multi_summary": "Policy Summary",
+  "ui.inspector.multi_hot_reload": "Saving hot-reloads global RuleCoordinator with zero video stream interruption.",
+
   // --- ui.wall: Live video wall ---
   "ui.wall.title": "Live Video Wall",
   "ui.wall.layout_1x1": "Single",

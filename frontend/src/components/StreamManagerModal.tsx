@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Cctv,
   CheckCircle2,
   Download,
@@ -26,10 +27,15 @@ import {
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
 import { DynamicParamsForm } from "./DynamicParamsForm";
+import { StreamPlayer } from "./StreamPlayer";
 
 export interface StreamConfigWorkspaceProps {
   /** 可选外部已加载的元信息；若未传入则组件自行加载 */
   meta?: StreamsMeta | null;
+  /** 从其他视图跳转进来时预选的摄像头 ID */
+  initialStreamId?: string | null;
+  /** 点击右侧 Inspector 中的服务快捷入口时回调 */
+  onJumpToService?: (serviceId: string) => void;
 }
 
 type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
@@ -85,7 +91,11 @@ function createDefaultDraft(index: number): StreamItemConfig {
  * 摄像头接入与单流规则链全页工作区（Palantir Gotham 暗色战术风）：
  * 支持摄像头增删改查、多路草稿暂存、RTSP 连通性探测、4 分组参数表单、推理服务绑定、单流规则链编辑及批量导入导出。
  */
-export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorkspaceProps) {
+export function StreamConfigWorkspace({
+  meta: externalMeta,
+  initialStreamId,
+  onJumpToService,
+}: StreamConfigWorkspaceProps) {
   const { locale, t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
@@ -144,7 +154,9 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
     setDirtyIds({});
     draftsRef.current = {};
 
-    if (streams.length > 0) {
+    if (initialStreamId && streams.some((s) => s.stream_id === initialStreamId)) {
+      setSelectedId(initialStreamId);
+    } else if (streams.length > 0) {
       setSelectedId(streams[0].stream_id);
     } else {
       newSeqRef.current += 1;
@@ -196,6 +208,10 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
   const currentService = meta?.inference_services.find(
     (s) => s.service_id === draft.inference_service_id,
   );
+  const currentLiveSummary = !isCreating
+    ? streams.find((s) => s.stream_id === selectedId) ?? null
+    : null;
+  const enabledRulesCount = draft.rules.filter((r) => r.enabled).length;
   const currentDriverMeta = currentService
     ? meta?.inference_drivers.find((d) => d.name === currentService.driver)
     : undefined;
@@ -405,9 +421,9 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
   };
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
       {/* 工作区顶栏：标明 /02 摄像头接入 与批量导入导出工具 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-6 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-6 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
             <span className="plt-mono text-[11px] text-[#767676]">/02</span>
@@ -449,7 +465,7 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧已配置流列表 + 待新增卡片列表 */}
-          <aside className="flex w-72 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+          <aside className="flex w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
             <button
               type="button"
               onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
@@ -554,43 +570,45 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
             </div>
           </aside>
 
-          {/* 右侧 4-Tab 表单区：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* 中央 4-Tab 表单区：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
             {/* Tab 切换栏 */}
-            <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-7 py-2">
-              {(
-                [
-                  { id: "ingest", label: t("ui.modal.tab_ingest") },
-                  { id: "reconnect", label: t("ui.modal.tab_reconnect") },
-                  { id: "publish", label: t("ui.modal.tab_publish") },
-                  { id: "inference", label: t("ui.modal.tab_inference") },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={clsx(
-                    "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
-                    activeTab === tab.id
-                      ? "bg-white text-[#1e2124]"
-                      : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="border-b border-[#aaaaaa]/20 bg-[#141619] px-6 py-2">
+              <div className="mx-auto flex w-full max-w-2xl items-center gap-1">
+                {(
+                  [
+                    { id: "ingest", label: t("ui.modal.tab_ingest") },
+                    { id: "reconnect", label: t("ui.modal.tab_reconnect") },
+                    { id: "publish", label: t("ui.modal.tab_publish") },
+                    { id: "inference", label: t("ui.modal.tab_inference") },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={clsx(
+                      "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
+                      activeTab === tab.id
+                        ? "bg-white text-[#1e2124]"
+                        : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* 表单滚动区 */}
-            <div className="flex-1 overflow-y-auto px-7 py-6 text-xs">
+            <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
               {loadingConfig ? (
                 <div className="flex h-full items-center justify-center text-[#aaaaaa]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   {t("ui.modal.loading_config")}
                 </div>
               ) : (
-                <div className="max-w-3xl space-y-4">
+                <div className="mx-auto w-full max-w-2xl space-y-4">
                   {/* Tab 1: 基础与拉流 */}
                   {activeTab === "ingest" && (
                     <>
@@ -1219,50 +1237,150 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
             </div>
 
             {/* 底部操作条 */}
-            <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-7 py-3">
-              <div className="min-w-0 flex-1 text-xs">
-                {feedback && (
-                  <span
-                    className={clsx(
-                      "truncate",
-                      feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
-                    )}
-                  >
-                    {feedback.text}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleDelete()}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("ui.modal.delete")}
-                </button>
-                <button
-                  type="button"
-                  disabled={saving || !draft.stream_id || !draft.rtsp_url}
-                  onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
+            <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
+              <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 text-xs">
+                  {feedback && (
+                    <span
+                      className={clsx(
+                        "truncate",
+                        feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                      )}
+                    >
+                      {feedback.text}
+                    </span>
                   )}
-                  {pendingSaveCount > 1
-                    ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
-                    : isCreating
-                      ? t("ui.modal.save_create")
-                      : t("ui.modal.save_update")}
-                </button>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleDelete()}
+                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("ui.modal.delete")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !draft.stream_id || !draft.rtsp_url}
+                    onClick={() => void handleSave()}
+                    className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
+                  >
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    {pendingSaveCount > 1
+                      ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
+                      : isCreating
+                        ? t("ui.modal.save_create")
+                        : t("ui.modal.save_update")}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* 右侧实时检查器：WebRTC 实时预览小窗 + 管线实时指标 + 绑定服务直达 */}
+          <aside className="hidden w-80 shrink-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] 2xl:w-96 xl:flex">
+            <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
+              <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
+                <Radio className="h-3 w-3" />
+                {t("ui.inspector.header")}
+              </div>
+              <div className="mt-0.5 text-xs font-semibold text-white">
+                {t("ui.inspector.camera_preview")}
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+              {/* 实时画面小窗：已保存摄像头直接拉取 WebRTC 流，热更新后即时可见 */}
+              {isCreating ? (
+                <div className="flex aspect-video w-full items-center justify-center rounded-[2px] border border-dashed border-[#aaaaaa]/30 bg-[#1e2124]/60 p-4 text-center text-[11px] leading-relaxed text-[#767676]">
+                  {t("ui.inspector.preview_unsaved")}
+                </div>
+              ) : (
+                <StreamPlayer
+                  streamId={selectedId}
+                  compact
+                  className="aspect-video w-full shrink-0"
+                />
+              )}
+
+              {/* 管线实时指标卡 */}
+              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.pipeline_metrics")}
+                </div>
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.inspector.metric_state")}</span>
+                    <span
+                      className={clsx(
+                        "plt-mono font-medium",
+                        currentLiveSummary?.state === "RUNNING"
+                          ? "text-[#3d8b68]"
+                          : "text-[#d4a017]",
+                      )}
+                    >
+                      {currentLiveSummary?.state ?? (isCreating ? "DRAFT" : "STOPPED")}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.inspector.metric_fps")}</span>
+                    <span className="plt-mono text-white">
+                      {currentLiveSummary
+                        ? `${currentLiveSummary.out_fps.toFixed(1)} FPS · ${currentLiveSummary.avg_algo_ms.toFixed(0)}ms`
+                        : "--"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.inspector.metric_resolution")}</span>
+                    <span className="plt-mono text-white">
+                      {draft.width}×{draft.height}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.inspector.metric_rules")}</span>
+                    <span className="plt-mono text-white">{enabledRulesCount}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 绑定推理服务卡片（支持一键跳转到 /01 推理服务池） */}
+              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                    {t("ui.inspector.metric_service")}
+                  </span>
+                  {onJumpToService && draft.inference_service_id && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToService(draft.inference_service_id)}
+                      className="inline-flex items-center gap-0.5 text-[10px] text-[#9ad9bc] hover:text-white"
+                    >
+                      {t("ui.inspector.jump_service")}
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                <div className="text-xs font-medium text-white">
+                  {currentService?.name ?? draft.inference_service_id}
+                </div>
+                <div className="plt-mono flex items-center gap-2 text-[10px] text-[#767676]">
+                  <span>{draft.inference_service_id}</span>
+                  {currentService?.output_mode && (
+                    <span className="rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
+                      {currentService.output_mode}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
   );

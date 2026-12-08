@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "../i18n";
 import { fetchMultiStreamRules, saveMultiStreamRules } from "../sdk/api";
@@ -9,13 +9,14 @@ import { DynamicParamsForm } from "./DynamicParamsForm";
 
 export interface MultiRulesEditorProps {
   multiRuleMetas: RuleMeta[];
+  onJumpToCamera?: (streamId: string) => void;
 }
 
 /**
  * 跨摄像头联动规则可视化配置面板（Palantir Gotham 暗色战术风）：
  * 支持新增/编辑/删除多摄像头联合规则、勾选参与摄像头、Schema 驱动参数表单及 SQLite 实时热重载（不中断视频流）。
  */
-export function MultiRulesEditor({ multiRuleMetas }: MultiRulesEditorProps) {
+export function MultiRulesEditor({ multiRuleMetas, onJumpToCamera }: MultiRulesEditorProps) {
   const { t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
@@ -119,7 +120,7 @@ export function MultiRulesEditor({ multiRuleMetas }: MultiRulesEditorProps) {
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* 左侧跨摄像头联动规则列表 */}
-      <aside className="flex w-72 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
         <button
           type="button"
           onClick={handleAdd}
@@ -165,9 +166,9 @@ export function MultiRulesEditor({ multiRuleMetas }: MultiRulesEditorProps) {
         </div>
       </aside>
 
-      {/* 右侧表单与底部保存条 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-y-auto px-7 py-6 text-xs">
+      {/* 中央主表单与底部保存条 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+        <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
           {loading ? (
             <div className="flex h-full items-center justify-center text-[#aaaaaa]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -178,7 +179,7 @@ export function MultiRulesEditor({ multiRuleMetas }: MultiRulesEditorProps) {
               {t("ui.modal.multi_empty")}
             </div>
           ) : (
-            <div className="max-w-3xl space-y-4">
+            <div className="mx-auto w-full max-w-2xl space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="block font-medium text-[#aaaaaa]">
@@ -288,53 +289,146 @@ export function MultiRulesEditor({ multiRuleMetas }: MultiRulesEditorProps) {
         </div>
 
         {/* 底部操作条 */}
-        <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-7 py-3">
-          <div className="min-w-0 flex-1 text-xs">
-            {feedback && (
-              <span
-                className={clsx(
-                  "truncate",
-                  feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
-                )}
-              >
-                {feedback.text}
-              </span>
-            )}
-          </div>
+        <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
+          <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 text-xs">
+              {feedback && (
+                <span
+                  className={clsx(
+                    "truncate",
+                    feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                  )}
+                >
+                  {feedback.text}
+                </span>
+              )}
+            </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {currentRule && (
+            <div className="flex shrink-0 items-center gap-2">
+              {currentRule && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleRemove}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t("ui.modal.delete")}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={saving}
-                onClick={handleRemove}
-                className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                onClick={() => void handleSave()}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
+                  dirty
+                    ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
+                    : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
+                )}
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("ui.modal.delete")}
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                {t("ui.modal.multi_save")}
               </button>
-            )}
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className={clsx(
-                "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
-                dirty
-                  ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
-                  : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
-              )}
-            >
-              {saving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              {t("ui.modal.multi_save")}
-            </button>
+            </div>
           </div>
         </div>
       </div>
+
+      {/* 右侧实时检查器：参与联动摄像头拓扑与策略摘要 */}
+      <aside className="hidden w-80 shrink-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] 2xl:w-96 xl:flex">
+        <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
+          <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
+            <Radio className="h-3 w-3" />
+            {t("ui.inspector.header")}
+          </div>
+          <div className="mt-0.5 text-xs font-semibold text-white">
+            {t("ui.inspector.multi_topology")}
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+          {currentRule && (
+            <>
+              <div className="space-y-2">
+                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.multi_participants", {
+                    count: currentRule.stream_ids.length,
+                  })}
+                </div>
+                {currentRule.stream_ids.length < 2 && (
+                  <div className="flex items-start gap-2 rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/10 p-2.5 text-[11px] text-[#f5d061]">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("ui.inspector.multi_need_two")}</span>
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  {currentRule.stream_ids.map((sid) => {
+                    const st = streams.find((item) => item.stream_id === sid);
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        onClick={() => onJumpToCamera?.(sid)}
+                        className="group flex w-full items-center justify-between gap-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={clsx(
+                                "h-1.5 w-1.5 shrink-0 rounded-full",
+                                st?.state === "RUNNING" ? "bg-[#3d8b68]" : "bg-[#767676]",
+                              )}
+                            />
+                            <span className="truncate text-xs font-medium text-white">
+                              {st?.name ?? sid}
+                            </span>
+                          </div>
+                          <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                            {sid} · {st ? `${st.out_fps.toFixed(1)} FPS` : "OFFLINE"}
+                          </div>
+                        </div>
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#767676] transition-colors group-hover:text-white" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.multi_summary")}
+                </div>
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.modal.multi_rule_type")}</span>
+                    <span className="plt-mono text-white">{currentRule.rule}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#767676]">{t("ui.inspector.metric_state")}</span>
+                    <span
+                      className={clsx(
+                        "plt-mono",
+                        currentRule.enabled ? "text-[#3d8b68]" : "text-[#767676]",
+                      )}
+                    >
+                      {currentRule.enabled ? "ENABLED" : "DISABLED"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-[2px] border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
+                {t("ui.inspector.multi_hot_reload")}
+              </div>
+            </>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }

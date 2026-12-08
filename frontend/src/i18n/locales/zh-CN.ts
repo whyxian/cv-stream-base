@@ -32,6 +32,28 @@ export const zhCN = {
   "ui.nav.rules_desc": "编排跨多路摄像头的联合研判规则，保存后热重载全局 RuleCoordinator（零视频中断）。",
   "ui.nav.bound_cams_badge": "{count} 路绑定",
 
+  // --- ui.inspector: 右侧实时上下文检查器 ---
+  "ui.inspector.header": "LIVE INSPECTOR",
+  "ui.inspector.service_topology": "节点拓扑与规则兼容",
+  "ui.inspector.service_hot_swap": "零重启热切换：修改端点、超时或驱动参数保存后，所有绑定摄像头将在下一帧无感生效。",
+  "ui.inspector.bound_cameras": "已绑定摄像头（{count}）",
+  "ui.inspector.no_bound_cameras": "暂无摄像头绑定此推理服务，可安全编辑或删除。",
+  "ui.inspector.compatible_rules": "兼容单流规则（{mode} 模式）",
+  "ui.inspector.camera_preview": "实时画面与管线态势",
+  "ui.inspector.preview_unsaved": "保存并启动管线后，此处将自动接入实时 WebRTC 预览画面。",
+  "ui.inspector.pipeline_metrics": "实时管线状态",
+  "ui.inspector.metric_state": "运行状态",
+  "ui.inspector.metric_fps": "实时帧率",
+  "ui.inspector.metric_resolution": "目标分辨率",
+  "ui.inspector.metric_service": "绑定推理服务",
+  "ui.inspector.metric_rules": "启用规则链",
+  "ui.inspector.jump_service": "前往服务配置",
+  "ui.inspector.multi_topology": "联动拓扑与触发摘要",
+  "ui.inspector.multi_participants": "参与联动摄像头（{count}）",
+  "ui.inspector.multi_need_two": "至少勾选 2 路摄像头才能形成跨摄像头联动判定。",
+  "ui.inspector.multi_summary": "触发策略摘要",
+  "ui.inspector.multi_hot_reload": "保存后仅热重载全局 RuleCoordinator，不会中断任何一路视频拉流与推流。",
+
   // --- ui.wall: 实时视频墙 ---
   "ui.wall.title": "实时视频墙",
   "ui.wall.layout_1x1": "单画面",
