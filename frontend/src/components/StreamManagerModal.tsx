@@ -94,14 +94,15 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
 
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
-  const [selectedId, setSelectedId] = useState<string | "__new__">("__new__");
-  // 按摄像头 ID 独立记忆各自停留的 Tab（首次切入某路摄像头默认落到 /01 基础与拉流，切回已访问摄像头自动还原上次 Tab）
-  const [tabsById, setTabsById] = useState<Record<string, ConfigTab>>({});
-  // 多路草稿暂存池：按 stream_id 缓存本次弹窗会话中已加载/修改的草稿，切换左侧摄像头不丢失未保存改动
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
+  // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
+  const [newDraftIds, setNewDraftIds] = useState<string[]>([]);
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
   const draftsRef = useRef<Record<string, StreamItemConfig>>({});
   draftsRef.current = draftsById;
+  const newSeqRef = useRef(0);
 
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -109,6 +110,17 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const [probeResult, setProbeResult] = useState<RtspProbeResult | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 辅助：在左侧列表底部追加一张新的待保存摄像头卡片并立即选中，同时重置右侧到 /01 基础与拉流
+  const appendNewCameraCard = (baseCount: number) => {
+    newSeqRef.current += 1;
+    const key = `__new_${newSeqRef.current}`;
+    const nextDraft = createDefaultDraft(baseCount + 1);
+    setNewDraftIds((prev) => [...prev, key]);
+    setDraftsById((prev) => ({ ...prev, [key]: nextDraft }));
+    setSelectedId(key);
+    setActiveTab("ingest");
+  };
 
   // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（推理客户端与规则 Schema）
   useEffect(() => {
@@ -128,7 +140,8 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     if (!open) return;
     setFeedback(null);
     setProbeResult(null);
-    setTabsById({});
+    setActiveTab("ingest");
+    setNewDraftIds([]);
     setDraftsById({});
     setDirtyIds({});
     draftsRef.current = {};
@@ -136,25 +149,21 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     if (streams.length > 0) {
       setSelectedId(streams[0].stream_id);
     } else {
-      setSelectedId("__new__");
-      setDraftsById({ __new__: createDefaultDraft(1) });
+      newSeqRef.current += 1;
+      const key = `__new_${newSeqRef.current}`;
+      setNewDraftIds([key]);
+      setDraftsById({ [key]: createDefaultDraft(1) });
+      setSelectedId(key);
     }
   }, [open, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 2) 切换左侧流时优先命中本地暂存草稿（保留未保存修改），未缓存时再拉取后端完整配置
+  // 2) 切换左侧流时一律重置到 /01 基础与拉流，并优先命中本地暂存草稿，未缓存时再拉取后端完整配置
   useEffect(() => {
-    if (!open) return;
+    if (!open || !selectedId) return;
+    setActiveTab("ingest");
     setProbeResult(null);
 
-    if (draftsRef.current[selectedId]) {
-      return;
-    }
-
-    if (selectedId === "__new__") {
-      setDraftsById((prev) => ({
-        ...prev,
-        __new__: prev.__new__ ?? createDefaultDraft(streams.length + 1),
-      }));
+    if (selectedId.startsWith("__new_") || draftsRef.current[selectedId]) {
       return;
     }
 
@@ -176,21 +185,18 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
   if (!open) return null;
 
-  const isCreating = selectedId === "__new__";
-  const activeTab: ConfigTab = tabsById[selectedId] ?? "ingest";
-  const setActiveTab = (tab: ConfigTab) => {
-    setTabsById((prev) => ({ ...prev, [selectedId]: tab }));
-  };
+  const isCreating = selectedId.startsWith("__new_");
   const draft: StreamItemConfig =
-    draftsById[selectedId] ?? createDefaultDraft(streams.length + 1);
+    draftsById[selectedId] ?? createDefaultDraft(streams.length + newDraftIds.length + 1);
   const setDraft = (next: StreamItemConfig) => {
     setDraftsById((prev) => ({ ...prev, [selectedId]: next }));
-    if (selectedId !== "__new__") {
+    if (!selectedId.startsWith("__new_")) {
       setDirtyIds((prev) => (prev[selectedId] ? prev : { ...prev, [selectedId]: true }));
     }
   };
   const dirtyStreamIds = Object.keys(dirtyIds).filter((id) => dirtyIds[id] && draftsById[id]);
-  const pendingSaveCount = dirtyStreamIds.length + (isCreating ? 1 : 0);
+  const pendingNewIds = newDraftIds.filter((id) => Boolean(draftsById[id]));
+  const pendingSaveCount = dirtyStreamIds.length + pendingNewIds.length;
   const currentInferenceMeta = meta?.inferences.find((i) => i.name === draft.inference);
 
   // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
@@ -214,51 +220,71 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
-  // 4) 批量保存所有已修改的摄像头配置（仅热重启有改动的那几路，未改动摄像头不受影响）
+  // 4) 批量保存所有已修改的已有摄像头与所有待新增的摄像头卡片（未改动摄像头完全不重启）
   const handleSave = async () => {
     setSaving(true);
     setFeedback(null);
     try {
       let savedCount = 0;
-      const clearedIds: string[] = [];
+      const clearedDirty: string[] = [];
+      const createdMap: Array<{ tempKey: string; item: StreamItemConfig }> = [];
 
-      // 4.1) 逐路提交所有已标记未保存的已有摄像头
+      // 4.1) 逐路更新已修改的已有摄像头
       for (const sid of dirtyStreamIds) {
         const itemDraft = draftsById[sid];
         if (!itemDraft) continue;
         await updateStreamConfig(apiBaseUrl, sid, itemDraft);
-        clearedIds.push(sid);
+        clearedDirty.push(sid);
         savedCount += 1;
       }
 
-      // 4.2) 若当前停留在新建态，一并创建新摄像头并切到该流
-      if (isCreating) {
-        await createStreamConfig(apiBaseUrl, draft);
+      // 4.2) 逐路创建左侧列表中所有待新增的摄像头卡片
+      for (const tempKey of pendingNewIds) {
+        const itemDraft = draftsById[tempKey];
+        if (!itemDraft) continue;
+        await createStreamConfig(apiBaseUrl, itemDraft);
+        createdMap.push({ tempKey, item: itemDraft });
         savedCount += 1;
-        setDraftsById((prev) => {
-          const copy = { ...prev, [draft.stream_id]: draft };
-          delete copy.__new__;
-          return copy;
-        });
-        setSelectedId(draft.stream_id);
-      } else if (savedCount === 0) {
-        // 未改动任何字段时仍允许手动保存当前摄像头触发一次热重载
+      }
+
+      // 4.3) 若未改任何字段且无新增卡片，仍允许保存当前选中摄像头触发热重载
+      if (savedCount === 0 && !isCreating && selectedId) {
         await updateStreamConfig(apiBaseUrl, draft.stream_id, draft);
         savedCount = 1;
       }
 
-      if (clearedIds.length > 0) {
+      if (clearedDirty.length > 0) {
         setDirtyIds((prev) => {
           const next = { ...prev };
-          for (const sid of clearedIds) delete next[sid];
+          for (const sid of clearedDirty) delete next[sid];
           return next;
         });
       }
 
+      if (createdMap.length > 0) {
+        const createdTempKeys = new Set(createdMap.map((c) => c.tempKey));
+        setNewDraftIds((prev) => prev.filter((k) => !createdTempKeys.has(k)));
+        setDraftsById((prev) => {
+          const next = { ...prev };
+          for (const { tempKey, item } of createdMap) {
+            delete next[tempKey];
+            next[item.stream_id] = item;
+          }
+          return next;
+        });
+        const matchedSelected = createdMap.find((c) => c.tempKey === selectedId);
+        if (matchedSelected) {
+          setSelectedId(matchedSelected.item.stream_id);
+        }
+      }
+
       if (savedCount > 1) {
         setFeedback({ type: "ok", text: t("ui.modal.feedback_batch_saved", { count: savedCount }) });
-      } else if (isCreating) {
-        setFeedback({ type: "ok", text: t("ui.modal.feedback_created", { name: draft.name }) });
+      } else if (createdMap.length === 1) {
+        setFeedback({
+          type: "ok",
+          text: t("ui.modal.feedback_created", { name: createdMap[0].item.name }),
+        });
       } else {
         setFeedback({ type: "ok", text: t("ui.modal.feedback_updated", { name: draft.name }) });
       }
@@ -273,9 +299,26 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
-  // 5) 删除摄像头并停止后端管线，清理本地草稿缓存并切回新建态
+  // 5) 删除摄像头：待新增卡片直接从本地列表移除；已有摄像头则停止后端管线并删库
   const handleDelete = async () => {
-    if (isCreating) return;
+    if (isCreating) {
+      const remainingNew = newDraftIds.filter((k) => k !== selectedId);
+      setNewDraftIds(remainingNew);
+      setDraftsById((prev) => {
+        const next = { ...prev };
+        delete next[selectedId];
+        return next;
+      });
+      if (remainingNew.length > 0) {
+        setSelectedId(remainingNew[remainingNew.length - 1]);
+      } else if (streams.length > 0) {
+        setSelectedId(streams[0].stream_id);
+      } else {
+        appendNewCameraCard(0);
+      }
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
@@ -292,7 +335,14 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
         return next;
       });
       await refreshStreams();
-      setSelectedId("__new__");
+      const remaining = streams.filter((s) => s.stream_id !== targetId);
+      if (remaining.length > 0) {
+        setSelectedId(remaining[0].stream_id);
+      } else if (newDraftIds.length > 0) {
+        setSelectedId(newDraftIds[0]);
+      } else {
+        appendNewCameraCard(0);
+      }
       setFeedback({ type: "ok", text: t("ui.modal.feedback_deleted", { stream_id: targetId }) });
     } catch (err) {
       setFeedback({
@@ -334,6 +384,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       const parsed = JSON.parse(text) as { items?: StreamItemConfig[] } | StreamItemConfig[];
       const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
       const res = await importStreamConfigs(apiBaseUrl, items, false);
+      setNewDraftIds([]);
       setDraftsById({});
       setDirtyIds({});
       await refreshStreams();
@@ -396,17 +447,12 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
         {/* 主体左右两栏 */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* 左侧已配置流列表 */}
+          {/* 左侧已配置流列表 + 待新增卡片列表 */}
           <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
             <button
               type="button"
-              onClick={() => setSelectedId("__new__")}
-              className={clsx(
-                "mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] px-3 py-2 text-xs font-semibold transition-colors",
-                isCreating
-                  ? "bg-white text-[#1e2124]"
-                  : "border border-dashed border-[#aaaaaa]/40 text-white hover:border-white hover:bg-white/5",
-              )}
+              onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
+              className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
             >
               <Plus className="h-3.5 w-3.5" />
               {t("ui.modal.add_camera")}
@@ -456,6 +502,38 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
                       {item.stream_id} / {displayInference}
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* 待保存的新增摄像头卡片（点击「+ 新增摄像头」后实时追加在底部） */}
+              {newDraftIds.map((tempKey) => {
+                const item = draftsById[tempKey];
+                if (!item) return null;
+                const active = selectedId === tempKey;
+                return (
+                  <button
+                    key={tempKey}
+                    type="button"
+                    onClick={() => setSelectedId(tempKey)}
+                    className={clsx(
+                      "w-full rounded-[2px] border border-dashed px-3 py-2 text-left transition-colors",
+                      active
+                        ? "border-white bg-[#1e2124]"
+                        : "border-[#3d8b68]/70 bg-[#2b5945]/15 hover:border-[#3d8b68]",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-medium text-white">
+                        {item.name || item.stream_id}
+                      </span>
+                      <span className="plt-mono shrink-0 rounded-[2px] border border-[#3d8b68]/60 bg-[#2b5945]/30 px-1 text-[9px] font-semibold text-[#9ad9bc]">
+                        {t("ui.modal.new_badge")}
+                      </span>
+                    </div>
+                    <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                      {item.stream_id} / {item.inference}
                     </div>
                   </button>
                 );
@@ -1122,17 +1200,15 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {!isCreating && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleDelete()}
-                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t("ui.modal.delete")}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleDelete()}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t("ui.modal.delete")}
+                </button>
                 <button
                   type="button"
                   disabled={saving || !draft.stream_id || !draft.rtsp_url}

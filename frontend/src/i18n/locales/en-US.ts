@@ -130,6 +130,7 @@ export const enUS = {
   "ui.modal.save_update": "Save & Hot-Reload",
   "ui.modal.save_all_dirty": "Save All Changes ({count})",
   "ui.modal.unsaved_badge": "UNSAVED",
+  "ui.modal.new_badge": "NEW",
   "ui.modal.feedback_created": "Created and hot-started: {name}",
   "ui.modal.feedback_updated": "Saved and hot-reloaded: {name}",
   "ui.modal.feedback_batch_saved": "Saved and hot-reloaded {count} camera configs",
