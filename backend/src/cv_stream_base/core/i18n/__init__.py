@@ -113,11 +113,23 @@ def t(key: str, *, locale: str | None = None, **params: Any) -> str:
         return template
 
 
+def i18n_field_extra(title_key: str, description_key: str) -> dict[str, Any]:
+    """
+    构造供 Pydantic `Field(json_schema_extra=...)` 使用的多语言元信息字典。
+    显式返回 `dict[str, Any]`，避免 PyCharm / Pyright 因 dict 不变性对字面量字典报重载不匹配警告。
+    """
+    return {
+        "title_key": title_key,
+        "description_key": description_key,
+    }
+
+
 __all__ = [
     "CATALOGS",
     "DEFAULT_LOCALE",
     "SUPPORTED_LOCALES",
     "get_default_locale",
+    "i18n_field_extra",
     "normalize_locale",
     "set_default_locale",
     "t",

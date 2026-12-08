@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.core.pipeline.models import AlgoAlert
 from cv_stream_base.rules.models import FrameInferenceSnapshot
 
@@ -15,19 +16,17 @@ class MultiCamCoAlertParams(BaseModel):
         default=3.0,
         ge=0.1,
         le=60.0,
-        json_schema_extra={
-            "title_key": "api.rule.sync_window_title",
-            "description_key": "api.rule.sync_window_desc",
-        },
+        json_schema_extra=i18n_field_extra(
+            "api.rule.sync_window_title", "api.rule.sync_window_desc"
+        ),
     )
     cooldown_sec: float = Field(
         default=15.0,
         ge=0.0,
         le=3600.0,
-        json_schema_extra={
-            "title_key": "api.rule.cooldown_title",
-            "description_key": "api.rule.cooldown_desc",
-        },
+        json_schema_extra=i18n_field_extra(
+            "api.rule.cooldown_title", "api.rule.cooldown_desc"
+        ),
     )
 
 
