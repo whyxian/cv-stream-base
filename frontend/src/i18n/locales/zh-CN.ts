@@ -54,24 +54,6 @@ export const zhCN = {
   "ui.inspector.multi_summary": "触发策略摘要",
   "ui.inspector.multi_hot_reload": "保存后仅热重载全局 RuleCoordinator，不会中断任何一路视频拉流与推流。",
 
-  // --- ui.table: 全宽战术总览表与右侧编辑抽屉 ---
-  "ui.table.col_id": "标识 ID",
-  "ui.table.col_name": "名称",
-  "ui.table.col_driver": "协议驱动",
-  "ui.table.col_mode": "输出模式",
-  "ui.table.col_bound": "绑定摄像头",
-  "ui.table.col_status": "状态",
-  "ui.table.col_metrics": "实时帧率 / 耗时",
-  "ui.table.col_service": "绑定推理服务",
-  "ui.table.col_rules": "规则数",
-  "ui.table.col_rtsp": "RTSP 源地址",
-  "ui.table.col_engine": "联动引擎",
-  "ui.table.col_participants": "参与摄像头",
-  "ui.table.col_action": "操作",
-  "ui.table.edit": "配置",
-  "ui.table.drawer_close": "收起抽屉",
-  "ui.table.unsaved_banner": "有未保存变更，点击下方或抽屉内保存按钮生效",
-
   // --- ui.wall: 实时视频墙 ---
   "ui.wall.title": "实时视频墙",
   "ui.wall.layout_1x1": "单画面",

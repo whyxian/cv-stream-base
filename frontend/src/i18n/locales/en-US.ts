@@ -56,24 +56,6 @@ export const enUS = {
   "ui.inspector.multi_summary": "Policy Summary",
   "ui.inspector.multi_hot_reload": "Saving hot-reloads global RuleCoordinator with zero video stream interruption.",
 
-  // --- ui.table: Full-width tactical overview table & right edit drawer ---
-  "ui.table.col_id": "ID",
-  "ui.table.col_name": "Name",
-  "ui.table.col_driver": "Driver",
-  "ui.table.col_mode": "Mode",
-  "ui.table.col_bound": "Bound Cameras",
-  "ui.table.col_status": "Status",
-  "ui.table.col_metrics": "FPS / Latency",
-  "ui.table.col_service": "Inference Service",
-  "ui.table.col_rules": "Rules",
-  "ui.table.col_rtsp": "RTSP Source",
-  "ui.table.col_engine": "Rule Engine",
-  "ui.table.col_participants": "Participating Cameras",
-  "ui.table.col_action": "Action",
-  "ui.table.edit": "Configure",
-  "ui.table.drawer_close": "Close drawer",
-  "ui.table.unsaved_banner": "Unsaved changes pending — click Save to apply",
-
   // --- ui.wall: Live video wall ---
   "ui.wall.title": "Live Video Wall",
   "ui.wall.layout_1x1": "Single",

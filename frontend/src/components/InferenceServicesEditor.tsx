@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Loader2, Plus, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "../i18n";
 import { fetchInferenceServices, saveInferenceServices } from "../sdk/api";
@@ -16,12 +16,13 @@ export interface InferenceServicesEditorProps {
 }
 
 /**
- * 推理服务池（方案 2：全宽战术总览表 + 右侧 640px 滑出编辑抽屉）：
- * 主视图满屏盘点所有算法节点的协议驱动、输出模式、绑定摄像头数与运行状态；
- * 点击任意行或「新增」在右侧滑出固定 640px 抽屉编辑参数，保存后零断流热切换。
+ * 推理服务实例管理面板（Palantir Gotham 暗色战术风）：
+ * 1 个服务 = 1 个确定端点与共享连接池（严格算力与故障隔离）；
+ * 支持新增/编辑/删除推理服务，保存后零断流热切换底层客户端，无需重启摄像头。
  */
 export function InferenceServicesEditor({
   driverMetas,
+  singleRuleMetas = [],
   initialServiceId,
   onJumpToCamera,
   onSaved,
@@ -31,7 +32,7 @@ export function InferenceServicesEditor({
   const streams = useStreamStore((s) => s.streams);
 
   const [services, setServices] = useState<InferenceServiceConfig[]>([]);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -45,12 +46,10 @@ export function InferenceServicesEditor({
       try {
         const items = await fetchInferenceServices(apiBaseUrl);
         setServices(items);
-        if (initialServiceId) {
-          const targetIdx = items.findIndex((s) => s.service_id === initialServiceId);
-          setSelectedIdx(targetIdx >= 0 ? targetIdx : null);
-        } else {
-          setSelectedIdx(null);
-        }
+        const targetIdx = initialServiceId
+          ? items.findIndex((s) => s.service_id === initialServiceId)
+          : -1;
+        setSelectedIdx(targetIdx >= 0 ? targetIdx : 0);
         setDirty(false);
       } catch (err) {
         setFeedback({
@@ -61,25 +60,18 @@ export function InferenceServicesEditor({
         setLoading(false);
       }
     })();
-  }, [apiBaseUrl, initialServiceId]);
+  }, [apiBaseUrl]);
 
-  // Esc 收起抽屉
-  useEffect(() => {
-    if (selectedIdx === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedIdx(null);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selectedIdx]);
-
-  const currentService = selectedIdx !== null ? (services[selectedIdx] ?? null) : null;
+  const currentService = services[selectedIdx] ?? null;
   const currentDriverMeta = currentService
     ? driverMetas.find((m) => m.name === currentService.driver)
     : undefined;
+  const currentMode = currentDriverMeta?.output_mode ?? currentService?.output_mode ?? "json";
+  const boundStreams = currentService
+    ? streams.filter((s) => s.inference_service_id === currentService.service_id)
+    : [];
 
   const updateCurrent = (next: InferenceServiceConfig) => {
-    if (selectedIdx === null) return;
     setServices((prev) => prev.map((s, i) => (i === selectedIdx ? next : s)));
     setDirty(true);
   };
@@ -106,10 +98,10 @@ export function InferenceServicesEditor({
   };
 
   const handleRemove = () => {
-    if (selectedIdx === null || !currentService) return;
+    if (!currentService) return;
     const next = services.filter((_, i) => i !== selectedIdx);
     setServices(next);
-    setSelectedIdx(null);
+    setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));
     setDirty(true);
   };
 
@@ -136,202 +128,91 @@ export function InferenceServicesEditor({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#141619]">
-      {/* 工具栏：新增服务 + 未保存变更快捷保存条 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/20 bg-[#141619] px-6 py-2.5">
-        <div className="flex items-center gap-3 text-xs">
-          {dirty && (
-            <span className="plt-mono rounded-[2px] border border-[#d4a017]/60 bg-[#d4a017]/15 px-2 py-0.5 text-[11px] text-[#f5d061]">
-              {t("ui.table.unsaved_banner")}
-            </span>
-          )}
-          {feedback && (
-            <span
-              className={clsx(
-                "text-xs",
-                feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
-              )}
-            >
-              {feedback.text}
-            </span>
-          )}
-        </div>
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* 左侧推理服务列表 */}
+      <aside className="flex w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {t("ui.modal.service_add")}
+        </button>
 
-        <div className="flex items-center gap-2">
-          {dirty && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#3d8b68] bg-[#2b5945] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#356d55] disabled:opacity-50"
-            >
-              {saving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              {t("ui.modal.service_save")}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("ui.modal.service_add")}
-          </button>
-        </div>
-      </div>
-
-      {/* 全宽战术总览表 */}
-      <div className="flex-1 overflow-auto">
-        {loading ? (
-          <div className="flex h-full items-center justify-center text-xs text-[#aaaaaa]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            {t("ui.modal.loading_config")}
-          </div>
-        ) : services.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-xs text-[#767676]">
-            {t("ui.modal.service_empty")}
-          </div>
-        ) : (
-          <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 border-b border-[#aaaaaa]/25 bg-[#1e2124]">
-              <tr className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
-                <th className="px-6 py-2.5 font-medium">{t("ui.table.col_id")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("ui.table.col_name")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("ui.table.col_driver")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("ui.table.col_mode")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("ui.table.col_bound")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("ui.table.col_status")}</th>
-                <th className="px-6 py-2.5 text-right font-medium">{t("ui.table.col_action")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {services.map((item, idx) => {
-                const active = idx === selectedIdx;
-                const mode =
-                  driverMetas.find((d) => d.name === item.driver)?.output_mode ??
-                  item.output_mode ??
-                  "json";
-                const bound = streams.filter((s) => s.inference_service_id === item.service_id);
-                return (
-                  <tr
-                    key={`${item.service_id}-${idx}`}
-                    onClick={() => setSelectedIdx(idx)}
-                    className={clsx(
-                      "cursor-pointer border-b border-[#aaaaaa]/15 transition-colors",
-                      active ? "bg-[#1e2124]" : "hover:bg-[#1e2124]/70",
-                    )}
-                  >
-                    <td className="plt-mono px-6 py-3 font-medium text-white">
-                      <span
-                        className={clsx(
-                          "inline-block border-l-2 pl-2.5",
-                          active ? "border-[#3d8b68]" : "border-transparent",
-                        )}
-                      >
-                        {item.service_id}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-medium text-white">{item.name || "--"}</td>
-                    <td className="plt-mono px-4 py-3 text-[#aaaaaa]">{item.driver}</td>
-                    <td className="px-4 py-3">
-                      <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa] uppercase">
+        <div className="flex-1 space-y-1.5 overflow-y-auto">
+          {services.map((item, idx) => {
+            const active = idx === selectedIdx;
+            const mode =
+              driverMetas.find((d) => d.name === item.driver)?.output_mode ?? item.output_mode;
+            const boundCount = streams.filter(
+              (s) => s.inference_service_id === item.service_id,
+            ).length;
+            return (
+              <button
+                key={`${item.service_id}-${idx}`}
+                type="button"
+                onClick={() => setSelectedIdx(idx)}
+                className={clsx(
+                  "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                  active
+                    ? "border-white bg-[#1e2124]"
+                    : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-white">
+                    {item.name || item.service_id}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {mode && (
+                      <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
                         {mode}
                       </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={clsx(
-                            "plt-mono rounded-[2px] px-1.5 py-0.5 text-[10px]",
-                            bound.length > 0
-                              ? "border border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
-                              : "border border-[#aaaaaa]/20 bg-[#141619] text-[#767676]",
-                          )}
-                        >
-                          {t("ui.nav.bound_cams_badge", { count: bound.length })}
-                        </span>
-                        {bound.map((st) => (
-                          <button
-                            key={st.stream_id}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onJumpToCamera?.(st.stream_id);
-                            }}
-                            className="plt-mono inline-flex items-center gap-0.5 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
-                          >
-                            {st.stream_id}
-                            <ArrowUpRight className="h-2.5 w-2.5" />
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="plt-mono inline-flex items-center gap-1.5 text-[11px]">
-                        <span
-                          className={clsx(
-                            "h-2 w-2 rounded-full",
-                            item.enabled ? "bg-[#3d8b68]" : "bg-[#767676]",
-                          )}
-                        />
-                        <span className={item.enabled ? "text-[#9ad9bc]" : "text-[#767676]"}>
-                          {item.enabled ? "ONLINE" : "DISABLED"}
-                        </span>
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedIdx(idx);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/30 px-2.5 py-1 text-[11px] text-[#aaaaaa] hover:border-white hover:text-white"
-                      >
-                        <SlidersHorizontal className="h-3 w-3" />
-                        {t("ui.table.edit")}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* 右侧 640px 滑出编辑抽屉 */}
-      {currentService && (
-        <>
-          <div
-            onClick={() => setSelectedIdx(null)}
-            className="absolute inset-0 z-20 bg-black/45"
-          />
-          <aside className="absolute inset-y-0 right-0 z-30 flex w-full max-w-[640px] flex-col border-l border-[#aaaaaa]/35 bg-[#1e2124] shadow-[-12px_0_32px_rgba(0,0,0,0.65)]">
-            <div className="flex items-center justify-between gap-3 border-b border-[#aaaaaa]/25 bg-[#141619] px-5 py-3.5">
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-white">
-                  {currentService.name || currentService.service_id}
+                    )}
+                    <span
+                      className={clsx(
+                        "h-2 w-2 rounded-full",
+                        item.enabled ? "bg-[#3d8b68]" : "bg-[#767676]",
+                      )}
+                    />
+                  </div>
                 </div>
-                <div className="plt-mono mt-0.5 text-[11px] text-[#767676]">
-                  {currentService.service_id} · {currentService.driver}
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="plt-mono truncate text-[10px] text-[#767676]">
+                    {item.service_id} / {item.driver}
+                  </span>
+                  <span
+                    className={clsx(
+                      "plt-mono shrink-0 rounded-[2px] px-1 text-[9px]",
+                      boundCount > 0
+                        ? "border border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
+                        : "border border-[#aaaaaa]/20 bg-[#141619] text-[#767676]",
+                    )}
+                  >
+                    {t("ui.nav.bound_cams_badge", { count: boundCount })}
+                  </span>
                 </div>
-              </div>
-              <button
-                type="button"
-                aria-label={t("ui.table.drawer_close")}
-                onClick={() => setSelectedIdx(null)}
-                className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
               </button>
-            </div>
+            );
+          })}
+        </div>
+      </aside>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+      {/* 中央主表单与底部保存条 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+        <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
+          {loading ? (
+            <div className="flex h-full items-center justify-center text-[#aaaaaa]">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              {t("ui.modal.loading_config")}
+            </div>
+          ) : !currentService ? (
+            <div className="flex h-full items-center justify-center text-[#767676]">
+              {t("ui.modal.service_empty")}
+            </div>
+          ) : (
+            <div className="mx-auto w-full max-w-2xl space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="block font-medium text-[#aaaaaa]">
@@ -416,21 +297,27 @@ export function InferenceServicesEditor({
                 />
               </label>
             </div>
+          )}
+        </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/25 bg-[#141619] px-5 py-3">
-              <div className="min-w-0 flex-1 text-xs">
-                {feedback && (
-                  <span
-                    className={clsx(
-                      "truncate",
-                      feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
-                    )}
-                  >
-                    {feedback.text}
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
+        {/* 底部操作条 */}
+        <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
+          <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 text-xs">
+              {feedback && (
+                <span
+                  className={clsx(
+                    "truncate",
+                    feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                  )}
+                >
+                  {feedback.text}
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {currentService && (
                 <button
                   type="button"
                   disabled={saving}
@@ -440,29 +327,124 @@ export function InferenceServicesEditor({
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("ui.modal.delete")}
                 </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSave()}
-                  className={clsx(
-                    "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
-                    dirty
-                      ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
-                      : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
-                  )}
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  {t("ui.modal.service_save")}
-                </button>
-              </div>
+              )}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
+                  dirty
+                    ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
+                    : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
+                )}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                {t("ui.modal.service_save")}
+              </button>
             </div>
-          </aside>
-        </>
-      )}
+          </div>
+        </div>
+      </div>
+
+      {/* 右侧实时检查器：节点拓扑、已绑定摄像头实时状态与兼容规则清单 */}
+      <aside className="hidden w-80 shrink-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] 2xl:w-96 xl:flex">
+        <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
+          <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
+            <Radio className="h-3 w-3" />
+            {t("ui.inspector.header")}
+          </div>
+          <div className="mt-0.5 text-xs font-semibold text-white">
+            {t("ui.inspector.service_topology")}
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+          {currentService && (
+            <>
+              {/* 绑定到此服务的摄像头实时列表 */}
+              <div className="space-y-2">
+                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.bound_cameras", { count: boundStreams.length })}
+                </div>
+                {boundStreams.length === 0 ? (
+                  <div className="rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124]/60 p-3 text-[11px] leading-relaxed text-[#767676]">
+                    {t("ui.inspector.no_bound_cameras")}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {boundStreams.map((st) => (
+                      <button
+                        key={st.stream_id}
+                        type="button"
+                        onClick={() => onJumpToCamera?.(st.stream_id)}
+                        className="group flex w-full items-center justify-between gap-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={clsx(
+                                "h-1.5 w-1.5 shrink-0 rounded-full",
+                                st.state === "RUNNING" ? "bg-[#3d8b68]" : "bg-[#d4a017]",
+                              )}
+                            />
+                            <span className="truncate text-xs font-medium text-white">
+                              {st.name}
+                            </span>
+                          </div>
+                          <div className="plt-mono mt-0.5 text-[10px] text-[#767676]">
+                            {st.stream_id} · {st.out_fps.toFixed(1)} FPS ·{" "}
+                            {st.avg_algo_ms.toFixed(0)}ms
+                          </div>
+                        </div>
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#767676] transition-colors group-hover:text-white" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 兼容的单流规则清单 */}
+              <div className="space-y-2">
+                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.compatible_rules", { mode: currentMode.toUpperCase() })}
+                </div>
+                <div className="space-y-1.5">
+                  {singleRuleMetas.map((rm) => {
+                    const ok = rm.supported_modes.includes(currentMode);
+                    return (
+                      <div
+                        key={rm.name}
+                        className={clsx(
+                          "flex items-center justify-between gap-2 rounded-[2px] border px-2.5 py-1.5",
+                          ok
+                            ? "border-[#2b5945]/70 bg-[#2b5945]/15 text-white"
+                            : "border-[#aaaaaa]/15 bg-[#1e2124]/40 text-[#767676]",
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-medium">{rm.label}</div>
+                          <div className="plt-mono text-[10px] opacity-75">{rm.name}</div>
+                        </div>
+                        {ok && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3d8b68]" />}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 零重启热切换提示 */}
+              <div className="rounded-[2px] border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
+                {t("ui.inspector.service_hot_swap")}
+              </div>
+            </>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }
