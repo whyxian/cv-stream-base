@@ -96,7 +96,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
   const [selectedId, setSelectedId] = useState<string | "__new__">("__new__");
   const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
-  const [draft, setDraft] = useState<StreamItemConfig>(() => createDefaultDraft(1));
+  // 多路草稿暂存池：按 stream_id 缓存本次弹窗会话中已加载/修改的草稿，切换左侧摄像头不丢失未保存改动
+  const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
+  const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
+  const draftsRef = useRef<Record<string, StreamItemConfig>>({});
+  draftsRef.current = draftsById;
 
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -105,7 +109,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（适配器描述与参数 Schema）
+  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（推理客户端与规则 Schema）
   useEffect(() => {
     if (!open) return;
     void (async () => {
@@ -118,28 +122,37 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     })();
   }, [open, apiBaseUrl, locale]);
 
-  // 1.1) 弹窗打开初始化选中流与反馈状态
+  // 1.1) 弹窗重新打开时清空旧草稿暂存池并初始化默认选中流
   useEffect(() => {
     if (!open) return;
     setFeedback(null);
     setProbeResult(null);
+    setDraftsById({});
+    setDirtyIds({});
+    draftsRef.current = {};
 
     if (streams.length > 0) {
       setSelectedId(streams[0].stream_id);
     } else {
       setSelectedId("__new__");
-      setDraft(createDefaultDraft(1));
+      setDraftsById({ __new__: createDefaultDraft(1) });
     }
   }, [open, apiBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 2) 切换左侧流时同步加载右侧 4-Tab 草稿：新建态生成默认模板，已有流则拉取后端完整配置并清空旧探测/反馈
+  // 2) 切换左侧流时优先命中本地暂存草稿（保留未保存修改），未缓存时再拉取后端完整配置
   useEffect(() => {
     if (!open) return;
     setProbeResult(null);
-    setFeedback(null);
+
+    if (draftsRef.current[selectedId]) {
+      return;
+    }
 
     if (selectedId === "__new__") {
-      setDraft(createDefaultDraft(streams.length + 1));
+      setDraftsById((prev) => ({
+        ...prev,
+        __new__: prev.__new__ ?? createDefaultDraft(streams.length + 1),
+      }));
       return;
     }
 
@@ -147,7 +160,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     void (async () => {
       try {
         const cfg = await fetchStreamConfig(apiBaseUrl, selectedId);
-        setDraft(cfg);
+        setDraftsById((prev) => (prev[selectedId] ? prev : { ...prev, [selectedId]: cfg }));
       } catch (err) {
         setFeedback({
           type: "err",
@@ -162,6 +175,16 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   if (!open) return null;
 
   const isCreating = selectedId === "__new__";
+  const draft: StreamItemConfig =
+    draftsById[selectedId] ?? createDefaultDraft(streams.length + 1);
+  const setDraft = (next: StreamItemConfig) => {
+    setDraftsById((prev) => ({ ...prev, [selectedId]: next }));
+    if (selectedId !== "__new__") {
+      setDirtyIds((prev) => (prev[selectedId] ? prev : { ...prev, [selectedId]: true }));
+    }
+  };
+  const dirtyStreamIds = Object.keys(dirtyIds).filter((id) => dirtyIds[id] && draftsById[id]);
+  const pendingSaveCount = dirtyStreamIds.length + (isCreating ? 1 : 0);
   const currentInferenceMeta = meta?.inferences.find((i) => i.name === draft.inference);
 
   // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
@@ -185,17 +208,52 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
-  // 4) 保存配置并热生效：按新建/编辑分支落盘 SQLite 并触发后端热启停，完成后刷新全局流列表
+  // 4) 批量保存所有已修改的摄像头配置（仅热重启有改动的那几路，未改动摄像头不受影响）
   const handleSave = async () => {
     setSaving(true);
     setFeedback(null);
     try {
+      let savedCount = 0;
+      const clearedIds: string[] = [];
+
+      // 4.1) 逐路提交所有已标记未保存的已有摄像头
+      for (const sid of dirtyStreamIds) {
+        const itemDraft = draftsById[sid];
+        if (!itemDraft) continue;
+        await updateStreamConfig(apiBaseUrl, sid, itemDraft);
+        clearedIds.push(sid);
+        savedCount += 1;
+      }
+
+      // 4.2) 若当前停留在新建态，一并创建新摄像头并切到该流
       if (isCreating) {
         await createStreamConfig(apiBaseUrl, draft);
+        savedCount += 1;
+        setDraftsById((prev) => {
+          const copy = { ...prev, [draft.stream_id]: draft };
+          delete copy.__new__;
+          return copy;
+        });
         setSelectedId(draft.stream_id);
+      } else if (savedCount === 0) {
+        // 未改动任何字段时仍允许手动保存当前摄像头触发一次热重载
+        await updateStreamConfig(apiBaseUrl, draft.stream_id, draft);
+        savedCount = 1;
+      }
+
+      if (clearedIds.length > 0) {
+        setDirtyIds((prev) => {
+          const next = { ...prev };
+          for (const sid of clearedIds) delete next[sid];
+          return next;
+        });
+      }
+
+      if (savedCount > 1) {
+        setFeedback({ type: "ok", text: t("ui.modal.feedback_batch_saved", { count: savedCount }) });
+      } else if (isCreating) {
         setFeedback({ type: "ok", text: t("ui.modal.feedback_created", { name: draft.name }) });
       } else {
-        await updateStreamConfig(apiBaseUrl, draft.stream_id, draft);
         setFeedback({ type: "ok", text: t("ui.modal.feedback_updated", { name: draft.name }) });
       }
       await refreshStreams();
@@ -209,16 +267,27 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     }
   };
 
-  // 5) 删除摄像头并停止后端管线，刷新列表后切回新建态，避免草稿继续指向已删除的 stream_id
+  // 5) 删除摄像头并停止后端管线，清理本地草稿缓存并切回新建态
   const handleDelete = async () => {
     if (isCreating) return;
     setSaving(true);
     setFeedback(null);
     try {
-      await deleteStreamConfig(apiBaseUrl, draft.stream_id);
+      const targetId = draft.stream_id;
+      await deleteStreamConfig(apiBaseUrl, targetId);
+      setDraftsById((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      setDirtyIds((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
       await refreshStreams();
       setSelectedId("__new__");
-      setFeedback({ type: "ok", text: t("ui.modal.feedback_deleted", { stream_id: draft.stream_id }) });
+      setFeedback({ type: "ok", text: t("ui.modal.feedback_deleted", { stream_id: targetId }) });
     } catch (err) {
       setFeedback({
         type: "err",
@@ -259,6 +328,8 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
       const parsed = JSON.parse(text) as { items?: StreamItemConfig[] } | StreamItemConfig[];
       const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
       const res = await importStreamConfigs(apiBaseUrl, items, false);
+      setDraftsById({});
+      setDirtyIds({});
       await refreshStreams();
       setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
     } catch (err) {
@@ -338,6 +409,9 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             <div className="flex-1 space-y-1.5 overflow-y-auto">
               {streams.map((item) => {
                 const active = selectedId === item.stream_id;
+                const isDirty = Boolean(dirtyIds[item.stream_id]);
+                const displayName = draftsById[item.stream_id]?.name ?? item.name;
+                const displayInference = draftsById[item.stream_id]?.inference ?? item.inference;
                 return (
                   <button
                     key={item.stream_id}
@@ -347,26 +421,35 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
                       active
                         ? "border-white bg-[#1e2124]"
-                        : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
+                        : isDirty
+                          ? "border-[#d4a017]/60 bg-[#1e2124]/60 hover:border-[#d4a017]"
+                          : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-medium text-white">
-                        {item.name}
+                        {displayName}
                       </span>
-                      <span
-                        className={clsx(
-                          "h-2 w-2 shrink-0 rounded-full",
-                          item.state === "RUNNING"
-                            ? "bg-[#3d8b68]"
-                            : item.enabled === false
-                              ? "bg-[#767676]"
-                              : "bg-[#d4a017]",
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isDirty && (
+                          <span className="plt-mono rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/15 px-1 text-[9px] font-semibold text-[#d4a017]">
+                            {t("ui.modal.unsaved_badge")}
+                          </span>
                         )}
-                      />
+                        <span
+                          className={clsx(
+                            "h-2 w-2 rounded-full",
+                            item.state === "RUNNING"
+                              ? "bg-[#3d8b68]"
+                              : item.enabled === false
+                                ? "bg-[#767676]"
+                                : "bg-[#d4a017]",
+                          )}
+                        />
+                      </div>
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {item.inference}
+                      {item.stream_id} / {displayInference}
                     </div>
                   </button>
                 );
@@ -1055,7 +1138,11 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  {isCreating ? t("ui.modal.save_create") : t("ui.modal.save_update")}
+                  {pendingSaveCount > 1
+                    ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
+                    : isCreating
+                      ? t("ui.modal.save_create")
+                      : t("ui.modal.save_update")}
                 </button>
               </div>
             </div>

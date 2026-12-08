@@ -126,8 +126,11 @@ export const zhCN = {
   "ui.modal.delete": "删除",
   "ui.modal.save_create": "保存并热启动",
   "ui.modal.save_update": "保存并热生效",
+  "ui.modal.save_all_dirty": "保存全部修改（{count} 路）",
+  "ui.modal.unsaved_badge": "未保存",
   "ui.modal.feedback_created": "已新增并热启动：{name}",
   "ui.modal.feedback_updated": "配置已保存并热生效：{name}",
+  "ui.modal.feedback_batch_saved": "已保存并热生效 {count} 路摄像头配置",
   "ui.modal.feedback_deleted": "已删除摄像头：{stream_id}",
   "ui.modal.feedback_imported": "已批量导入 {count} 路摄像头配置并热生效",
 

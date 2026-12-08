@@ -128,8 +128,11 @@ export const enUS = {
   "ui.modal.delete": "Delete",
   "ui.modal.save_create": "Save & Hot-Start",
   "ui.modal.save_update": "Save & Hot-Reload",
+  "ui.modal.save_all_dirty": "Save All Changes ({count})",
+  "ui.modal.unsaved_badge": "UNSAVED",
   "ui.modal.feedback_created": "Created and hot-started: {name}",
   "ui.modal.feedback_updated": "Saved and hot-reloaded: {name}",
+  "ui.modal.feedback_batch_saved": "Saved and hot-reloaded {count} camera configs",
   "ui.modal.feedback_deleted": "Deleted camera: {stream_id}",
   "ui.modal.feedback_imported": "Imported and hot-applied {count} camera configs",
 
