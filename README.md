@@ -18,7 +18,12 @@
 
 ```text
 cv-stream-base/
+├── AGENTS.md                       # AI 与团队工程协作总入口（规范索引 + 本地门禁）
+├── Makefile                        # 一键全栈校验（make check）与本地 Hook 安装
+├── .githooks/                      # 纯离线 pre-commit / pre-push 自动代码门禁
 ├── docs/
+│   ├── backend-coding-spec.md      # 后端编码规范（Python / FastAPI / Pyright）
+│   ├── frontend-coding-spec.md     # 前端编码规范（React / TS / Biome）
 │   ├── FRONTEND-DESIGN.md          # 前端视觉设计规范（Palantir 工业暗色战术体系）
 │   ├── code-commenting-spec.md     # 中文代码注释规范（开发与 AI 协作通用版）
 │   └── three-tier-logging-spec.md  # 三层日志体系通用规范与跨项目迁移指南
@@ -229,15 +234,22 @@ log.biz_error(
 
 ---
 
-## 测试与校验
+## 编码规范与本地自动门禁（纯离线）
+
+克隆项目到新机器或公司内网后，**首次执行一次**即可开启纯本地离线 Git Hook 自动校验（无需联网、不依赖 GitHub Actions）：
 
 ```bash
-# 后端单元测试 + Ruff 静态检查
-cd backend
-uv run pytest -v
-uv run ruff check src tests
+make install-hooks
+```
 
-# 前端 TypeScript 类型检查 + 生产构建
-cd frontend
-pnpm build
+- **`git commit` 时自动触发 `.githooks/pre-commit`**：按改动目录智能增量检查（改后端跑 `ruff + format + pyright`，改前端跑 `biome + tsc`）；
+- **`git push` 时自动触发 `.githooks/pre-push`**：自动执行全栈 `make check`；
+- **手动全量校验与格式化**：
+
+```bash
+# 一键全栈校验（后端 ruff + pyright + pytest，前端 biome + tsc + vite build）
+make check
+
+# 一键全栈自动格式化
+make format
 ```

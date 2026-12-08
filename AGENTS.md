@@ -20,6 +20,8 @@
 
 ## 提交前统一门禁（纯本地离线）
 
+> **AI 助手必查项**：在新机器/公司内网环境首次参与开发或准备 `git commit` 前，先检查 `git config core.hooksPath` 是否为 `.githooks`；若未配置，必须主动执行或提示用户执行 `make install-hooks` 开启本地离线自动门禁。
+
 首次克隆仓库后执行一次启用本地 Git Hook 自动拦截（`pre-commit` 按目录增量静态检查，`pre-push` 全栈检查）：
 
 ```bash
