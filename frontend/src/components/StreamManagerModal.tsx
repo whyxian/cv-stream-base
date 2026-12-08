@@ -463,9 +463,9 @@ export function StreamConfigWorkspace({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* 左侧已配置流列表 + 待新增卡片列表 */}
-          <aside className="flex w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+      <div className="flex min-h-0 flex-1 overflow-hidden xl:grid xl:grid-cols-[minmax(240px,20%)_minmax(480px,46%)_minmax(340px,34%)]">
+          {/* 左侧已配置流列表 + 待新增卡片列表（占 20%） */}
+          <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3 xl:w-auto">
             <button
               type="button"
               onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
@@ -570,11 +570,11 @@ export function StreamConfigWorkspace({
             </div>
           </aside>
 
-          {/* 中央 4-Tab 表单区：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+          {/* 中央 4-Tab 表单区（占 46%）：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
             {/* Tab 切换栏 */}
             <div className="border-b border-[#aaaaaa]/20 bg-[#141619] px-6 py-2">
-              <div className="mx-auto flex w-full max-w-2xl items-center gap-1">
+              <div className="flex w-full items-center gap-1">
                 {(
                   [
                     { id: "ingest", label: t("ui.modal.tab_ingest") },
@@ -608,7 +608,7 @@ export function StreamConfigWorkspace({
                   {t("ui.modal.loading_config")}
                 </div>
               ) : (
-                <div className="mx-auto w-full max-w-2xl space-y-4">
+                <div className="space-y-4">
                   {/* Tab 1: 基础与拉流 */}
                   {activeTab === "ingest" && (
                     <>
@@ -1238,7 +1238,7 @@ export function StreamConfigWorkspace({
 
             {/* 底部操作条 */}
             <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
-              <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+              <div className="flex w-full items-center justify-between gap-3">
                 <div className="min-w-0 flex-1 text-xs">
                   {feedback && (
                     <span
@@ -1284,8 +1284,8 @@ export function StreamConfigWorkspace({
             </div>
           </div>
 
-          {/* 右侧实时检查器：WebRTC 实时预览小窗 + 管线实时指标 + 绑定服务直达 */}
-          <aside className="hidden w-80 shrink-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] 2xl:w-96 xl:flex">
+          {/* 右侧实时检查器（占 34%）：WebRTC 实时预览小窗 + 管线实时指标 + 绑定服务直达 */}
+          <aside className="hidden min-h-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] xl:flex">
             <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
               <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
                 <Radio className="h-3 w-3" />

@@ -128,9 +128,9 @@ export function InferenceServicesEditor({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* 左侧推理服务列表 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+    <div className="flex min-h-0 flex-1 overflow-hidden xl:grid xl:grid-cols-[minmax(240px,20%)_minmax(480px,46%)_minmax(340px,34%)]">
+      {/* 左侧推理服务列表（占 20%） */}
+      <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3 xl:w-auto">
         <button
           type="button"
           onClick={handleAdd}
@@ -199,8 +199,8 @@ export function InferenceServicesEditor({
         </div>
       </aside>
 
-      {/* 中央主表单与底部保存条 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+      {/* 中央主表单与底部保存条（占 46%） */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
         <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
           {loading ? (
             <div className="flex h-full items-center justify-center text-[#aaaaaa]">
@@ -212,7 +212,7 @@ export function InferenceServicesEditor({
               {t("ui.modal.service_empty")}
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-2xl space-y-4">
+            <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="block font-medium text-[#aaaaaa]">
@@ -302,7 +302,7 @@ export function InferenceServicesEditor({
 
         {/* 底部操作条 */}
         <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
-          <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+          <div className="flex w-full items-center justify-between gap-3">
             <div className="min-w-0 flex-1 text-xs">
               {feedback && (
                 <span
@@ -351,8 +351,8 @@ export function InferenceServicesEditor({
         </div>
       </div>
 
-      {/* 右侧实时检查器：节点拓扑、已绑定摄像头实时状态与兼容规则清单 */}
-      <aside className="hidden w-80 shrink-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] 2xl:w-96 xl:flex">
+      {/* 右侧实时检查器（占 34%）：节点拓扑、已绑定摄像头实时状态与兼容规则清单 */}
+      <aside className="hidden min-h-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] xl:flex">
         <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
           <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
             <Radio className="h-3 w-3" />
