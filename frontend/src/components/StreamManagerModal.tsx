@@ -488,16 +488,27 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                             {t("ui.modal.unsaved_badge")}
                           </span>
                         )}
-                        <span
-                          className={clsx(
-                            "h-2 w-2 rounded-full",
-                            item.state === "RUNNING"
-                              ? "bg-[#3d8b68]"
-                              : item.enabled === false
-                                ? "bg-[#767676]"
-                                : "bg-[#d4a017]",
-                          )}
-                        />
+                        {item.state === "RUNNING" ? (
+                          <span className="h-2 w-2 rounded-full bg-[#3d8b68]" />
+                        ) : item.enabled === false || item.state === "STOPPED" ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-[#767676]">
+                            <span className="h-2 w-2 rounded-full bg-[#767676]" />
+                            {t("ui.modal.status_stopped")}
+                          </span>
+                        ) : item.state === "ERROR" ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-[#ff4136]">
+                            <span className="h-2 w-2 rounded-full bg-[#ff4136]" />
+                            {t("ui.modal.status_error")}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#d4a017]">
+                            <span className="relative flex h-2 w-2">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#d4a017] opacity-75" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#d4a017]" />
+                            </span>
+                            {t("ui.modal.status_syncing")}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
