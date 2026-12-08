@@ -95,7 +95,8 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
 
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
   const [selectedId, setSelectedId] = useState<string | "__new__">("__new__");
-  const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
+  // 按摄像头 ID 独立记忆各自停留的 Tab（首次切入某路摄像头默认落到 /01 基础与拉流，切回已访问摄像头自动还原上次 Tab）
+  const [tabsById, setTabsById] = useState<Record<string, ConfigTab>>({});
   // 多路草稿暂存池：按 stream_id 缓存本次弹窗会话中已加载/修改的草稿，切换左侧摄像头不丢失未保存改动
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
@@ -127,6 +128,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     if (!open) return;
     setFeedback(null);
     setProbeResult(null);
+    setTabsById({});
     setDraftsById({});
     setDirtyIds({});
     draftsRef.current = {};
@@ -175,6 +177,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   if (!open) return null;
 
   const isCreating = selectedId === "__new__";
+  const activeTab: ConfigTab = tabsById[selectedId] ?? "ingest";
+  const setActiveTab = (tab: ConfigTab) => {
+    setTabsById((prev) => ({ ...prev, [selectedId]: tab }));
+  };
   const draft: StreamItemConfig =
     draftsById[selectedId] ?? createDefaultDraft(streams.length + 1);
   const setDraft = (next: StreamItemConfig) => {
