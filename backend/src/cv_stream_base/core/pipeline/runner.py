@@ -118,7 +118,7 @@ class StreamPipeline:
             daemon=True,
         )
         self._thread.start()
-        self._log.breadcrumb("pipeline_started", inference=self.config.inference)
+        self._log.breadcrumb("pipeline_started", inference_service_id=self.config.inference_service_id)
 
     def stop(self) -> None:
         # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
@@ -149,7 +149,7 @@ class StreamPipeline:
         return {
             "stream_id": self.stream_id,
             "name": self.name,
-            "inference": self.config.inference,
+            "inference_service_id": self.config.inference_service_id,
             "running": self.is_running(),
             "processed_frames": self._processed_frames,
             "algo_errors": self._algo_errors,
@@ -264,7 +264,7 @@ class StreamPipeline:
                     message_params={"name": self.name},
                     code=ErrorCode.ALGO_RUNTIME_ERROR,
                     dev_msg=t("log.dev.pipeline_algo_error"),
-                    context={"inference": self.config.inference, "frame_id": packet.frame_id},
+                    context={"inference_service_id": self.config.inference_service_id, "frame_id": packet.frame_id},
                     exc=exc,
                     frame_id=packet.frame_id,
                     trace_id=trace_id,

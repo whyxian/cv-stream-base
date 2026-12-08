@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from cv_stream_base.inference.base import InferenceClient, InferenceFactory, InferenceSpec
 from cv_stream_base.inference.http_client import HttpInferenceClient
 from cv_stream_base.inference.mock_client import MockImageDetector, MockJsonDetector
+from cv_stream_base.inference.registry import InferenceServiceRegistry, ManagedInferenceProxy
 
 
 class MockJsonParams(BaseModel):
@@ -121,7 +122,9 @@ __all__ = [
     "HttpInferenceParams",
     "InferenceClient",
     "InferenceFactory",
+    "InferenceServiceRegistry",
     "InferenceSpec",
+    "ManagedInferenceProxy",
     "MockImageDetector",
     "MockImageParams",
     "MockJsonDetector",

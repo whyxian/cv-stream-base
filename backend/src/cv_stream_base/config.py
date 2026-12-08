@@ -85,6 +85,16 @@ class MultiStreamRuleConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class InferenceServiceConfig(BaseModel):
+    """独立推理服务实例配置（1 个服务 = 1 个确定端点与共享连接池，严格算力与故障隔离）。"""
+
+    service_id: str
+    name: str
+    driver: str  # 协议驱动名：mock_json / mock_image / http_json / http_image 或自定义协议
+    enabled: bool = True
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
 class StreamItemConfig(BaseModel):
     """单路摄像头的拉流、算法适配器与推流全量配置。"""
 
@@ -105,8 +115,7 @@ class StreamItemConfig(BaseModel):
     publish_height: int = 720
     publish_bitrate: str = "2M"
     publish_encoder: str = "auto"
-    inference: str = "mock_json"
-    inference_params: dict[str, Any] = Field(default_factory=dict)
+    inference_service_id: str = "svc_mock_json"
     rules: list[RuleBindingConfig] = Field(default_factory=list)
 
 
@@ -124,6 +133,7 @@ class AppSettings(BaseModel):
     mediamtx: MediaMtxConfig = Field(default_factory=MediaMtxConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     ffmpeg_bin: str = "ffmpeg"
+    inference_services: list[InferenceServiceConfig] = Field(default_factory=list)
     streams: list[StreamItemConfig] = Field(default_factory=list)
     multi_stream_rules: list[MultiStreamRuleConfig] = Field(default_factory=list)
 

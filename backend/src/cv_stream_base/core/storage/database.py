@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from cv_stream_base.config import MultiStreamRuleConfig, StreamItemConfig
+from cv_stream_base.config import InferenceServiceConfig, MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.logging.models import BizLogEntry
 
 
@@ -48,6 +48,17 @@ class AppDatabase:
             cur.execute("PRAGMA busy_timeout=5000;")
 
             # 2) 初始化三张核心表及联合索引（配置热更新、跨天业务日志双写查询、业务告警事件归档）
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS inference_services (
+                    service_id  TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    config_json TEXT NOT NULL,
+                    updated_at  TEXT NOT NULL
+                )
+                """
+            )
+
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS streams (
@@ -148,11 +159,14 @@ class AppDatabase:
     @staticmethod
     def _parse_stream_config(raw_json: str) -> StreamItemConfig:
         data = json.loads(raw_json)
-        # 兼容升级本地已有 SQLite 卷中旧键名（adapter -> inference）
-        if "inference" not in data and "adapter" in data:
-            data["inference"] = data.pop("adapter")
-        if "inference_params" not in data and "adapter_params" in data:
-            data["inference_params"] = data.pop("adapter_params")
+        # 兼容升级本地已有 SQLite 卷中旧键名（inference/adapter -> inference_service_id）
+        if "inference_service_id" not in data:
+            legacy = data.pop("inference", None) or data.pop("adapter", None) or "mock_json"
+            data.pop("inference_params", None)
+            data.pop("adapter_params", None)
+            data["inference_service_id"] = (
+                "svc_mock_image" if legacy == "mock_image" else "svc_mock_json"
+            )
         return StreamItemConfig.model_validate(data)
 
     def list_streams(self) -> list[StreamItemConfig]:
@@ -191,6 +205,48 @@ class AppDatabase:
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    # ---- 推理服务实例 CRUD ----
+
+    def seed_inference_services_if_empty(self, defaults: list[InferenceServiceConfig]) -> int:
+        """首次启动且数据库无推理服务记录时，从 settings.yaml 导入初始服务配置。"""
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM inference_services").fetchone()
+            if row and int(row["cnt"]) > 0:
+                return 0
+            now = _now_iso()
+            for item in defaults:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO inference_services (service_id, name, config_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (item.service_id, item.name, item.model_dump_json(), now),
+                )
+            self._conn.commit()
+            return len(defaults)
+
+    def list_inference_services(self) -> list[InferenceServiceConfig]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT config_json FROM inference_services ORDER BY service_id ASC"
+            ).fetchall()
+        return [InferenceServiceConfig.model_validate_json(row["config_json"]) for row in rows]
+
+    def replace_inference_services(self, items: list[InferenceServiceConfig]) -> None:
+        """以事务方式原子替换全部推理服务配置。"""
+        now = _now_iso()
+        with self._lock:
+            self._conn.execute("DELETE FROM inference_services")
+            for item in items:
+                self._conn.execute(
+                    """
+                    INSERT INTO inference_services (service_id, name, config_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (item.service_id, item.name, item.model_dump_json(), now),
+                )
+            self._conn.commit()
 
     # ---- 跨摄像头联合规则 CRUD ----
 

@@ -2,6 +2,7 @@ import { getCurrentLocale, t } from "../i18n";
 import type {
   BizLogEntry,
   BizLogLevel,
+  InferenceServiceConfig,
   MultiStreamRuleConfig,
   RtspProbeResult,
   StreamItemConfig,
@@ -171,6 +172,35 @@ export async function importStreamConfigs(
     throw new Error(await parseError(res, t("ui.sdk.import_failed")));
   }
   return (await res.json()) as { imported: number; stream_ids: string[] };
+}
+
+// --- 推理服务实例配置读写与零中断热重载 ---
+
+export async function fetchInferenceServices(baseUrl: string): Promise<InferenceServiceConfig[]> {
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/services`, {
+    headers: apiHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, t("ui.sdk.fetch_services_failed")));
+  }
+  const data = (await res.json()) as { items: InferenceServiceConfig[] };
+  return data.items ?? [];
+}
+
+export async function saveInferenceServices(
+  baseUrl: string,
+  items: InferenceServiceConfig[],
+): Promise<InferenceServiceConfig[]> {
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/services`, {
+    method: "PUT",
+    headers: apiHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ items }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, t("ui.sdk.save_services_failed")));
+  }
+  const data = (await res.json()) as { items: InferenceServiceConfig[] };
+  return data.items ?? [];
 }
 
 // --- 跨摄像头联合规则配置读写与热重载 ---

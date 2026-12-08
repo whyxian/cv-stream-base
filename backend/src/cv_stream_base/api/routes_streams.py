@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from cv_stream_base.api.deps import get_locale
-from cv_stream_base.config import MultiStreamRuleConfig, StreamItemConfig
+from cv_stream_base.config import InferenceServiceConfig, MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.i18n import t
 
 router = APIRouter(prefix="/api/streams", tags=["streams"])
@@ -27,12 +27,48 @@ class MultiRulesUpdateRequest(BaseModel):
     items: list[MultiStreamRuleConfig]
 
 
+class InferenceServicesUpdateRequest(BaseModel):
+    items: list[InferenceServiceConfig]
+
+
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta")
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
     return manager.get_meta(locale=locale)
+
+
+@router.get("/services")
+def list_inference_services(request: Request) -> dict[str, Any]:
+    """返回全部已登记的推理服务实例列表（含输出模式 output_mode）。"""
+    registry = request.app.state.service_registry
+    return {"items": registry.list_services()}
+
+
+@router.put("/services")
+def update_inference_services(
+    payload: InferenceServicesUpdateRequest,
+    request: Request,
+    locale: str = Depends(get_locale),
+) -> dict[str, Any]:
+    """全量保存推理服务至 SQLite 并原子零中断热重载（含引用完整性与规则模式兼容性保护）。"""
+    manager = request.app.state.pipeline_manager
+    registry = request.app.state.service_registry
+    db = request.app.state.db
+    log_hub = request.app.state.log_hub
+    try:
+        validated = manager.validate_services_update(payload.items, locale=locale)
+        registry.configure(validated, locale=locale)
+        db.replace_inference_services(validated)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_hub.get_logger("inference_registry").biz_info(
+        message_key="log.biz.services_updated",
+        message_params={"count": len(validated)},
+    )
+    return {"status": "updated", "items": registry.list_services()}
 
 
 @router.get("/rules/multi")

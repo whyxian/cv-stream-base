@@ -114,12 +114,12 @@ def test_api_accept_language_localizes_meta_and_errors(tmp_path: Path) -> None:
     )
     app = create_app(settings, auto_start_streams=False)
     with TestClient(app) as client:
-        # 1) /api/streams/meta 随 Accept-Language 切换推理客户端与规则名称及参数 Schema 标题
+        # 1) /api/streams/meta 随 Accept-Language 切换协议驱动与规则名称及参数 Schema 标题
         zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()
         en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()
 
-        zh_mock = next(i for i in zh_meta["inferences"] if i["name"] == "mock_json")
-        en_mock = next(i for i in en_meta["inferences"] if i["name"] == "mock_json")
+        zh_mock = next(i for i in zh_meta["inference_drivers"] if i["name"] == "mock_json")
+        en_mock = next(i for i in en_meta["inference_drivers"] if i["name"] == "mock_json")
         assert "示例" in zh_mock["label"]
         assert "Demo" in en_mock["label"]
         assert "模拟异常周期" in zh_mock["params_schema"]["properties"]["alert_every_frames"]["title"]

@@ -52,6 +52,7 @@
   "log.biz.rule_consecutive_alert": "连续 {frames} 帧确认异常：{label}（置信度 {confidence}）",
   "log.biz.rule_multi_cam_alert": "跨摄像头联合告警：{streams} 在同步窗口内同时检测到异常",
   "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
+  "log.biz.services_updated": "已更新并零中断热加载 {count} 个推理服务",
 
   "log.dev.rtsp_stopped": "RTSP 拉流已停止",
   "log.dev.rtsp_connected": "RTSP 摄像头已连接",
@@ -92,6 +93,13 @@
   "api.inference.http_jpeg_title": "JPEG 压缩质量",
   "api.inference.http_jpeg_desc": "发送给推理端的 JPEG 编码质量（50-100，推荐 85）",
   "api.inference.custom_desc": "自定义推理客户端",
+
+  "api.service.not_found": "未找到推理服务：{service_id}",
+  "api.service.disabled": "推理服务已禁用：{service_id}",
+  "api.service.duplicate_id": "推理服务 ID 不能为空或重复：{service_id}",
+  "api.service.driver_not_found": "未找到推理协议驱动：{driver}",
+  "api.service.in_use_delete": "无法删除或禁用推理服务「{service_id}」，当前仍被摄像头引用：{streams}",
+  "api.service.mode_conflict": "无法将推理服务「{service_id}」切换为 {mode} 模式，与已绑定摄像头的后处理规则不兼容：{streams}",
 
   "api.rule.not_found": "未找到后处理规则：{rule}",
   "api.rule.incompatible_mode": "规则「{rule}」仅支持 {supported} 输出模式，与当前推理客户端（{mode} 模式）不兼容",

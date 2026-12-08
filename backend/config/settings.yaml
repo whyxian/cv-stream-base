@@ -56,6 +56,24 @@ logging:
     incident_min_level: "ERROR"
     incident_cooldown_sec: 30.0   # 同一流+错误码在冷却时间内只落 1 份 Incident 快照，防异常风暴打满磁盘
 
+# 推理服务实例注册表（1 个服务 = 1 个确定端点与共享连接池，严格算力与故障隔离）
+# 生产环境若部署两套算法服务 A，直接登记 svc_action_a1 与 svc_action_a2 两个独立服务即可
+inference_services:
+  - service_id: "svc_mock_json"
+    name: "示例：动作识别服务（JSON 模式）"
+    driver: "mock_json"
+    enabled: true
+    params:
+      alert_every_frames: 60
+      alert_burst_frames: 5
+
+  - service_id: "svc_mock_image"
+    name: "示例：表面缺陷服务（标注图模式）"
+    driver: "mock_image"
+    enabled: true
+    params:
+      defect_interval_frames: 45
+
 # 视频流配置列表（开发阶段默认指向 Mock RTSP 合成流，生产环境替换为现场相机 RTSP 地址）
 streams:
   - stream_id: "cam_01"
@@ -79,10 +97,7 @@ streams:
     publish_height: 720
     publish_bitrate: "2M"
     publish_encoder: "auto"
-    inference: "mock_json"
-    inference_params:
-      alert_every_frames: 60
-      alert_burst_frames: 5
+    inference_service_id: "svc_mock_json"
     rules:
       - rule: "consecutive_alert"
         enabled: true
@@ -113,9 +128,7 @@ streams:
     publish_height: 720
     publish_bitrate: "2M"
     publish_encoder: "auto"
-    inference: "mock_image"
-    inference_params:
-      defect_interval_frames: 45
+    inference_service_id: "svc_mock_image"
     rules:
       - rule: "defect_flag"
         enabled: true

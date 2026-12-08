@@ -52,6 +52,7 @@
   "log.biz.rule_consecutive_alert": "Confirmed over {frames} frames: {label} (confidence {confidence})",
   "log.biz.rule_multi_cam_alert": "Cross-camera joint alert: simultaneous anomaly on {streams}",
   "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
+  "log.biz.services_updated": "Updated and hot-reloaded {count} inference services with zero stream downtime",
 
   "log.dev.rtsp_stopped": "RTSP ingest stopped",
   "log.dev.rtsp_connected": "RTSP camera connected",
@@ -92,6 +93,13 @@
   "api.inference.http_jpeg_title": "JPEG Quality",
   "api.inference.http_jpeg_desc": "JPEG encoding quality sent to the inference service (50-100, recommended 85)",
   "api.inference.custom_desc": "Custom inference client",
+
+  "api.service.not_found": "Inference service not found: {service_id}",
+  "api.service.disabled": "Inference service is disabled: {service_id}",
+  "api.service.duplicate_id": "Inference service ID is empty or duplicated: {service_id}",
+  "api.service.driver_not_found": "Inference driver not found: {driver}",
+  "api.service.in_use_delete": "Cannot delete or disable inference service '{service_id}' while referenced by cameras: {streams}",
+  "api.service.mode_conflict": "Cannot switch inference service '{service_id}' to {mode} mode; incompatible with rules on cameras: {streams}",
 
   "api.rule.not_found": "Post-processing rule not found: {rule}",
   "api.rule.incompatible_mode": "Rule '{rule}' only supports {supported} output mode and is incompatible with the current inference client ({mode} mode)",

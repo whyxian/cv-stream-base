@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import av
 
-from cv_stream_base.config import AppSettings, StreamItemConfig
+from cv_stream_base.config import AppSettings, InferenceServiceConfig, StreamItemConfig
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import AspectMode, StreamState
 from cv_stream_base.core.logging import ErrorCode, LogHub, sanitize_url
@@ -18,7 +18,7 @@ from cv_stream_base.core.publish import detect_best_h264_encoder
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
-    from cv_stream_base.inference import InferenceSpec
+    from cv_stream_base.inference import InferenceServiceRegistry, InferenceSpec
     from cv_stream_base.rules import RuleCoordinator, RuleSpec
 
 InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
@@ -45,7 +45,7 @@ class PipelineManager:
         self,
         settings: AppSettings,
         log_hub: LogHub,
-        inference_factories: dict[str, InferenceFactory],
+        service_registry: InferenceServiceRegistry,
         *,
         db: AppDatabase | None = None,
         inference_specs: dict[str, InferenceSpec] | None = None,
@@ -56,7 +56,7 @@ class PipelineManager:
         self._settings = settings
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline_manager")
-        self._inference_factories = dict(inference_factories)
+        self._service_registry = service_registry
         self._inference_specs = dict(inference_specs or {})
         self._single_rule_specs = dict(single_rule_specs or {})
         self._multi_rule_specs = dict(multi_rule_specs or {})
@@ -85,21 +85,80 @@ class PipelineManager:
                 continue
             self.add_and_start(item)
 
+    def validate_services_update(
+        self,
+        new_services: list[InferenceServiceConfig],
+        *,
+        locale: str | None = None,
+    ) -> list[InferenceServiceConfig]:
+        """
+        更新推理服务列表前的引用完整性与模式兼容性保护：
+        1) 禁止删除或禁用仍被摄像头引用的推理服务；
+        2) 若修改服务协议导致 output_mode 变化，检查是否与已绑定摄像头的启用规则冲突。
+        """
+        normalized = self._service_registry.validate_configs(new_services, locale=locale)
+        next_by_id = {s.service_id: s for s in normalized}
+
+        with self._lock:
+            all_streams = list(self._configs.values())
+
+        # 1) 检查是否有被摄像头引用的服务被删除或禁用
+        for sid_key in {s.inference_service_id for s in all_streams}:
+            referencing = [s for s in all_streams if s.inference_service_id == sid_key]
+            target = next_by_id.get(sid_key)
+            if target is None or (not target.enabled and any(s.enabled for s in referencing)):
+                names = ", ".join(s.stream_id for s in referencing)
+                raise ValueError(
+                    t(
+                        "api.service.in_use_delete",
+                        locale=locale,
+                        service_id=sid_key,
+                        streams=names,
+                    )
+                )
+
+            # 2) 检查协议变更后的 output_mode 是否与已绑定摄像头的启用规则兼容
+            spec = self._inference_specs.get(target.driver)
+            new_mode = spec.output_mode if spec else "json"
+            conflict_streams: list[str] = []
+            for st in referencing:
+                for binding in st.rules:
+                    if not binding.enabled:
+                        continue
+                    rule_spec = self._single_rule_specs.get(binding.rule)
+                    if rule_spec is not None and new_mode not in rule_spec.supported_modes:
+                        conflict_streams.append(st.stream_id)
+                        break
+            if conflict_streams:
+                raise ValueError(
+                    t(
+                        "api.service.mode_conflict",
+                        locale=locale,
+                        service_id=sid_key,
+                        mode=new_mode,
+                        streams=", ".join(conflict_streams),
+                    )
+                )
+
+        return normalized
+
     def _validate_stream_processing(
         self,
         item: StreamItemConfig,
         *,
         locale: str | None = None,
     ) -> StreamItemConfig:
-        # 1) 校验推理客户端是否存在并执行 Pydantic 参数强校验
-        if item.inference not in self._inference_factories:
+        # 1) 校验绑定的推理服务是否存在且处于可用态
+        svc = self._service_registry.get_service(item.inference_service_id)
+        if svc is None:
             raise ValueError(
-                t("api.stream.inference_not_found", locale=locale, inference=item.inference)
+                t("api.service.not_found", locale=locale, service_id=item.inference_service_id)
             )
-        spec = self._inference_specs.get(item.inference)
-        validated_inf_params = item.inference_params
-        if spec is not None:
-            validated_inf_params = spec.params_model.model_validate(item.inference_params).model_dump()
+        if item.enabled and not svc.enabled:
+            raise ValueError(
+                t("api.service.disabled", locale=locale, service_id=item.inference_service_id)
+            )
+        output_mode = self._service_registry.get_output_mode(item.inference_service_id)
 
         # 2) 校验单流后处理规则链中的每条规则、输出模式兼容性及其参数
         validated_rules = []
@@ -109,24 +168,22 @@ class PipelineManager:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=binding.rule))
             if (
                 binding.enabled
-                and spec is not None
-                and spec.output_mode not in rule_spec.supported_modes
+                and output_mode is not None
+                and output_mode not in rule_spec.supported_modes
             ):
                 raise ValueError(
                     t(
                         "api.rule.incompatible_mode",
                         locale=locale,
                         rule=t(rule_spec.label_key, locale=locale),
-                        mode=spec.output_mode,
+                        mode=output_mode,
                         supported="/".join(rule_spec.supported_modes),
                     )
                 )
             validated_rule_params = rule_spec.params_model.model_validate(binding.params).model_dump()
             validated_rules.append(binding.model_copy(update={"params": validated_rule_params}))
 
-        return item.model_copy(
-            update={"inference_params": validated_inf_params, "rules": validated_rules}
-        )
+        return item.model_copy(update={"rules": validated_rules})
 
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
         with self._lock:
@@ -134,20 +191,22 @@ class PipelineManager:
             if item.stream_id in self._pipelines:
                 self.stop_stream(item.stream_id)
 
-            # 2) 实例化无状态推理客户端与有状态单流后处理规则链，装配并启动新管线
-            factory = self._inference_factories.get(item.inference)
-            if factory is None:
-                msg = t("api.stream.inference_not_found", inference=item.inference)
+            # 2) 通过 InferenceServiceRegistry 获取轻量热切代理，并实例化单流后处理规则链
+            if self._service_registry.get_service(item.inference_service_id) is None:
+                msg = t("api.service.not_found", service_id=item.inference_service_id)
                 self._log.biz_error(
                     message_key="log.biz.pipeline_inference_missing",
-                    message_params={"name": item.name, "inference": item.inference},
+                    message_params={"name": item.name, "inference": item.inference_service_id},
                     code=ErrorCode.PIPE_INIT_ERROR,
                     dev_msg=t("log.dev.manager_inference_missing"),
-                    context={"stream_id": item.stream_id, "inference": item.inference},
+                    context={
+                        "stream_id": item.stream_id,
+                        "inference_service_id": item.inference_service_id,
+                    },
                 )
                 raise KeyError(msg)
 
-            inference_client = factory(item.inference_params)
+            inference_proxy = self._service_registry.get_proxy(item.inference_service_id)
             rule_instances = []
             for binding in item.rules:
                 if not binding.enabled:
@@ -158,7 +217,7 @@ class PipelineManager:
 
             pipeline = StreamPipeline(
                 item,
-                inference_client=inference_client,
+                inference_client=inference_proxy,
                 mediamtx=self._settings.mediamtx,
                 ffmpeg_bin=self._settings.ffmpeg_bin,
                 log_hub=self._log_hub,
@@ -360,22 +419,11 @@ class PipelineManager:
                     container.close()
 
     def get_meta(self, *, locale: str | None = None) -> dict[str, Any]:
-        """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema 与可用编码器）。"""
-        inferences_meta: list[dict[str, Any]] = []
-        for name in sorted(self._inference_factories.keys()):
-            spec = self._inference_specs.get(name)
-            if spec is not None:
-                inferences_meta.append(spec.localize_meta(locale=locale))
-            else:
-                inferences_meta.append(
-                    {
-                        "name": name,
-                        "label": name,
-                        "description": t("api.inference.custom_desc", locale=locale),
-                        "params_schema": {"type": "object", "properties": {}},
-                    }
-                )
-
+        """返回前端动态配置表单所需的元信息（协议驱动 Schema、已登记推理服务、单流/跨流规则 Schema）。"""
+        drivers_meta = [
+            self._inference_specs[name].localize_meta(locale=locale)
+            for name in sorted(self._inference_specs.keys())
+        ]
         single_rules_meta = [
             self._single_rule_specs[name].localize_meta(locale=locale)
             for name in sorted(self._single_rule_specs.keys())
@@ -387,7 +435,8 @@ class PipelineManager:
 
         best_enc = detect_best_h264_encoder(self._settings.ffmpeg_bin)
         return {
-            "inferences": inferences_meta,
+            "inference_drivers": drivers_meta,
+            "inference_services": self._service_registry.list_services(),
             "single_rules": single_rules_meta,
             "multi_rules": multi_rules_meta,
             "active_multi_rules": (
@@ -402,6 +451,8 @@ class PipelineManager:
     def _serialize_summary(self, stream_id: str) -> dict[str, Any]:
         cfg = self._configs[stream_id]
         pipeline = self._pipelines.get(stream_id)
+        svc = self._service_registry.get_service(cfg.inference_service_id)
+        svc_name = svc.name if svc else cfg.inference_service_id
         if pipeline is not None:
             metrics = pipeline.get_metrics()
             return {
@@ -409,7 +460,8 @@ class PipelineManager:
                 "name": pipeline.name,
                 "rtsp_url": sanitize_url(cfg.rtsp_url),
                 "enabled": cfg.enabled,
-                "inference": cfg.inference,
+                "inference_service_id": cfg.inference_service_id,
+                "inference_service_name": svc_name,
                 "rules_count": len([r for r in cfg.rules if r.enabled]),
                 "state": metrics["ingest"]["state"],
                 "running": pipeline.is_running(),
@@ -425,7 +477,8 @@ class PipelineManager:
             "name": cfg.name,
             "rtsp_url": sanitize_url(cfg.rtsp_url),
             "enabled": cfg.enabled,
-            "inference": cfg.inference,
+            "inference_service_id": cfg.inference_service_id,
+            "inference_service_name": svc_name,
             "rules_count": len([r for r in cfg.rules if r.enabled]),
             "state": StreamState.STOPPED.value,
             "running": False,

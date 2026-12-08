@@ -11,17 +11,41 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from cv_stream_base import __version__
 from cv_stream_base.api import logs_router, streams_router
-from cv_stream_base.config import AppSettings, load_settings
+from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.logging import LogHub
 from cv_stream_base.core.pipeline import InferenceFactory, PipelineManager
 from cv_stream_base.core.storage import AppDatabase
-from cv_stream_base.inference import BUILTIN_INFERENCE_CLIENTS, BUILTIN_INFERENCE_SPECS
+from cv_stream_base.inference import (
+    BUILTIN_INFERENCE_CLIENTS,
+    BUILTIN_INFERENCE_SPECS,
+    InferenceServiceRegistry,
+)
 from cv_stream_base.rules import (
     BUILTIN_MULTI_RULE_SPECS,
     BUILTIN_SINGLE_RULE_SPECS,
     RuleCoordinator,
 )
+
+
+def _builtin_default_services() -> list[InferenceServiceConfig]:
+    """当未在 settings.yaml 中显式提供推理服务时，自动播种两套内置示例推理服务。"""
+    return [
+        InferenceServiceConfig(
+            service_id="svc_mock_json",
+            name="Mock JSON Detector",
+            driver="mock_json",
+            enabled=True,
+            params={"alert_every_frames": 60, "alert_burst_frames": 5},
+        ),
+        InferenceServiceConfig(
+            service_id="svc_mock_image",
+            name="Mock Image Detector",
+            driver="mock_image",
+            enabled=True,
+            params={"defect_interval_frames": 45},
+        ),
+    ]
 
 
 def create_app(
@@ -36,10 +60,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> RuleCoordinator -> PipelineManager
+        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
         db = AppDatabase(cfg.storage.db_path)
         log_hub = LogHub(cfg.logging, db=db)
         sys_log = log_hub.get_logger("api_server")
+
+        service_registry = InferenceServiceRegistry(
+            driver_factories=inferences,
+            driver_specs=BUILTIN_INFERENCE_SPECS,
+        )
+        db.seed_inference_services_if_empty(
+            cfg.inference_services or _builtin_default_services()
+        )
+        service_registry.configure(db.list_inference_services())
+
         coordinator = RuleCoordinator(
             multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
             log_hub=log_hub,
@@ -50,7 +84,7 @@ def create_app(
         manager = PipelineManager(
             cfg,
             log_hub,
-            inferences,
+            service_registry,
             db=db,
             inference_specs=BUILTIN_INFERENCE_SPECS,
             single_rule_specs=BUILTIN_SINGLE_RULE_SPECS,
@@ -61,6 +95,7 @@ def create_app(
         app.state.settings = cfg
         app.state.db = db
         app.state.log_hub = log_hub
+        app.state.service_registry = service_registry
         app.state.rule_coordinator = coordinator
         app.state.pipeline_manager = manager
 
@@ -75,12 +110,13 @@ def create_app(
         try:
             yield
         finally:
-            # 3) 按逆序优雅停机：先停全部视频管线，再刷盘并关闭日志中枢，最后关闭数据库避免异步写库撞上已关连接
+            # 3) 按逆序优雅停机：先停视频管线，再释放共享推理连接池，最后刷盘关闭日志与数据库
             sys_log.biz_info(
                 message_key="log.biz.system_stopping",
                 message_params={"app_name": cfg.app_name},
             )
             manager.stop_all()
+            service_registry.close()
             log_hub.flush()
             log_hub.close()
             db.close()

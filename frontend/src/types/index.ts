@@ -21,7 +21,8 @@ export interface StreamSummary {
   name: string;
   rtsp_url?: string;
   enabled?: boolean;
-  inference: string;
+  inference_service_id: string;
+  inference_service_name?: string;
   rules_count?: number;
   state: StreamState;
   running: boolean;
@@ -58,7 +59,17 @@ export interface MultiStreamRuleConfig {
   params: Record<string, unknown>;
 }
 
-/** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、推理客户端与单流后处理规则链） */
+/** 独立推理服务实例配置（1 个服务 = 1 个确定端点与共享连接池） */
+export interface InferenceServiceConfig {
+  service_id: string;
+  name: string;
+  driver: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+  output_mode?: "json" | "image";
+}
+
+/** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、绑定的推理服务 ID 与单流后处理规则链） */
 export interface StreamItemConfig {
   stream_id: string;
   name: string;
@@ -77,8 +88,7 @@ export interface StreamItemConfig {
   publish_height: number;
   publish_bitrate: string;
   publish_encoder: string;
-  inference: string;
-  inference_params: Record<string, unknown>;
+  inference_service_id: string;
   rules: RuleBindingConfig[];
 }
 
@@ -122,7 +132,8 @@ export interface RuleMeta {
 
 /** 流配置元信息（由 /api/streams/meta 下发，驱动表单下拉选项与默认编码器推荐） */
 export interface StreamsMeta {
-  inferences: InferenceMeta[];
+  inference_drivers: InferenceMeta[];
+  inference_services: InferenceServiceConfig[];
   single_rules: RuleMeta[];
   multi_rules: RuleMeta[];
   recommended_encoder: string;

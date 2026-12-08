@@ -27,6 +27,7 @@ import {
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
 import { DynamicParamsForm } from "./DynamicParamsForm";
+import { InferenceServicesEditor } from "./InferenceServicesEditor";
 import { MultiRulesEditor } from "./MultiRulesEditor";
 
 export interface StreamManagerModalProps {
@@ -34,7 +35,7 @@ export interface StreamManagerModalProps {
   onClose: () => void;
 }
 
-type ModalSection = "cameras" | "multi_rules";
+type ModalSection = "cameras" | "services" | "multi_rules";
 type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
 
 const RESOLUTION_PRESETS = [
@@ -68,8 +69,7 @@ function createDefaultDraft(index: number): StreamItemConfig {
     publish_height: 720,
     publish_bitrate: "2M",
     publish_encoder: "auto",
-    inference: "mock_json",
-    inference_params: {},
+    inference_service_id: "svc_mock_json",
     rules: [
       {
         rule: "consecutive_alert",
@@ -125,9 +125,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
     setActiveTab("ingest");
   };
 
-  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（推理客户端与规则 Schema）
-  useEffect(() => {
-    if (!open) return;
+  const reloadMeta = () => {
     void (async () => {
       try {
         const m = await fetchStreamsMeta(apiBaseUrl);
@@ -136,7 +134,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
         // 忽略元信息加载错误，表单仍可降级运行
       }
     })();
-  }, [open, apiBaseUrl, locale]);
+  };
+
+  // 1) 弹窗打开或界面语言切换时：拉取当前语言的后端元信息（协议驱动、推理服务列表与规则 Schema）
+  useEffect(() => {
+    if (!open) return;
+    reloadMeta();
+  }, [open, apiBaseUrl, locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 1.1) 弹窗重新打开时清空旧草稿暂存池并初始化默认选中流
   useEffect(() => {
@@ -201,8 +205,13 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const dirtyStreamIds = Object.keys(dirtyIds).filter((id) => dirtyIds[id] && draftsById[id]);
   const pendingNewIds = newDraftIds.filter((id) => Boolean(draftsById[id]));
   const pendingSaveCount = dirtyStreamIds.length + pendingNewIds.length;
-  const currentInferenceMeta = meta?.inferences.find((i) => i.name === draft.inference);
-  const currentOutputMode = currentInferenceMeta?.output_mode;
+  const currentService = meta?.inference_services.find(
+    (s) => s.service_id === draft.inference_service_id,
+  );
+  const currentDriverMeta = currentService
+    ? meta?.inference_drivers.find((d) => d.name === currentService.driver)
+    : undefined;
+  const currentOutputMode = currentService?.output_mode ?? currentDriverMeta?.output_mode;
   const compatibleSingleRules = (meta?.single_rules ?? []).filter(
     (rm) => !currentOutputMode || rm.supported_modes.includes(currentOutputMode),
   );
@@ -435,6 +444,18 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
             </button>
             <button
               type="button"
+              onClick={() => setSection("services")}
+              className={clsx(
+                "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
+                section === "services"
+                  ? "bg-white text-[#1e2124]"
+                  : "text-[#aaaaaa] hover:text-white",
+              )}
+            >
+              {t("ui.modal.section_services")}
+            </button>
+            <button
+              type="button"
               onClick={() => setSection("multi_rules")}
               className={clsx(
                 "rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors",
@@ -485,8 +506,16 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
           </div>
         </div>
 
-        {/* 主体区：按顶栏切换展示「单路摄像头配置」或「跨摄像头联动规则」 */}
-        {section === "multi_rules" ? (
+        {/* 主体区：按顶栏三段切换展示「单路摄像头」「推理服务」「跨摄像头联动规则」 */}
+        {section === "services" ? (
+          <InferenceServicesEditor
+            driverMetas={meta?.inference_drivers ?? []}
+            onSaved={() => {
+              reloadMeta();
+              void refreshStreams();
+            }}
+          />
+        ) : section === "multi_rules" ? (
           <MultiRulesEditor multiRuleMetas={meta?.multi_rules ?? []} />
         ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -506,7 +535,8 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                 const active = selectedId === item.stream_id;
                 const isDirty = Boolean(dirtyIds[item.stream_id]);
                 const displayName = draftsById[item.stream_id]?.name ?? item.name;
-                const displayInference = draftsById[item.stream_id]?.inference ?? item.inference;
+                const displayService =
+                  draftsById[item.stream_id]?.inference_service_id ?? item.inference_service_id;
                 return (
                   <button
                     key={item.stream_id}
@@ -555,7 +585,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       </div>
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {displayInference}
+                      {item.stream_id} / {displayService}
                     </div>
                   </button>
                 );
@@ -587,7 +617,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       </span>
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {item.inference}
+                      {item.stream_id} / {item.inference_service_id}
                     </div>
                   </button>
                 );
@@ -1081,46 +1111,36 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     </div>
                   )}
 
-                  {/* Tab 4: 推理客户端（无状态）+ 单流后处理规则链（有状态滑窗/冷却） */}
+                  {/* Tab 4: 绑定推理服务实例 + 单流后处理规则链（自动按服务 output_mode 过滤防呆） */}
                   {activeTab === "inference" && (
                     <div className="space-y-4">
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <label className="block font-medium text-[#aaaaaa]">
                           {t("ui.modal.inference_label")}
                         </label>
                         <select
-                          value={draft.inference}
+                          value={draft.inference_service_id}
                           onChange={(e) =>
                             setDraft({
                               ...draft,
-                              inference: e.target.value,
-                              inference_params: {},
+                              inference_service_id: e.target.value,
                             })
                           }
                           className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
                         >
-                          {(meta?.inferences ?? []).map((inf) => (
-                            <option key={inf.name} value={inf.name}>
-                              {inf.label} ({inf.name})
+                          {(meta?.inference_services ?? []).map((svc) => (
+                            <option key={svc.service_id} value={svc.service_id}>
+                              {svc.name} ({svc.service_id} ·{" "}
+                              {(svc.output_mode ?? "json").toUpperCase()})
                             </option>
                           ))}
                         </select>
-                        {currentInferenceMeta?.description && (
-                          <p className="text-[11px] text-[#767676]">
-                            {currentInferenceMeta.description}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
-                        <div className="mb-3 text-xs font-semibold text-white">
-                          {t("ui.modal.inference_params_title")}
-                        </div>
-                        <DynamicParamsForm
-                          schema={currentInferenceMeta?.params_schema}
-                          value={draft.inference_params}
-                          onChange={(next) => setDraft({ ...draft, inference_params: next })}
-                        />
+                        <p className="text-[11px] text-[#767676]">
+                          {currentDriverMeta?.description
+                            ? `${currentDriverMeta.description} · `
+                            : ""}
+                          {t("ui.modal.inference_service_hint")}
+                        </p>
                       </div>
 
                       {/* 单流后处理规则链配置区 */}

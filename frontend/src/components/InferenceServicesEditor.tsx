@@ -1,0 +1,324 @@
+import { useEffect, useState } from "react";
+import { Loader2, Plus, Save, Trash2 } from "lucide-react";
+import clsx from "clsx";
+import { useI18n } from "../i18n";
+import { fetchInferenceServices, saveInferenceServices } from "../sdk/api";
+import { useStreamStore } from "../stores/useStreamStore";
+import type { InferenceMeta, InferenceServiceConfig } from "../types";
+import { DynamicParamsForm } from "./DynamicParamsForm";
+
+export interface InferenceServicesEditorProps {
+  driverMetas: InferenceMeta[];
+  onSaved?: () => void;
+}
+
+/**
+ * 推理服务实例管理面板（Palantir Gotham 暗色战术风）：
+ * 1 个服务 = 1 个确定端点与共享连接池（严格算力与故障隔离）；
+ * 支持新增/编辑/删除推理服务，保存后零断流热切换底层客户端，无需重启摄像头。
+ */
+export function InferenceServicesEditor({
+  driverMetas,
+  onSaved,
+}: InferenceServicesEditorProps) {
+  const { t } = useI18n();
+  const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
+
+  const [services, setServices] = useState<InferenceServiceConfig[]>([]);
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // 1) 挂载时从后端加载当前 SQLite 持久化的全部推理服务实例
+  useEffect(() => {
+    setLoading(true);
+    setFeedback(null);
+    void (async () => {
+      try {
+        const items = await fetchInferenceServices(apiBaseUrl);
+        setServices(items);
+        setSelectedIdx(0);
+        setDirty(false);
+      } catch (err) {
+        setFeedback({
+          type: "err",
+          text: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [apiBaseUrl]);
+
+  const currentService = services[selectedIdx] ?? null;
+  const currentDriverMeta = currentService
+    ? driverMetas.find((m) => m.name === currentService.driver)
+    : undefined;
+
+  const updateCurrent = (next: InferenceServiceConfig) => {
+    setServices((prev) => prev.map((s, i) => (i === selectedIdx ? next : s)));
+    setDirty(true);
+  };
+
+  const handleAdd = () => {
+    const nextIdx = services.length + 1;
+    const defaultDriver =
+      driverMetas.find((d) => d.name === "http_json")?.name ??
+      driverMetas[0]?.name ??
+      "http_json";
+    const driverMeta = driverMetas.find((d) => d.name === defaultDriver);
+    const created: InferenceServiceConfig = {
+      service_id: `svc_algo_${String(nextIdx).padStart(2, "0")}`,
+      name: t("ui.modal.service_default_name", { index: nextIdx }),
+      driver: defaultDriver,
+      enabled: true,
+      params: {},
+      output_mode: driverMeta?.output_mode ?? "json",
+    };
+    setServices((prev) => [...prev, created]);
+    setSelectedIdx(services.length);
+    setDirty(true);
+    setFeedback(null);
+  };
+
+  const handleRemove = () => {
+    if (!currentService) return;
+    const next = services.filter((_, i) => i !== selectedIdx);
+    setServices(next);
+    setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));
+    setDirty(true);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const saved = await saveInferenceServices(apiBaseUrl, services);
+      setServices(saved);
+      setDirty(false);
+      setFeedback({
+        type: "ok",
+        text: t("ui.modal.service_feedback_saved", { count: saved.length }),
+      });
+      onSaved?.();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* 左侧推理服务列表 */}
+      <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {t("ui.modal.service_add")}
+        </button>
+
+        <div className="flex-1 space-y-1.5 overflow-y-auto">
+          {services.map((item, idx) => {
+            const active = idx === selectedIdx;
+            const mode =
+              driverMetas.find((d) => d.name === item.driver)?.output_mode ?? item.output_mode;
+            return (
+              <button
+                key={`${item.service_id}-${idx}`}
+                type="button"
+                onClick={() => setSelectedIdx(idx)}
+                className={clsx(
+                  "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                  active
+                    ? "border-white bg-[#1e2124]"
+                    : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-white">
+                    {item.name || item.service_id}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {mode && (
+                      <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
+                        {mode}
+                      </span>
+                    )}
+                    <span
+                      className={clsx(
+                        "h-2 w-2 rounded-full",
+                        item.enabled ? "bg-[#3d8b68]" : "bg-[#767676]",
+                      )}
+                    />
+                  </div>
+                </div>
+                <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                  {item.service_id} / {item.driver}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* 右侧表单与底部保存条 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex-1 overflow-y-auto p-5 text-xs">
+          {loading ? (
+            <div className="flex h-full items-center justify-center text-[#aaaaaa]">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              {t("ui.modal.loading_config")}
+            </div>
+          ) : !currentService ? (
+            <div className="flex h-full items-center justify-center text-[#767676]">
+              {t("ui.modal.service_empty")}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="block font-medium text-[#aaaaaa]">
+                    {t("ui.modal.service_id")}
+                  </label>
+                  <input
+                    value={currentService.service_id}
+                    onChange={(e) =>
+                      updateCurrent({ ...currentService, service_id: e.target.value.trim() })
+                    }
+                    className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block font-medium text-[#aaaaaa]">
+                    {t("ui.modal.service_name")}
+                  </label>
+                  <input
+                    value={currentService.name}
+                    onChange={(e) => updateCurrent({ ...currentService, name: e.target.value })}
+                    className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block font-medium text-[#aaaaaa]">
+                  {t("ui.modal.service_driver")}
+                </label>
+                <select
+                  value={currentService.driver}
+                  onChange={(e) => {
+                    const nextDriver = e.target.value;
+                    const nextMeta = driverMetas.find((d) => d.name === nextDriver);
+                    updateCurrent({
+                      ...currentService,
+                      driver: nextDriver,
+                      output_mode: nextMeta?.output_mode ?? "json",
+                      params: {},
+                    });
+                  }}
+                  className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
+                >
+                  {driverMetas.map((dm) => (
+                    <option key={dm.name} value={dm.name}>
+                      {dm.label} ({dm.name} · {dm.output_mode.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+                {currentDriverMeta?.description && (
+                  <p className="text-[11px] text-[#767676]">{currentDriverMeta.description}</p>
+                )}
+              </div>
+
+              <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+                <div className="mb-3 text-xs font-semibold text-white">
+                  {t("ui.modal.service_params_title")}
+                </div>
+                <DynamicParamsForm
+                  schema={currentDriverMeta?.params_schema}
+                  value={currentService.params}
+                  onChange={(nextParams) =>
+                    updateCurrent({ ...currentService, params: nextParams })
+                  }
+                />
+              </div>
+
+              <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+                <div>
+                  <div className="font-medium text-white">{t("ui.modal.service_enable_title")}</div>
+                  <div className="text-[11px] text-[#767676]">
+                    {t("ui.modal.service_enable_desc")}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={currentService.enabled}
+                  onChange={(e) =>
+                    updateCurrent({ ...currentService, enabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#2b5945]"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* 底部操作条 */}
+        <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-5 py-3">
+          <div className="min-w-0 flex-1 text-xs">
+            {feedback && (
+              <span
+                className={clsx(
+                  "truncate",
+                  feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                )}
+              >
+                {feedback.text}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {currentService && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRemove}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t("ui.modal.delete")}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
+                dirty
+                  ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
+                  : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
+              )}
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              {t("ui.modal.service_save")}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
