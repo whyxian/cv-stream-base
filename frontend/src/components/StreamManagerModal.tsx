@@ -405,9 +405,9 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
       {/* 工作区顶栏：标明 /02 摄像头接入 与批量导入导出工具 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 px-6 py-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
             <span className="plt-mono text-[11px] text-[#767676]">/02</span>
@@ -449,7 +449,7 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* 左侧已配置流列表 + 待新增卡片列表 */}
-          <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+          <aside className="flex w-72 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
             <button
               type="button"
               onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
@@ -557,7 +557,7 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
           {/* 右侧 4-Tab 表单区：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* Tab 切换栏 */}
-            <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-5 py-2">
+            <div className="flex items-center gap-1 border-b border-[#aaaaaa]/20 bg-[#141619] px-7 py-2">
               {(
                 [
                   { id: "ingest", label: t("ui.modal.tab_ingest") },
@@ -583,14 +583,14 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
             </div>
 
             {/* 表单滚动区 */}
-            <div className="flex-1 overflow-y-auto p-5 text-xs">
+            <div className="flex-1 overflow-y-auto px-7 py-6 text-xs">
               {loadingConfig ? (
                 <div className="flex h-full items-center justify-center text-[#aaaaaa]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   {t("ui.modal.loading_config")}
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="max-w-3xl space-y-4">
                   {/* Tab 1: 基础与拉流 */}
                   {activeTab === "ingest" && (
                     <>
@@ -1219,7 +1219,7 @@ export function StreamConfigWorkspace({ meta: externalMeta }: StreamConfigWorksp
             </div>
 
             {/* 底部操作条 */}
-            <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-5 py-3">
+            <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-7 py-3">
               <div className="min-w-0 flex-1 text-xs">
                 {feedback && (
                   <span

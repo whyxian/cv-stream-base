@@ -117,7 +117,7 @@ export function InferenceServicesEditor({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* 左侧推理服务列表 */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
+      <aside className="flex w-72 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3">
         <button
           type="button"
           onClick={handleAdd}
@@ -188,7 +188,7 @@ export function InferenceServicesEditor({
 
       {/* 右侧表单与底部保存条 */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-y-auto p-5 text-xs">
+        <div className="flex-1 overflow-y-auto px-7 py-6 text-xs">
           {loading ? (
             <div className="flex h-full items-center justify-center text-[#aaaaaa]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -199,7 +199,7 @@ export function InferenceServicesEditor({
               {t("ui.modal.service_empty")}
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="max-w-3xl space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="block font-medium text-[#aaaaaa]">
@@ -288,7 +288,7 @@ export function InferenceServicesEditor({
         </div>
 
         {/* 底部操作条 */}
-        <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-5 py-3">
+        <div className="flex items-center justify-between gap-3 border-t border-[#aaaaaa]/20 bg-[#141619] px-7 py-3">
           <div className="min-w-0 flex-1 text-xs">
             {feedback && (
               <span

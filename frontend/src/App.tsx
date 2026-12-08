@@ -471,8 +471,8 @@ export function App() {
             ))}
 
           {activeView === "services" && (
-            <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
-              <div className="border-b border-[#aaaaaa]/25 px-5 py-3">
+            <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
+              <div className="border-b border-[#aaaaaa]/25 px-6 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <span className="plt-mono text-[11px] text-[#767676]">/01</span>
                   <Cpu className="h-4 w-4 text-[#aaaaaa]" />
@@ -496,8 +496,8 @@ export function App() {
           {activeView === "cameras" && <StreamConfigWorkspace meta={meta} />}
 
           {activeView === "rules" && (
-            <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
-              <div className="border-b border-[#aaaaaa]/25 px-5 py-3">
+            <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]">
+              <div className="border-b border-[#aaaaaa]/25 px-6 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <span className="plt-mono text-[11px] text-[#767676]">/03</span>
                   <GitMerge className="h-4 w-4 text-[#aaaaaa]" />
