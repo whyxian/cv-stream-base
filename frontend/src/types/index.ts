@@ -93,11 +93,12 @@ export interface JsonSchemaProperty {
   enum?: unknown[];
 }
 
-/** 推理客户端元信息（含展示名称与参数 Schema） */
+/** 推理客户端元信息（含展示名称、输出模式与参数 Schema） */
 export interface InferenceMeta {
   name: string;
   label: string;
   description: string;
+  output_mode: "json" | "image";
   params_schema: {
     type?: string;
     properties?: Record<string, JsonSchemaProperty>;
@@ -105,12 +106,13 @@ export interface InferenceMeta {
   };
 }
 
-/** 后处理规则元信息（单流/跨流通用） */
+/** 后处理规则元信息（单流/跨流通用，声明兼容的推理输出模式） */
 export interface RuleMeta {
   name: string;
   scope: "single" | "multi";
   label: string;
   description: string;
+  supported_modes: Array<"json" | "image">;
   params_schema: {
     type?: string;
     properties?: Record<string, JsonSchemaProperty>;

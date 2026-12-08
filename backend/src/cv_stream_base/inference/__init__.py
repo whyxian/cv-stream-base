@@ -82,6 +82,7 @@ BUILTIN_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         description_key="api.inference.mock_json_desc",
         params_model=MockJsonParams,
         factory=lambda params: MockJsonDetector(params),
+        output_mode="json",
     ),
     "mock_image": InferenceSpec(
         name="mock_image",
@@ -89,6 +90,7 @@ BUILTIN_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         description_key="api.inference.mock_image_desc",
         params_model=MockImageParams,
         factory=lambda params: MockImageDetector(params),
+        output_mode="image",
     ),
     "http_json": InferenceSpec(
         name="http_json",
@@ -96,6 +98,7 @@ BUILTIN_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         description_key="api.inference.http_json_desc",
         params_model=HttpInferenceParams,
         factory=lambda params: HttpInferenceClient(params, response_mode="json"),
+        output_mode="json",
     ),
     "http_image": InferenceSpec(
         name="http_image",
@@ -103,6 +106,7 @@ BUILTIN_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         description_key="api.inference.http_image_desc",
         params_model=HttpInferenceParams,
         factory=lambda params: HttpInferenceClient(params, response_mode="image"),
+        output_mode="image",
     ),
 }
 

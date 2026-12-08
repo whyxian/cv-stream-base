@@ -202,6 +202,10 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   const pendingNewIds = newDraftIds.filter((id) => Boolean(draftsById[id]));
   const pendingSaveCount = dirtyStreamIds.length + pendingNewIds.length;
   const currentInferenceMeta = meta?.inferences.find((i) => i.name === draft.inference);
+  const currentOutputMode = currentInferenceMeta?.output_mode;
+  const compatibleSingleRules = (meta?.single_rules ?? []).filter(
+    (rm) => !currentOutputMode || rm.supported_modes.includes(currentOutputMode),
+  );
 
   // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
   const handleProbe = async () => {
@@ -1122,13 +1126,22 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       {/* 单流后处理规则链配置区 */}
                       <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
                         <div className="mb-3 flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-white">
-                            {t("ui.modal.rules_section_title")}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-white">
+                              {t("ui.modal.rules_section_title")}
+                            </span>
+                            {currentOutputMode && (
+                              <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa] uppercase">
+                                {currentOutputMode}
+                              </span>
+                            )}
+                          </div>
                           <button
                             type="button"
+                            disabled={compatibleSingleRules.length === 0}
                             onClick={() => {
-                              const firstRule = meta?.single_rules[0]?.name ?? "consecutive_alert";
+                              const firstRule = compatibleSingleRules[0]?.name;
+                              if (!firstRule) return;
                               setDraft({
                                 ...draft,
                                 rules: [
@@ -1137,7 +1150,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                 ],
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/40 px-2 py-1 text-[11px] font-medium text-white hover:border-white hover:bg-white/10"
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/40 px-2 py-1 text-[11px] font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-40"
                           >
                             <Plus className="h-3 w-3" />
                             {t("ui.modal.rules_add")}
@@ -1154,10 +1167,24 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                               const ruleMeta = meta?.single_rules.find(
                                 (r) => r.name === binding.rule,
                               );
+                              const isIncompatible = Boolean(
+                                currentOutputMode &&
+                                  ruleMeta &&
+                                  !ruleMeta.supported_modes.includes(currentOutputMode),
+                              );
+                              // 下拉选项仅列出兼容当前推理模式的规则（若当前已绑定的旧规则不兼容则保留以供辨识与切换）
+                              const dropdownRules = isIncompatible && ruleMeta
+                                ? [ruleMeta, ...compatibleSingleRules]
+                                : compatibleSingleRules;
                               return (
                                 <div
                                   key={rIdx}
-                                  className="space-y-2.5 rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] p-3"
+                                  className={clsx(
+                                    "space-y-2.5 rounded-[2px] border bg-[#1e2124] p-3",
+                                    isIncompatible
+                                      ? "border-[#ff4136]/70"
+                                      : "border-[#aaaaaa]/25",
+                                  )}
                                 >
                                   <div className="flex flex-wrap items-center gap-2">
                                     <select
@@ -1173,7 +1200,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                       }}
                                       className="min-w-[180px] flex-1 rounded-[3px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1 text-xs text-white outline-none focus:border-white"
                                     >
-                                      {(meta?.single_rules ?? []).map((rm) => (
+                                      {dropdownRules.map((rm) => (
                                         <option key={rm.name} value={rm.name}>
                                           {rm.label} ({rm.name})
                                         </option>
@@ -1208,6 +1235,14 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                                       {t("ui.modal.rules_remove")}
                                     </button>
                                   </div>
+                                  {isIncompatible && ruleMeta && currentOutputMode && (
+                                    <div className="rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
+                                      {t("ui.modal.rules_incompatible", {
+                                        mode: currentOutputMode,
+                                        supported: ruleMeta.supported_modes.join(" / "),
+                                      })}
+                                    </div>
+                                  )}
                                   {ruleMeta?.description && (
                                     <p className="text-[11px] text-[#767676]">
                                       {ruleMeta.description}

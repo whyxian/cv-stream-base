@@ -26,6 +26,7 @@ BUILTIN_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
         description_key="api.rule.consecutive_alert_desc",
         params_model=ConsecutiveAlertParams,
         factory=lambda params: ConsecutiveAlertRule(params),
+        supported_modes=("json",),
     ),
     "defect_flag": RuleSpec(
         name="defect_flag",
@@ -34,6 +35,7 @@ BUILTIN_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
         description_key="api.rule.defect_flag_desc",
         params_model=DefectFlagParams,
         factory=lambda params: DefectFlagRule(params),
+        supported_modes=("image",),
     ),
 }
 
@@ -46,6 +48,7 @@ BUILTIN_MULTI_RULE_SPECS: dict[str, RuleSpec] = {
         description_key="api.rule.multi_cam_co_alert_desc",
         params_model=MultiCamCoAlertParams,
         factory=lambda params: MultiCamCoAlertRule(params),
+        supported_modes=("json", "image"),
     ),
 }
 

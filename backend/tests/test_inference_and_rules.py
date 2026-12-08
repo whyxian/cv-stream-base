@@ -200,3 +200,19 @@ def test_multi_stream_rules_sqlite_persistence_and_hot_reload_api(tmp_path: Path
         assert r2.status_code == 200
         assert len(r2.json()["items"]) == 2
         assert len(app.state.db.list_multi_rules()) == 2
+
+        # 3) 校验输出模式不兼容的推理客户端 + 规则组合会被后端 400 拦截
+        bad_res = client.post(
+            "/api/streams",
+            headers={"Accept-Language": "zh-CN"},
+            json={
+                "stream_id": "cam_bad",
+                "name": "不兼容测试流",
+                "rtsp_url": "rtsp://127.0.0.1:8554/mock/synthetic_1",
+                "enabled": False,
+                "inference": "mock_image",
+                "rules": [{"rule": "consecutive_alert", "enabled": True, "params": {}}],
+            },
+        )
+        assert bad_res.status_code == 400
+        assert "不兼容" in bad_res.json()["detail"]

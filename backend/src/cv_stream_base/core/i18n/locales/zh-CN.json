@@ -94,6 +94,7 @@
   "api.inference.custom_desc": "自定义推理客户端",
 
   "api.rule.not_found": "未找到后处理规则：{rule}",
+  "api.rule.incompatible_mode": "规则「{rule}」仅支持 {supported} 输出模式，与当前推理客户端（{mode} 模式）不兼容",
   "api.rule.consecutive_alert_label": "连续 N 帧防抖告警",
   "api.rule.consecutive_alert_desc": "单流时序后处理：连续 N 帧（或最近 M 帧命中 K 帧）检测到异常框才报警，过滤单帧误检",
   "api.rule.consecutive_min_title": "连续命中帧数（N）",

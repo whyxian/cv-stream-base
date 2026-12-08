@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -28,13 +28,14 @@ InferenceFactory = Callable[[dict[str, Any]], InferenceClient]
 
 @dataclass(frozen=True)
 class InferenceSpec:
-    """推理客户端元信息：用于前端动态生成参数表单与保存前 Pydantic 强校验。"""
+    """推理客户端元信息：用于前端动态生成参数表单、能力兼容性校验与保存前 Pydantic 强校验。"""
 
     name: str
     label_key: str
     description_key: str
     params_model: type[BaseModel]
     factory: InferenceFactory
+    output_mode: Literal["json", "image"] = "json"
 
     @property
     def label(self) -> str:
@@ -63,5 +64,6 @@ class InferenceSpec:
             "name": self.name,
             "label": t(self.label_key, locale=locale),
             "description": t(self.description_key, locale=locale),
+            "output_mode": self.output_mode,
             "params_schema": schema,
         }

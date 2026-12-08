@@ -123,6 +123,7 @@ export const enUS = {
   "ui.modal.rules_empty": "No post-processing rules attached (runs inference & overlay only)",
   "ui.modal.rules_enabled": "Enabled",
   "ui.modal.rules_remove": "Remove",
+  "ui.modal.rules_incompatible": "Incompatible with current inference mode ({mode}): supports {supported} only — remove or switch inference client",
   "ui.modal.custom_params_json": "Custom Algorithm Parameters (JSON)",
   "ui.modal.invalid_json": "Invalid JSON format — check brackets and quotes",
   "ui.modal.delete": "Delete",

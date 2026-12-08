@@ -33,7 +33,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class RuleSpec:
-    """规则元信息：同时服务于后端参数强校验与前端动态 Schema 表单生成。"""
+    """规则元信息：同时服务于后端参数强校验、输出模式兼容性校验与前端动态 Schema 表单生成。"""
 
     name: str
     scope: Literal["single", "multi"]
@@ -41,6 +41,7 @@ class RuleSpec:
     description_key: str
     params_model: type[BaseModel]
     factory: Callable[[dict[str, Any]], Any]
+    supported_modes: tuple[Literal["json", "image"], ...] = ("json", "image")
 
     def localize_meta(self, locale: str | None = None) -> dict[str, Any]:
         """按请求语言输出本地化规则描述与 JSON Schema。"""
@@ -61,5 +62,6 @@ class RuleSpec:
             "scope": self.scope,
             "label": t(self.label_key, locale=locale),
             "description": t(self.description_key, locale=locale),
+            "supported_modes": list(self.supported_modes),
             "params_schema": schema,
         }

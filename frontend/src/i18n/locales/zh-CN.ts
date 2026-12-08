@@ -121,6 +121,7 @@ export const zhCN = {
   "ui.modal.rules_empty": "暂未挂载后处理规则（仅执行推理画框，不触发规则告警）",
   "ui.modal.rules_enabled": "启用",
   "ui.modal.rules_remove": "移除",
+  "ui.modal.rules_incompatible": "不兼容当前推理模式（{mode}）：该规则仅支持 {supported} 模式，请移除或切换推理客户端",
   "ui.modal.custom_params_json": "自定义算法参数（JSON）",
   "ui.modal.invalid_json": "JSON 格式无效，请检查括号与引号",
   "ui.modal.delete": "删除",

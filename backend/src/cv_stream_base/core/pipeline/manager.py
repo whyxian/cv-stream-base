@@ -101,12 +101,26 @@ class PipelineManager:
         if spec is not None:
             validated_inf_params = spec.params_model.model_validate(item.inference_params).model_dump()
 
-        # 2) 校验单流后处理规则链中的每条规则及其参数
+        # 2) 校验单流后处理规则链中的每条规则、输出模式兼容性及其参数
         validated_rules = []
         for binding in item.rules:
             rule_spec = self._single_rule_specs.get(binding.rule)
             if rule_spec is None:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=binding.rule))
+            if (
+                binding.enabled
+                and spec is not None
+                and spec.output_mode not in rule_spec.supported_modes
+            ):
+                raise ValueError(
+                    t(
+                        "api.rule.incompatible_mode",
+                        locale=locale,
+                        rule=t(rule_spec.label_key, locale=locale),
+                        mode=spec.output_mode,
+                        supported="/".join(rule_spec.supported_modes),
+                    )
+                )
             validated_rule_params = rule_spec.params_model.model_validate(binding.params).model_dump()
             validated_rules.append(binding.model_copy(update={"params": validated_rule_params}))
 
