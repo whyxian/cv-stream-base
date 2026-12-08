@@ -3,7 +3,6 @@ import type { MessageKey } from "./zh-CN";
 export const enUS = {
   // --- ui.app: Top navigation bar & main console ---
   "ui.app.window_title": "CV Stream Base · Visual Stream Console",
-  "ui.app.subtitle": "/ VISUAL STREAM CONSOLE",
   "ui.app.mode_control_room": "Control Room",
   "ui.app.mode_workstation_cards": "Workstation Cards",
   "ui.app.api_placeholder": "Empty for same-origin /api, or http://IP:8000",
@@ -13,7 +12,6 @@ export const enUS = {
   "ui.app.connect_failed": "Failed: {error}",
   "ui.app.server_popover_title": "Backend Server Endpoint",
   "ui.app.server_popover_hint": "Leave empty in Docker/Web mode to use Nginx same-origin /api proxy, or enter http://IP:8000",
-  "ui.app.camera_config": "Cameras",
   "ui.app.refresh_streams": "Refresh stream list & live metrics now",
   "ui.app.same_origin_api": "same-origin /api",
   "ui.app.connection_error": "Backend connection error ({base}): {error}",
@@ -21,6 +19,7 @@ export const enUS = {
   "ui.app.status_summary": "{running}/{total} RUNNING · {services} SERVICES",
 
   // --- ui.nav: Left tactical navigation rail & workspace headers ---
+  "ui.nav.primary_nav": "Primary Navigation",
   "ui.nav.monitor": "Live Monitor",
   "ui.nav.monitor_tag": "/ LIVE MONITOR",
   "ui.nav.services": "Inference Services",
@@ -105,8 +104,7 @@ export const enUS = {
   "ui.logs.loading_history": "Loading historical logs...",
   "ui.logs.empty_history": "No log records match the filter",
 
-  // --- ui.modal: Stream configuration center ---
-  "ui.modal.title": "Stream Configuration Center (SQLite Hot-Persist)",
+  // --- ui.modal: Camera, service & rule configuration workspaces ---
   "ui.modal.default_cam_name": "Station {index} Camera",
   "ui.modal.export_json": "Export JSON",
   "ui.modal.import_json": "Import JSON",
@@ -154,7 +152,7 @@ export const enUS = {
   "ui.modal.encoder_recommended": "(Recommended: {encoder})",
   "ui.modal.encoder_auto": "auto (Auto-detect best encoder)",
   "ui.modal.inference_label": "Bound Inference Service",
-  "ui.modal.inference_service_hint": "To add A1/A2 service nodes or edit endpoints, switch to 'Inference Services' in the top bar",
+  "ui.modal.inference_service_hint": "To add A1/A2 service nodes or edit endpoints, switch to 'Inference Services' in the left rail",
   "ui.modal.rules_section_title": "Single-Stream Post-Processing Rules (N-Frame Debounce / Cooldown)",
   "ui.modal.rules_add": "Add Rule",
   "ui.modal.rules_empty": "No post-processing rules attached (runs inference & overlay only)",
@@ -177,9 +175,6 @@ export const enUS = {
   "ui.modal.feedback_batch_saved": "Saved and hot-reloaded {count} camera configs",
   "ui.modal.feedback_deleted": "Deleted camera: {stream_id}",
   "ui.modal.feedback_imported": "Imported and hot-applied {count} camera configs",
-  "ui.modal.section_cameras": "Cameras",
-  "ui.modal.section_services": "Inference Services",
-  "ui.modal.section_multi_rules": "Cross-Camera Rules",
   "ui.modal.service_add": "Add Service",
   "ui.modal.service_empty": "No inference services yet — click 'Add Service' on the left",
   "ui.modal.service_default_name": "Inference Service {index}",

@@ -205,17 +205,18 @@ export function BizLogPanel({
       >
         <div className="flex items-center gap-2">
           {!compact && <span className="plt-mono text-[11px] text-[#767676]">/0.2</span>}
-          <span
-            className={clsx(
-              "h-2 w-2 rounded-full",
-              sseStatus === "connected"
-                ? "bg-[#3d8b68]"
-                : sseStatus === "connecting"
-                  ? "bg-[#d4a017] animate-pulse"
-                  : "bg-[#ff4136]",
-            )}
-            title={t("ui.logs.sse_channel", { status: sseStatus })}
-          />
+          <Tooltip label={t("ui.logs.sse_channel", { status: sseStatus })} align="left">
+            <span
+              className={clsx(
+                "h-2 w-2 rounded-full",
+                sseStatus === "connected"
+                  ? "bg-[#3d8b68]"
+                  : sseStatus === "connecting"
+                    ? "bg-[#d4a017] animate-pulse"
+                    : "bg-[#ff4136]",
+              )}
+            />
+          </Tooltip>
           <span className="text-xs font-semibold tracking-[0.02em] text-white">
             {title || (mode === "fixed" ? t("ui.logs.title_fixed") : t("ui.logs.title_switchable"))}
           </span>
@@ -373,19 +374,20 @@ export function BizLogPanel({
                       </span>
                     )}
                     {entry.error_code && (
-                      <button
-                        type="button"
-                        onClick={() => handleCopyError(entry)}
-                        title={t("ui.logs.copy_error")}
-                        className="plt-mono inline-flex items-center gap-1 rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
-                      >
-                        {entry.error_code}
-                        {copiedId === entry.id ? (
-                          <Check className="h-2.5 w-2.5 text-[#3d8b68]" />
-                        ) : (
-                          <Copy className="h-2.5 w-2.5" />
-                        )}
-                      </button>
+                      <Tooltip label={t("ui.logs.copy_error")} align="left">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyError(entry)}
+                          className="plt-mono inline-flex items-center gap-1 rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
+                        >
+                          {entry.error_code}
+                          {copiedId === entry.id ? (
+                            <Check className="h-2.5 w-2.5 text-[#3d8b68]" />
+                          ) : (
+                            <Copy className="h-2.5 w-2.5" />
+                          )}
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
                   {entry.repeat_count > 1 && (

@@ -9,6 +9,6 @@ export { StreamLogCard, type StreamLogCardProps } from "./StreamLogCard";
 export {
   StreamConfigWorkspace,
   type StreamConfigWorkspaceProps,
-} from "./StreamManagerModal";
+} from "./StreamConfigWorkspace";
 export { StreamPlayer, type StreamPlayerProps } from "./StreamPlayer";
 export { StreamWall, type StreamWallProps } from "./StreamWall";

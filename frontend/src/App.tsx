@@ -355,35 +355,34 @@ export function App() {
           </Tooltip>
 
           {/* Palantir 紧凑战术语言切换器（中 / EN） */}
-          <div
-            title={t("ui.app.switch_language")}
-            className="plt-mono flex items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]"
-          >
-            <button
-              type="button"
-              onClick={() => setLocale("zh-CN")}
-              className={clsx(
-                "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
-                locale === "zh-CN"
-                  ? "bg-[#2b5945] text-white"
-                  : "text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              中
-            </button>
-            <button
-              type="button"
-              onClick={() => setLocale("en-US")}
-              className={clsx(
-                "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
-                locale === "en-US"
-                  ? "bg-[#2b5945] text-white"
-                  : "text-[#aaaaaa] hover:text-white",
-              )}
-            >
-              EN
-            </button>
-          </div>
+          <Tooltip label={t("ui.app.switch_language")}>
+            <div className="plt-mono flex items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setLocale("zh-CN")}
+                className={clsx(
+                  "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                  locale === "zh-CN"
+                    ? "bg-[#2b5945] text-white"
+                    : "text-[#aaaaaa] hover:text-white",
+                )}
+              >
+                中
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocale("en-US")}
+                className={clsx(
+                  "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                  locale === "en-US"
+                    ? "bg-[#2b5945] text-white"
+                    : "text-[#aaaaaa] hover:text-white",
+                )}
+              >
+                EN
+              </button>
+            </div>
+          </Tooltip>
         </div>
       </header>
 
@@ -400,7 +399,7 @@ export function App() {
       {/* 主体框架：左侧 52px 战术导航 Rail + 右侧全页多视图工作区 */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <nav
-          aria-label="Primary Navigation"
+          aria-label={t("ui.nav.primary_nav")}
           className="flex w-[52px] shrink-0 flex-col items-center gap-1.5 border-r border-[#aaaaaa]/25 bg-[#1e2124] py-3"
         >
           {navItems.map((item) => {
@@ -416,7 +415,11 @@ export function App() {
                     type="button"
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
-                    onClick={() => setActiveView(item.id)}
+                    onClick={() => {
+                      setFocusStreamId(null);
+                      setFocusServiceId(null);
+                      setActiveView(item.id);
+                    }}
                     className={clsx(
                       "relative flex h-9 w-9 items-center justify-center rounded-[3px] border transition-colors",
                       active

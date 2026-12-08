@@ -1,7 +1,6 @@
 export const zhCN = {
   // --- ui.app: 顶部导航栏与主控制台 ---
   "ui.app.window_title": "CV Stream Base · 视觉流监控基座",
-  "ui.app.subtitle": "/ 视觉流基座控制台",
   "ui.app.mode_control_room": "中控大屏",
   "ui.app.mode_workstation_cards": "工位卡片",
   "ui.app.api_placeholder": "留空使用同源 /api，或输入 http://IP:8000",
@@ -11,7 +10,6 @@ export const zhCN = {
   "ui.app.connect_failed": "连接失败：{error}",
   "ui.app.server_popover_title": "后端服务地址",
   "ui.app.server_popover_hint": "Docker/Web 模式默认留空走 Nginx 同源反代 /api；跨机调试可填 http://IP:8000",
-  "ui.app.camera_config": "摄像头配置",
   "ui.app.refresh_streams": "立即刷新视频流列表与帧率状态",
   "ui.app.same_origin_api": "同源 /api",
   "ui.app.connection_error": "后端服务连接异常（{base}）：{error}",
@@ -19,6 +17,7 @@ export const zhCN = {
   "ui.app.status_summary": "{running}/{total} 路运行中 · {services} 套推理服务",
 
   // --- ui.nav: 左侧战术导航栏与工作区页头 ---
+  "ui.nav.primary_nav": "主导航栏",
   "ui.nav.monitor": "实时监控大屏",
   "ui.nav.monitor_tag": "/ LIVE MONITOR",
   "ui.nav.services": "推理服务池",
@@ -103,8 +102,7 @@ export const zhCN = {
   "ui.logs.loading_history": "正在加载历史日志...",
   "ui.logs.empty_history": "该条件下无历史日志记录",
 
-  // --- ui.modal: 视频流全量配置中心 ---
-  "ui.modal.title": "视频流全量配置中心（SQLite 热持久化）",
+  // --- ui.modal: 摄像头与服务规则配置工作区 ---
   "ui.modal.default_cam_name": "{index}号工位摄像头",
   "ui.modal.export_json": "导出 JSON",
   "ui.modal.import_json": "导入 JSON",
@@ -152,7 +150,7 @@ export const zhCN = {
   "ui.modal.encoder_recommended": "（探测推荐：{encoder}）",
   "ui.modal.encoder_auto": "auto（自动探测最优编码器）",
   "ui.modal.inference_label": "绑定推理服务实例",
-  "ui.modal.inference_service_hint": "如需新增 A1 / A2 节点或修改接口地址，请切换到顶栏「推理服务」统一管理",
+  "ui.modal.inference_service_hint": "如需新增 A1 / A2 节点或修改接口地址，请切换到左侧导航栏「推理服务池」统一管理",
   "ui.modal.rules_section_title": "单流后处理规则链（连续 N 帧防抖 / 告警冷却）",
   "ui.modal.rules_add": "添加规则",
   "ui.modal.rules_empty": "暂未挂载后处理规则（仅执行推理画框，不触发规则告警）",
@@ -175,9 +173,6 @@ export const zhCN = {
   "ui.modal.feedback_batch_saved": "已保存并热生效 {count} 路摄像头配置",
   "ui.modal.feedback_deleted": "已删除摄像头：{stream_id}",
   "ui.modal.feedback_imported": "已批量导入 {count} 路摄像头配置并热生效",
-  "ui.modal.section_cameras": "单路摄像头",
-  "ui.modal.section_services": "推理服务",
-  "ui.modal.section_multi_rules": "跨摄像头联动规则",
   "ui.modal.service_add": "新增推理服务",
   "ui.modal.service_empty": "暂无推理服务，点击左侧「新增推理服务」创建",
   "ui.modal.service_default_name": "算法服务 {index}",
