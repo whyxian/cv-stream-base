@@ -1,0 +1,32 @@
+# AGENTS.md — CV Stream Base 工程协作指南
+
+本仓库为工业视觉流监控基座（FastAPI + PyAV + FFmpeg/MediaMTX + React 19 + Electron + SQLite）。
+所有人类开发者与 AI 编程助手在修改代码前，**必须**遵守以下规范文档与门禁命令。
+
+## 必读规范索引
+
+- **后端编码规范**：[docs/backend-coding-spec.md](./docs/backend-coding-spec.md)
+- **前端编码规范**：[docs/frontend-coding-spec.md](./docs/frontend-coding-spec.md)
+- **前端视觉设计系统（Palantir Gotham）**：[docs/FRONTEND-DESIGN.md](./docs/FRONTEND-DESIGN.md)
+- **中文代码注释规范**：[docs/code-commenting-spec.md](./docs/code-commenting-spec.md)
+- **三级日志架构规范**：[docs/three-tier-logging-spec.md](./docs/three-tier-logging-spec.md)
+
+## 核心架构不变量
+
+1. **三一等实体**：推理服务（`inference_services`）、摄像头（`streams`）、跨摄像头联动规则（`multi_stream_rules`）各自独立持久化于 SQLite。
+2. **物理算力严格隔离**：不做跨 GPU 节点自动故障转移；多套同类算法以独立 `service_id` 注册，摄像头通过 `ManagedInferenceProxy` 实现零重启热切换。
+3. **三层模式兼容契约**：驱动 `output_mode`（`json` / `image`）与规则 `supported_modes` 在后端元信息、前端过滤提示、后端保存校验三层强制对齐。
+4. **中英双语同步**：前后端均采用三段式 Key（`ui.*` / `api.*` / `log.*`），`zh-CN` 与 `en-US` 键集合及占位符必须完全一致。
+
+## 提交前统一门禁
+
+在仓库根目录执行一条命令验证全栈质量（与 GitHub Actions CI 完全一致）：
+
+```bash
+make check
+```
+
+分端命令：
+- 后端：`make check-backend`（`ruff check` + `ruff format --check` + `pyright` + `pytest`）
+- 前端：`make check-frontend`（`biome check` + `tsc --noEmit` + `vite build`）
+- 自动格式化：`make format`

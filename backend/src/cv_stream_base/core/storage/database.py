@@ -100,20 +100,13 @@ class AppDatabase:
                 """
             )
             # 2.1) 兼容升级旧版 SQLite 数据库：若缺失国际化结构化字段则自动补列，零数据迁移成本
-            existing_cols = {
-                row["name"]
-                for row in cur.execute("PRAGMA table_info(biz_logs)").fetchall()
-            }
+            existing_cols = {row["name"] for row in cur.execute("PRAGMA table_info(biz_logs)").fetchall()}
             if "message_key" not in existing_cols:
                 cur.execute("ALTER TABLE biz_logs ADD COLUMN message_key TEXT")
             if "message_params" not in existing_cols:
                 cur.execute("ALTER TABLE biz_logs ADD COLUMN message_params TEXT")
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)"
-            )
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)"
-            )
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)")
 
             cur.execute(
                 """
@@ -130,9 +123,7 @@ class AppDatabase:
                 )
                 """
             )
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_events_ts_stream ON events (ts, stream_id, event_type)"
-            )
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_ts_stream ON events (ts, stream_id, event_type)")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_events_task_id ON events (task_id)")
             self._conn.commit()
 
@@ -164,16 +155,12 @@ class AppDatabase:
             legacy = data.pop("inference", None) or data.pop("adapter", None) or "mock_json"
             data.pop("inference_params", None)
             data.pop("adapter_params", None)
-            data["inference_service_id"] = (
-                "svc_mock_image" if legacy == "mock_image" else "svc_mock_json"
-            )
+            data["inference_service_id"] = "svc_mock_image" if legacy == "mock_image" else "svc_mock_json"
         return StreamItemConfig.model_validate(data)
 
     def list_streams(self) -> list[StreamItemConfig]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT config_json FROM streams ORDER BY stream_id ASC"
-            ).fetchall()
+            rows = self._conn.execute("SELECT config_json FROM streams ORDER BY stream_id ASC").fetchall()
         return [self._parse_stream_config(row["config_json"]) for row in rows]
 
     def get_stream(self, stream_id: str) -> StreamItemConfig | None:
@@ -228,9 +215,7 @@ class AppDatabase:
 
     def list_inference_services(self) -> list[InferenceServiceConfig]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT config_json FROM inference_services ORDER BY service_id ASC"
-            ).fetchall()
+            rows = self._conn.execute("SELECT config_json FROM inference_services ORDER BY service_id ASC").fetchall()
         return [InferenceServiceConfig.model_validate_json(row["config_json"]) for row in rows]
 
     def replace_inference_services(self, items: list[InferenceServiceConfig]) -> None:
@@ -270,9 +255,7 @@ class AppDatabase:
 
     def list_multi_rules(self) -> list[MultiStreamRuleConfig]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC"
-            ).fetchall()
+            rows = self._conn.execute("SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC").fetchall()
         return [MultiStreamRuleConfig.model_validate_json(row["config_json"]) for row in rows]
 
     def replace_multi_rules(self, items: list[MultiStreamRuleConfig]) -> None:
@@ -294,11 +277,7 @@ class AppDatabase:
 
     def insert_biz_log(self, entry: BizLogEntry, date_str: str) -> None:
         with self._lock:
-            params_json = (
-                json.dumps(entry.message_params, ensure_ascii=False)
-                if entry.message_params
-                else None
-            )
+            params_json = json.dumps(entry.message_params, ensure_ascii=False) if entry.message_params else None
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO biz_logs (

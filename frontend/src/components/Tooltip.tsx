@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import clsx from "clsx";
+import type { ReactNode } from "react";
 
 export interface TooltipProps {
   /** 悬停时展示的提示文案 */
@@ -14,12 +14,7 @@ export interface TooltipProps {
 /**
  * Palantir Gotham 战术风即时悬停提示组件（纯 CSS group-hover，零延迟、零额外依赖）。
  */
-export function Tooltip({
-  label,
-  align = "right",
-  placement = "bottom",
-  children,
-}: TooltipProps) {
+export function Tooltip({ label, align = "right", placement = "bottom", children }: TooltipProps) {
   return (
     <span className="group/tip relative inline-flex">
       {children}

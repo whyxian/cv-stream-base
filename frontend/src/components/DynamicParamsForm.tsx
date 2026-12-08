@@ -99,9 +99,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                   </option>
                 ))}
               </select>
-              {prop.description && (
-                <p className="text-[11px] text-[#767676]">{prop.description}</p>
-              )}
+              {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>
           );
         }
@@ -128,9 +126,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                 }}
                 className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
               />
-              {prop.description && (
-                <p className="text-[11px] text-[#767676]">{prop.description}</p>
-              )}
+              {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>
           );
         }
@@ -139,9 +135,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.type === "array" || prop.type === "object") {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-white">
-                {label}（JSON）
-              </label>
+              <label className="block text-xs font-medium text-white">{label}（JSON）</label>
               <textarea
                 rows={3}
                 defaultValue={JSON.stringify(current ?? (prop.type === "array" ? [] : {}), null, 2)}
@@ -154,9 +148,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                 }}
                 className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2 text-xs text-white outline-none focus:border-white"
               />
-              {prop.description && (
-                <p className="text-[11px] text-[#767676]">{prop.description}</p>
-              )}
+              {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>
           );
         }
@@ -171,9 +163,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
               onChange={(e) => updateField(key, e.target.value)}
               className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
             />
-            {prop.description && (
-              <p className="text-[11px] text-[#767676]">{prop.description}</p>
-            )}
+            {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
           </div>
         );
       })}

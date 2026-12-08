@@ -17,39 +17,29 @@ class ConsecutiveAlertParams(BaseModel):
         default=3,
         ge=1,
         le=300,
-        json_schema_extra=i18n_field_extra(
-            "api.rule.consecutive_min_title", "api.rule.consecutive_min_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.consecutive_min_title", "api.rule.consecutive_min_desc"),
     )
     window_size: int = Field(
         default=5,
         ge=1,
         le=300,
-        json_schema_extra=i18n_field_extra(
-            "api.rule.window_size_title", "api.rule.window_size_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.window_size_title", "api.rule.window_size_desc"),
     )
     min_hits_in_window: int = Field(
         default=3,
         ge=1,
         le=300,
-        json_schema_extra=i18n_field_extra(
-            "api.rule.window_hits_title", "api.rule.window_hits_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.window_hits_title", "api.rule.window_hits_desc"),
     )
     target_label: str = Field(
         default="",
-        json_schema_extra=i18n_field_extra(
-            "api.rule.target_label_title", "api.rule.target_label_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.target_label_title", "api.rule.target_label_desc"),
     )
     cooldown_sec: float = Field(
         default=10.0,
         ge=0.0,
         le=3600.0,
-        json_schema_extra=i18n_field_extra(
-            "api.rule.cooldown_title", "api.rule.cooldown_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.cooldown_title", "api.rule.cooldown_desc"),
     )
 
 
@@ -118,9 +108,7 @@ class DefectFlagParams(BaseModel):
         default=5.0,
         ge=0.0,
         le=3600.0,
-        json_schema_extra=i18n_field_extra(
-            "api.rule.cooldown_title", "api.rule.cooldown_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.rule.cooldown_title", "api.rule.cooldown_desc"),
     )
 
 

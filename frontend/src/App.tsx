@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import clsx from "clsx";
 import {
   Cctv,
   Check,
@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
-import clsx from "clsx";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BizLogPanel,
   InferenceServicesEditor,
@@ -206,9 +206,7 @@ export function App() {
             <span className="h-2.5 w-2.5 rounded-full bg-[#2b5945] ring-1 ring-[#3d8b68]" />
           </div>
           <div className="flex items-baseline gap-2.5">
-            <h1 className="text-sm font-semibold tracking-[-0.01em] text-white">
-              CV STREAM BASE
-            </h1>
+            <h1 className="text-sm font-semibold tracking-[-0.01em] text-white">CV STREAM BASE</h1>
             <span className="plt-mono text-[10px] tracking-[0.08em] text-[#767676] uppercase">
               {activeViewTag}
             </span>
@@ -407,9 +405,7 @@ export function App() {
             const active = activeView === item.id;
             return (
               <div key={item.id} className="flex w-full flex-col items-center">
-                {item.dividerBefore && (
-                  <div className="my-1.5 w-6 border-t border-[#aaaaaa]/20" />
-                )}
+                {item.dividerBefore && <div className="my-1.5 w-6 border-t border-[#aaaaaa]/20" />}
                 <Tooltip label={item.label} placement="right">
                   <button
                     type="button"

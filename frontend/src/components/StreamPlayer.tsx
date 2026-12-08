@@ -1,14 +1,8 @@
-import { useMemo, useRef, type ReactNode } from "react";
-import {
-  Camera,
-  Maximize2,
-  RefreshCw,
-  RotateCcw,
-  VideoOff,
-} from "lucide-react";
 import clsx from "clsx";
+import { Camera, Maximize2, RefreshCw, RotateCcw, VideoOff } from "lucide-react";
+import { type ReactNode, useMemo, useRef } from "react";
 import { useI18n } from "../i18n";
-import { useWhepPlayer, type PlayerStatus } from "../sdk/useWhepPlayer";
+import { type PlayerStatus, useWhepPlayer } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
 import { Tooltip } from "./Tooltip";
 
@@ -97,9 +91,7 @@ export function StreamPlayer({
       onDoubleClick={onDoubleClick}
       className={clsx(
         "group relative flex flex-col overflow-hidden rounded-[2px] border bg-[#1e2124] transition-colors",
-        isActive
-          ? "border-white/85"
-          : "border-[#aaaaaa]/25 hover:border-[#aaaaaa]/55",
+        isActive ? "border-white/85" : "border-[#aaaaaa]/25 hover:border-[#aaaaaa]/55",
         className,
       )}
     >
@@ -157,9 +149,7 @@ export function StreamPlayer({
             <button
               type="button"
               aria-label={t("ui.player.screenshot")}
-              onClick={() =>
-                captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)
-              }
+              onClick={() => captureSnapshot(`${streamId ?? "stream"}_${Date.now()}.png`)}
               className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
             >
               <Camera className="h-3.5 w-3.5" />
@@ -208,10 +198,7 @@ export function StreamPlayer({
           autoPlay
           muted
           playsInline
-          className={clsx(
-            "h-full w-full object-contain",
-            status !== "playing" && "opacity-25",
-          )}
+          className={clsx("h-full w-full object-contain", status !== "playing" && "opacity-25")}
         />
 
         {status !== "playing" && (

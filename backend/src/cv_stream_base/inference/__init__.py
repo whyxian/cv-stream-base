@@ -16,17 +16,13 @@ class MockJsonParams(BaseModel):
         default=60,
         ge=1,
         le=3600,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.mock_json_alert_title", "api.inference.mock_json_alert_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.mock_json_alert_title", "api.inference.mock_json_alert_desc"),
     )
     alert_burst_frames: int = Field(
         default=5,
         ge=1,
         le=300,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.mock_json_burst_title", "api.inference.mock_json_burst_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.mock_json_burst_title", "api.inference.mock_json_burst_desc"),
     )
 
 
@@ -48,25 +44,19 @@ class HttpInferenceParams(BaseModel):
 
     endpoint: str = Field(
         default="http://127.0.0.1:9000/infer",
-        json_schema_extra=i18n_field_extra(
-            "api.inference.http_url_title", "api.inference.http_url_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.http_url_title", "api.inference.http_url_desc"),
     )
     timeout_sec: float = Field(
         default=3.0,
         ge=0.2,
         le=60.0,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.http_timeout_title", "api.inference.http_timeout_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.http_timeout_title", "api.inference.http_timeout_desc"),
     )
     jpeg_quality: int = Field(
         default=85,
         ge=50,
         le=100,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.http_jpeg_title", "api.inference.http_jpeg_desc"
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.http_jpeg_title", "api.inference.http_jpeg_desc"),
     )
 
 

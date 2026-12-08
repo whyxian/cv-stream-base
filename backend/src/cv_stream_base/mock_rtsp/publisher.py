@@ -18,9 +18,7 @@ VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".mkv", ".mov", ".flv", ".ts", ".m
 def discover_video_files(directory: Path) -> list[Path]:
     if not directory.exists():
         return []
-    return sorted(
-        p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
-    )
+    return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
 
 
 def sanitize_stream_path(name: str) -> str:

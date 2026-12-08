@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Grid2x2, Grid3x3, LayoutPanelLeft, Square } from "lucide-react";
 import clsx from "clsx";
-import { useI18n, type MessageKey } from "../i18n";
+import { Grid2x2, Grid3x3, LayoutPanelLeft, Square } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MessageKey, useI18n } from "../i18n";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { WallLayout } from "../types";
 import { StreamPlayer } from "./StreamPlayer";
@@ -201,9 +201,7 @@ export function StreamWall({
         : "grid-cols-3 grid-rows-3";
 
   // 4) 1+5 模式下按槽位序号计算其余 5 个周边小格的显式网格位置，防止切焦点时自动流排造成格子跳序
-  const secondaryOrder = visibleSlots
-    .map((_, idx) => idx)
-    .filter((idx) => idx !== heroSlot);
+  const secondaryOrder = visibleSlots.map((_, idx) => idx).filter((idx) => idx !== heroSlot);
 
   return (
     <div className={clsx("flex h-full min-h-0 flex-col gap-2", className)}>
@@ -238,8 +236,7 @@ export function StreamWall({
           {LAYOUT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             // 双击任意画面放大（maximizedSlot !== null）时，同步高亮“单画面”Tab，与当前单屏视觉状态保持一致
-            const active =
-              maximizedSlot !== null ? opt.id === "1x1" : layout === opt.id;
+            const active = maximizedSlot !== null ? opt.id === "1x1" : layout === opt.id;
             return (
               <button
                 key={opt.id}
@@ -252,9 +249,7 @@ export function StreamWall({
                 }}
                 className={clsx(
                   "inline-flex items-center gap-1 rounded-[3px] px-2 py-1 text-xs font-medium transition-colors",
-                  active
-                    ? "bg-white text-[#1e2124]"
-                    : "text-[#aaaaaa] hover:text-white",
+                  active ? "bg-white text-[#1e2124]" : "text-[#aaaaaa] hover:text-white",
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -306,9 +301,7 @@ export function StreamWall({
                 showSelector
                 onSelectStream={(id) => handleAssignSlot(idx, id)}
                 isActive={
-                  is1p5
-                    ? isPrimaryHero
-                    : Boolean(boundStreamId && boundStreamId === activeStreamId)
+                  is1p5 ? isPrimaryHero : Boolean(boundStreamId && boundStreamId === activeStreamId)
                 }
                 onFocus={() => handleFocusCell(idx, boundStreamId)}
                 onDoubleClick={() => {

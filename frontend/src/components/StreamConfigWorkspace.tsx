@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import clsx from "clsx";
 import {
   ArrowUpRight,
   Cctv,
@@ -12,7 +12,7 @@ import {
   Upload,
   XCircle,
 } from "lucide-react";
-import clsx from "clsx";
+import { useEffect, useRef, useState } from "react";
 import { t as translate, useI18n } from "../i18n";
 import {
   createStreamConfig,
@@ -209,7 +209,7 @@ export function StreamConfigWorkspace({
     (s) => s.service_id === draft.inference_service_id,
   );
   const currentLiveSummary = !isCreating
-    ? streams.find((s) => s.stream_id === selectedId) ?? null
+    ? (streams.find((s) => s.stream_id === selectedId) ?? null)
     : null;
   const enabledRulesCount = draft.rules.filter((r) => r.enabled).length;
   const currentDriverMeta = currentService
@@ -300,7 +300,10 @@ export function StreamConfigWorkspace({
       }
 
       if (savedCount > 1) {
-        setFeedback({ type: "ok", text: t("ui.modal.feedback_batch_saved", { count: savedCount }) });
+        setFeedback({
+          type: "ok",
+          text: t("ui.modal.feedback_batch_saved", { count: savedCount }),
+        });
       } else if (createdMap.length === 1) {
         setFeedback({
           type: "ok",
@@ -464,924 +467,911 @@ export function StreamConfigWorkspace({
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden xl:grid xl:grid-cols-[minmax(240px,20%)_minmax(480px,46%)_minmax(340px,34%)]">
-          {/* 左侧已配置流列表 + 待新增卡片列表（占 20%） */}
-          <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3 xl:w-auto">
-            <button
-              type="button"
-              onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
-              className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("ui.modal.add_camera")}
-            </button>
+        {/* 左侧已配置流列表 + 待新增卡片列表（占 20%） */}
+        <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3 xl:w-auto">
+          <button
+            type="button"
+            onClick={() => appendNewCameraCard(streams.length + newDraftIds.length)}
+            className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("ui.modal.add_camera")}
+          </button>
 
-            <div className="flex-1 space-y-1.5 overflow-y-auto">
-              {streams.map((item) => {
-                const active = selectedId === item.stream_id;
-                const isDirty = Boolean(dirtyIds[item.stream_id]);
-                const displayName = draftsById[item.stream_id]?.name ?? item.name;
-                const displayService =
-                  draftsById[item.stream_id]?.inference_service_id ?? item.inference_service_id;
-                return (
-                  <button
-                    key={item.stream_id}
-                    type="button"
-                    onClick={() => setSelectedId(item.stream_id)}
-                    className={clsx(
-                      "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
-                      active
-                        ? "border-white bg-[#1e2124]"
-                        : isDirty
-                          ? "border-[#d4a017]/60 bg-[#1e2124]/60 hover:border-[#d4a017]"
-                          : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-white">
-                        {displayName}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {isDirty && (
-                          <span className="plt-mono rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/15 px-1 text-[9px] font-semibold text-[#d4a017]">
-                            {t("ui.modal.unsaved_badge")}
+          <div className="flex-1 space-y-1.5 overflow-y-auto">
+            {streams.map((item) => {
+              const active = selectedId === item.stream_id;
+              const isDirty = Boolean(dirtyIds[item.stream_id]);
+              const displayName = draftsById[item.stream_id]?.name ?? item.name;
+              const displayService =
+                draftsById[item.stream_id]?.inference_service_id ?? item.inference_service_id;
+              return (
+                <button
+                  key={item.stream_id}
+                  type="button"
+                  onClick={() => setSelectedId(item.stream_id)}
+                  className={clsx(
+                    "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                    active
+                      ? "border-white bg-[#1e2124]"
+                      : isDirty
+                        ? "border-[#d4a017]/60 bg-[#1e2124]/60 hover:border-[#d4a017]"
+                        : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-white">{displayName}</span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isDirty && (
+                        <span className="plt-mono rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/15 px-1 text-[9px] font-semibold text-[#d4a017]">
+                          {t("ui.modal.unsaved_badge")}
+                        </span>
+                      )}
+                      {item.state === "RUNNING" ? (
+                        <span className="h-2 w-2 rounded-full bg-[#3d8b68]" />
+                      ) : item.enabled === false || item.state === "STOPPED" ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-[#767676]">
+                          <span className="h-2 w-2 rounded-full bg-[#767676]" />
+                          {t("ui.modal.status_stopped")}
+                        </span>
+                      ) : item.state === "ERROR" ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-[#ff4136]">
+                          <span className="h-2 w-2 rounded-full bg-[#ff4136]" />
+                          {t("ui.modal.status_error")}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#d4a017]">
+                          <span className="relative flex h-2 w-2">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#d4a017] opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#d4a017]" />
                           </span>
-                        )}
-                        {item.state === "RUNNING" ? (
-                          <span className="h-2 w-2 rounded-full bg-[#3d8b68]" />
-                        ) : item.enabled === false || item.state === "STOPPED" ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-[#767676]">
-                            <span className="h-2 w-2 rounded-full bg-[#767676]" />
-                            {t("ui.modal.status_stopped")}
-                          </span>
-                        ) : item.state === "ERROR" ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-[#ff4136]">
-                            <span className="h-2 w-2 rounded-full bg-[#ff4136]" />
-                            {t("ui.modal.status_error")}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#d4a017]">
-                            <span className="relative flex h-2 w-2">
-                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#d4a017] opacity-75" />
-                              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#d4a017]" />
-                            </span>
-                            {t("ui.modal.status_syncing")}
-                          </span>
-                        )}
-                      </div>
+                          {t("ui.modal.status_syncing")}
+                        </span>
+                      )}
                     </div>
-                    <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {displayService}
-                    </div>
-                  </button>
-                );
-              })}
+                  </div>
+                  <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                    {item.stream_id} / {displayService}
+                  </div>
+                </button>
+              );
+            })}
 
-              {/* 待保存的新增摄像头卡片（点击「+ 新增摄像头」后实时追加在底部） */}
-              {newDraftIds.map((tempKey) => {
-                const item = draftsById[tempKey];
-                if (!item) return null;
-                const active = selectedId === tempKey;
-                return (
-                  <button
-                    key={tempKey}
-                    type="button"
-                    onClick={() => setSelectedId(tempKey)}
-                    className={clsx(
-                      "w-full rounded-[2px] border border-dashed px-3 py-2 text-left transition-colors",
-                      active
-                        ? "border-white bg-[#1e2124]"
-                        : "border-[#3d8b68]/70 bg-[#2b5945]/15 hover:border-[#3d8b68]",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-white">
-                        {item.name || item.stream_id}
-                      </span>
-                      <span className="plt-mono shrink-0 rounded-[2px] border border-[#3d8b68]/60 bg-[#2b5945]/30 px-1 text-[9px] font-semibold text-[#9ad9bc]">
-                        {t("ui.modal.new_badge")}
-                      </span>
-                    </div>
-                    <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {item.inference_service_id}
-                    </div>
-                  </button>
-                );
-              })}
+            {/* 待保存的新增摄像头卡片（点击「+ 新增摄像头」后实时追加在底部） */}
+            {newDraftIds.map((tempKey) => {
+              const item = draftsById[tempKey];
+              if (!item) return null;
+              const active = selectedId === tempKey;
+              return (
+                <button
+                  key={tempKey}
+                  type="button"
+                  onClick={() => setSelectedId(tempKey)}
+                  className={clsx(
+                    "w-full rounded-[2px] border border-dashed px-3 py-2 text-left transition-colors",
+                    active
+                      ? "border-white bg-[#1e2124]"
+                      : "border-[#3d8b68]/70 bg-[#2b5945]/15 hover:border-[#3d8b68]",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-white">
+                      {item.name || item.stream_id}
+                    </span>
+                    <span className="plt-mono shrink-0 rounded-[2px] border border-[#3d8b68]/60 bg-[#2b5945]/30 px-1 text-[9px] font-semibold text-[#9ad9bc]">
+                      {t("ui.modal.new_badge")}
+                    </span>
+                  </div>
+                  <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
+                    {item.stream_id} / {item.inference_service_id}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* 中央 4-Tab 表单区（占 46%）：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
+          {/* Tab 切换栏 */}
+          <div className="border-b border-[#aaaaaa]/20 bg-[#141619] px-6 py-2">
+            <div className="flex w-full items-center gap-1">
+              {(
+                [
+                  { id: "ingest", label: t("ui.modal.tab_ingest") },
+                  { id: "reconnect", label: t("ui.modal.tab_reconnect") },
+                  { id: "publish", label: t("ui.modal.tab_publish") },
+                  { id: "inference", label: t("ui.modal.tab_inference") },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={clsx(
+                    "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
+                    activeTab === tab.id
+                      ? "bg-white text-[#1e2124]"
+                      : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          </aside>
+          </div>
 
-          {/* 中央 4-Tab 表单区（占 46%）：4 个分组共享同一份 draft 草稿状态，切 Tab 不丢失未保存修改 */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#1e2124]">
-            {/* Tab 切换栏 */}
-            <div className="border-b border-[#aaaaaa]/20 bg-[#141619] px-6 py-2">
-              <div className="flex w-full items-center gap-1">
-                {(
-                  [
-                    { id: "ingest", label: t("ui.modal.tab_ingest") },
-                    { id: "reconnect", label: t("ui.modal.tab_reconnect") },
-                    { id: "publish", label: t("ui.modal.tab_publish") },
-                    { id: "inference", label: t("ui.modal.tab_inference") },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={clsx(
-                      "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
-                      activeTab === tab.id
-                        ? "bg-white text-[#1e2124]"
-                        : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+          {/* 表单滚动区 */}
+          <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
+            {loadingConfig ? (
+              <div className="flex h-full items-center justify-center text-[#aaaaaa]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                {t("ui.modal.loading_config")}
               </div>
-            </div>
-
-            {/* 表单滚动区 */}
-            <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
-              {loadingConfig ? (
-                <div className="flex h-full items-center justify-center text-[#aaaaaa]">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  {t("ui.modal.loading_config")}
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {/* Tab 1: 基础与拉流 */}
-                  {activeTab === "ingest" && (
-                    <>
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.stream_id_label")}
-                          </label>
-                          <input
-                            value={draft.stream_id}
-                            disabled={!isCreating}
-                            onChange={(e) =>
-                              setDraft({ ...draft, stream_id: e.target.value.trim() })
-                            }
-                            placeholder={t("ui.modal.stream_id_placeholder")}
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white disabled:opacity-50"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.camera_name_label")}
-                          </label>
-                          <input
-                            value={draft.name}
-                            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                            placeholder={t("ui.modal.camera_name_placeholder")}
-                            className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                      </div>
-
+            ) : (
+              <div className="space-y-4">
+                {/* Tab 1: 基础与拉流 */}
+                {activeTab === "ingest" && (
+                  <>
+                    <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <label className="block font-medium text-[#aaaaaa]">
-                          {t("ui.modal.rtsp_url_label")}
+                          {t("ui.modal.stream_id_label")}
                         </label>
-                        <div className="flex gap-2">
-                          <input
-                            value={draft.rtsp_url}
-                            onChange={(e) => setDraft({ ...draft, rtsp_url: e.target.value })}
-                            placeholder="rtsp://admin:password@192.168.1.10:554/stream1"
-                            className="plt-mono flex-1 rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                          <button
-                            type="button"
-                            disabled={probing || !draft.rtsp_url}
-                            onClick={() => void handleProbe()}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-[#aaaaaa]/45 bg-transparent px-3 py-1.5 font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-50"
-                          >
-                            {probing ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Radio className="h-3.5 w-3.5" />
-                            )}
-                            {t("ui.modal.test_connection")}
-                          </button>
-                        </div>
-                        {probeResult && (
-                          <div
-                            className={clsx(
-                              "plt-mono mt-1.5 flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1.5 text-[11px]",
-                              probeResult.ok
-                                ? "border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
-                                : "border-[#ff4136]/50 bg-[#ff4136]/15 text-[#ff857e]",
-                            )}
-                          >
-                            {probeResult.ok ? (
-                              <>
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3d8b68]" />
-                                {t("ui.modal.probe_ok", {
-                                  width: probeResult.width ?? 0,
-                                  height: probeResult.height ?? 0,
-                                  fps: probeResult.fps ?? 0,
-                                  codec: probeResult.codec ?? "unknown",
-                                })}
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="h-3.5 w-3.5 shrink-0 text-[#ff4136]" />
-                                {t("ui.modal.probe_fail", { error: probeResult.error ?? "" })}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.target_fps_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={60}
-                            value={draft.target_fps}
-                            onChange={(e) =>
-                              setDraft({ ...draft, target_fps: Number(e.target.value) || 12 })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.transport_label")}
-                          </label>
-                          <select
-                            value={draft.transport}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                transport: e.target.value as "tcp" | "udp",
-                              })
-                            }
-                            className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          >
-                            <option value="tcp">{t("ui.modal.transport_tcp")}</option>
-                            <option value="udp">UDP</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.read_timeout_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={60}
-                            step={0.5}
-                            value={draft.read_timeout_sec}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                read_timeout_sec: Number(e.target.value) || 5,
-                              })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-3">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium text-white">
-                            {t("ui.modal.resolution_title")}
-                          </span>
-                          <div className="flex gap-1">
-                            {RESOLUTION_PRESETS.map((p) => (
-                              <button
-                                key={p.label}
-                                type="button"
-                                onClick={() => setDraft({ ...draft, width: p.w, height: p.h })}
-                                className="plt-mono rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-2 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
-                              >
-                                {p.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-3 gap-3">
-                          <input
-                            type="number"
-                            value={draft.width ?? ""}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                width: e.target.value ? Number(e.target.value) : null,
-                              })
-                            }
-                            placeholder={t("ui.modal.width_placeholder")}
-                            className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
-                          />
-                          <input
-                            type="number"
-                            value={draft.height ?? ""}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                height: e.target.value ? Number(e.target.value) : null,
-                              })
-                            }
-                            placeholder={t("ui.modal.height_placeholder")}
-                            className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
-                          />
-                          <select
-                            value={draft.aspect_mode}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                aspect_mode: e.target.value as StreamItemConfig["aspect_mode"],
-                              })
-                            }
-                            className="rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
-                          >
-                            <option value="letterbox">{t("ui.modal.aspect_letterbox")}</option>
-                            <option value="keep">{t("ui.modal.aspect_keep")}</option>
-                            <option value="center_crop">{t("ui.modal.aspect_center_crop")}</option>
-                            <option value="stretch">{t("ui.modal.aspect_stretch")}</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
-                        <div>
-                          <div className="font-medium text-white">
-                            {t("ui.modal.enable_stream_title")}
-                          </div>
-                          <div className="text-[11px] text-[#767676]">
-                            {t("ui.modal.enable_stream_desc")}
-                          </div>
-                        </div>
                         <input
-                          type="checkbox"
-                          checked={draft.enabled}
-                          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                          className="h-4 w-4 accent-[#2b5945]"
+                          value={draft.stream_id}
+                          disabled={!isCreating}
+                          onChange={(e) => setDraft({ ...draft, stream_id: e.target.value.trim() })}
+                          placeholder={t("ui.modal.stream_id_placeholder")}
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white disabled:opacity-50"
                         />
-                      </label>
-                    </>
-                  )}
-
-                  {/* Tab 2: 断连重试 */}
-                  {activeTab === "reconnect" && (
-                    <div className="space-y-4">
-                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
-                        <div>
-                          <div className="font-medium text-white">
-                            {t("ui.modal.infinite_retry_title")}
-                          </div>
-                          <div className="text-[11px] text-[#767676]">
-                            {t("ui.modal.infinite_retry_desc")}
-                          </div>
-                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.camera_name_label")}
+                        </label>
                         <input
-                          type="checkbox"
-                          checked={draft.reconnect.max_retries < 0}
+                          value={draft.name}
+                          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                          placeholder={t("ui.modal.camera_name_placeholder")}
+                          className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block font-medium text-[#aaaaaa]">
+                        {t("ui.modal.rtsp_url_label")}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          value={draft.rtsp_url}
+                          onChange={(e) => setDraft({ ...draft, rtsp_url: e.target.value })}
+                          placeholder="rtsp://admin:password@192.168.1.10:554/stream1"
+                          className="plt-mono flex-1 rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={probing || !draft.rtsp_url}
+                          onClick={() => void handleProbe()}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-[#aaaaaa]/45 bg-transparent px-3 py-1.5 font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-50"
+                        >
+                          {probing ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Radio className="h-3.5 w-3.5" />
+                          )}
+                          {t("ui.modal.test_connection")}
+                        </button>
+                      </div>
+                      {probeResult && (
+                        <div
+                          className={clsx(
+                            "plt-mono mt-1.5 flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1.5 text-[11px]",
+                            probeResult.ok
+                              ? "border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
+                              : "border-[#ff4136]/50 bg-[#ff4136]/15 text-[#ff857e]",
+                          )}
+                        >
+                          {probeResult.ok ? (
+                            <>
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3d8b68]" />
+                              {t("ui.modal.probe_ok", {
+                                width: probeResult.width ?? 0,
+                                height: probeResult.height ?? 0,
+                                fps: probeResult.fps ?? 0,
+                                codec: probeResult.codec ?? "unknown",
+                              })}
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="h-3.5 w-3.5 shrink-0 text-[#ff4136]" />
+                              {t("ui.modal.probe_fail", { error: probeResult.error ?? "" })}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.target_fps_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={draft.target_fps}
+                          onChange={(e) =>
+                            setDraft({ ...draft, target_fps: Number(e.target.value) || 12 })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.transport_label")}
+                        </label>
+                        <select
+                          value={draft.transport}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              transport: e.target.value as "tcp" | "udp",
+                            })
+                          }
+                          className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        >
+                          <option value="tcp">{t("ui.modal.transport_tcp")}</option>
+                          <option value="udp">UDP</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.read_timeout_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          step={0.5}
+                          value={draft.read_timeout_sec}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              read_timeout_sec: Number(e.target.value) || 5,
+                            })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-white">
+                          {t("ui.modal.resolution_title")}
+                        </span>
+                        <div className="flex gap-1">
+                          {RESOLUTION_PRESETS.map((p) => (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() => setDraft({ ...draft, width: p.w, height: p.h })}
+                              className="plt-mono rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-2 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-3">
+                        <input
+                          type="number"
+                          value={draft.width ?? ""}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              width: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                          placeholder={t("ui.modal.width_placeholder")}
+                          className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
+                        />
+                        <input
+                          type="number"
+                          value={draft.height ?? ""}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              height: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                          placeholder={t("ui.modal.height_placeholder")}
+                          className="plt-mono rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
+                        />
+                        <select
+                          value={draft.aspect_mode}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              aspect_mode: e.target.value as StreamItemConfig["aspect_mode"],
+                            })
+                          }
+                          className="rounded-[4px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2.5 py-1.5 text-white outline-none focus:border-white"
+                        >
+                          <option value="letterbox">{t("ui.modal.aspect_letterbox")}</option>
+                          <option value="keep">{t("ui.modal.aspect_keep")}</option>
+                          <option value="center_crop">{t("ui.modal.aspect_center_crop")}</option>
+                          <option value="stretch">{t("ui.modal.aspect_stretch")}</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+                      <div>
+                        <div className="font-medium text-white">
+                          {t("ui.modal.enable_stream_title")}
+                        </div>
+                        <div className="text-[11px] text-[#767676]">
+                          {t("ui.modal.enable_stream_desc")}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.enabled}
+                        onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                        className="h-4 w-4 accent-[#2b5945]"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {/* Tab 2: 断连重试 */}
+                {activeTab === "reconnect" && (
+                  <div className="space-y-4">
+                    <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+                      <div>
+                        <div className="font-medium text-white">
+                          {t("ui.modal.infinite_retry_title")}
+                        </div>
+                        <div className="text-[11px] text-[#767676]">
+                          {t("ui.modal.infinite_retry_desc")}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.reconnect.max_retries < 0}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            reconnect: {
+                              ...draft.reconnect,
+                              max_retries: e.target.checked ? -1 : 10,
+                            },
+                          })
+                        }
+                        className="h-4 w-4 accent-[#2b5945]"
+                      />
+                    </label>
+
+                    {draft.reconnect.max_retries >= 0 && (
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.max_retries_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={draft.reconnect.max_retries}
                           onChange={(e) =>
                             setDraft({
                               ...draft,
                               reconnect: {
                                 ...draft.reconnect,
-                                max_retries: e.target.checked ? -1 : 10,
+                                max_retries: Math.max(0, Number(e.target.value) || 0),
                               },
                             })
                           }
-                          className="h-4 w-4 accent-[#2b5945]"
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                         />
-                      </label>
-
-                      {draft.reconnect.max_retries >= 0 && (
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.max_retries_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.reconnect.max_retries}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                reconnect: {
-                                  ...draft.reconnect,
-                                  max_retries: Math.max(0, Number(e.target.value) || 0),
-                                },
-                              })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.base_delay_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={0.5}
-                            step={0.5}
-                            value={draft.reconnect.base_delay_sec}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                reconnect: {
-                                  ...draft.reconnect,
-                                  base_delay_sec: Number(e.target.value) || 1,
-                                },
-                              })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.max_delay_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={draft.reconnect.max_delay_sec}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                reconnect: {
-                                  ...draft.reconnect,
-                                  max_delay_sec: Number(e.target.value) || 30,
-                                },
-                              })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.backoff_factor_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            step={0.5}
-                            value={draft.reconnect.backoff_factor}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                reconnect: {
-                                  ...draft.reconnect,
-                                  backoff_factor: Number(e.target.value) || 2,
-                                },
-                              })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Tab 3: 推流与编码 */}
-                  {activeTab === "publish" && (
-                    <div className="space-y-4">
-                      <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
-                        <div>
-                          <div className="font-medium text-white">
-                            {t("ui.modal.enable_publish_title")}
-                          </div>
-                          <div className="text-[11px] text-[#767676]">
-                            {t("ui.modal.enable_publish_desc")}
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={draft.publish_enabled}
-                          onChange={(e) =>
-                            setDraft({ ...draft, publish_enabled: e.target.checked })
-                          }
-                          className="h-4 w-4 accent-[#2b5945]"
-                        />
-                      </label>
-
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.publish_fps_label")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={60}
-                            value={draft.publish_fps}
-                            onChange={(e) =>
-                              setDraft({ ...draft, publish_fps: Number(e.target.value) || 12 })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.publish_width_label")}
-                          </label>
-                          <input
-                            type="number"
-                            step={2}
-                            value={draft.publish_width}
-                            onChange={(e) =>
-                              setDraft({ ...draft, publish_width: Number(e.target.value) || 1280 })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.publish_height_label")}
-                          </label>
-                          <input
-                            type="number"
-                            step={2}
-                            value={draft.publish_height}
-                            onChange={(e) =>
-                              setDraft({ ...draft, publish_height: Number(e.target.value) || 720 })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.publish_bitrate_label")}
-                          </label>
-                          <input
-                            value={draft.publish_bitrate}
-                            onChange={(e) =>
-                              setDraft({ ...draft, publish_bitrate: e.target.value })
-                            }
-                            placeholder={t("ui.modal.publish_bitrate_placeholder")}
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block font-medium text-[#aaaaaa]">
-                            {t("ui.modal.encoder_label")}
-                            {meta?.recommended_encoder && (
-                              <span className="plt-mono ml-2 font-normal text-[#3d8b68]">
-                                {t("ui.modal.encoder_recommended", {
-                                  encoder: meta.recommended_encoder,
-                                })}
-                              </span>
-                            )}
-                          </label>
-                          <select
-                            value={draft.publish_encoder}
-                            onChange={(e) =>
-                              setDraft({ ...draft, publish_encoder: e.target.value })
-                            }
-                            className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
-                          >
-                            {(meta?.encoders ?? ["auto", "libx264", "h264_nvenc"]).map((enc) => (
-                              <option key={enc} value={enc}>
-                                {enc === "auto" ? t("ui.modal.encoder_auto") : enc}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Tab 4: 绑定推理服务实例 + 单流后处理规则链（自动按服务 output_mode 过滤防呆） */}
-                  {activeTab === "inference" && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="space-y-1">
                         <label className="block font-medium text-[#aaaaaa]">
-                          {t("ui.modal.inference_label")}
+                          {t("ui.modal.base_delay_label")}
                         </label>
-                        <select
-                          value={draft.inference_service_id}
+                        <input
+                          type="number"
+                          min={0.5}
+                          step={0.5}
+                          value={draft.reconnect.base_delay_sec}
                           onChange={(e) =>
                             setDraft({
                               ...draft,
-                              inference_service_id: e.target.value,
+                              reconnect: {
+                                ...draft.reconnect,
+                                base_delay_sec: Number(e.target.value) || 1,
+                              },
                             })
                           }
-                          className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.max_delay_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={draft.reconnect.max_delay_sec}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              reconnect: {
+                                ...draft.reconnect,
+                                max_delay_sec: Number(e.target.value) || 30,
+                              },
+                            })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.backoff_factor_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={0.5}
+                          value={draft.reconnect.backoff_factor}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              reconnect: {
+                                ...draft.reconnect,
+                                backoff_factor: Number(e.target.value) || 2,
+                              },
+                            })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tab 3: 推流与编码 */}
+                {activeTab === "publish" && (
+                  <div className="space-y-4">
+                    <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+                      <div>
+                        <div className="font-medium text-white">
+                          {t("ui.modal.enable_publish_title")}
+                        </div>
+                        <div className="text-[11px] text-[#767676]">
+                          {t("ui.modal.enable_publish_desc")}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.publish_enabled}
+                        onChange={(e) => setDraft({ ...draft, publish_enabled: e.target.checked })}
+                        className="h-4 w-4 accent-[#2b5945]"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.publish_fps_label")}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={draft.publish_fps}
+                          onChange={(e) =>
+                            setDraft({ ...draft, publish_fps: Number(e.target.value) || 12 })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.publish_width_label")}
+                        </label>
+                        <input
+                          type="number"
+                          step={2}
+                          value={draft.publish_width}
+                          onChange={(e) =>
+                            setDraft({ ...draft, publish_width: Number(e.target.value) || 1280 })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.publish_height_label")}
+                        </label>
+                        <input
+                          type="number"
+                          step={2}
+                          value={draft.publish_height}
+                          onChange={(e) =>
+                            setDraft({ ...draft, publish_height: Number(e.target.value) || 720 })
+                          }
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.publish_bitrate_label")}
+                        </label>
+                        <input
+                          value={draft.publish_bitrate}
+                          onChange={(e) => setDraft({ ...draft, publish_bitrate: e.target.value })}
+                          placeholder={t("ui.modal.publish_bitrate_placeholder")}
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-medium text-[#aaaaaa]">
+                          {t("ui.modal.encoder_label")}
+                          {meta?.recommended_encoder && (
+                            <span className="plt-mono ml-2 font-normal text-[#3d8b68]">
+                              {t("ui.modal.encoder_recommended", {
+                                encoder: meta.recommended_encoder,
+                              })}
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          value={draft.publish_encoder}
+                          onChange={(e) => setDraft({ ...draft, publish_encoder: e.target.value })}
+                          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                         >
-                          {(meta?.inference_services ?? []).map((svc) => (
-                            <option key={svc.service_id} value={svc.service_id}>
-                              {svc.name} ({svc.service_id} ·{" "}
-                              {(svc.output_mode ?? "json").toUpperCase()})
+                          {(meta?.encoders ?? ["auto", "libx264", "h264_nvenc"]).map((enc) => (
+                            <option key={enc} value={enc}>
+                              {enc === "auto" ? t("ui.modal.encoder_auto") : enc}
                             </option>
                           ))}
                         </select>
-                        <p className="text-[11px] text-[#767676]">
-                          {currentDriverMeta?.description
-                            ? `${currentDriverMeta.description} · `
-                            : ""}
-                          {t("ui.modal.inference_service_hint")}
-                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tab 4: 绑定推理服务实例 + 单流后处理规则链（自动按服务 output_mode 过滤防呆） */}
+                {activeTab === "inference" && (
+                  <div className="space-y-4">
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-[#aaaaaa]">
+                        {t("ui.modal.inference_label")}
+                      </label>
+                      <select
+                        value={draft.inference_service_id}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            inference_service_id: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
+                      >
+                        {(meta?.inference_services ?? []).map((svc) => (
+                          <option key={svc.service_id} value={svc.service_id}>
+                            {svc.name} ({svc.service_id} ·{" "}
+                            {(svc.output_mode ?? "json").toUpperCase()})
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-[#767676]">
+                        {currentDriverMeta?.description
+                          ? `${currentDriverMeta.description} · `
+                          : ""}
+                        {t("ui.modal.inference_service_hint")}
+                      </p>
+                    </div>
+
+                    {/* 单流后处理规则链配置区 */}
+                    <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-white">
+                            {t("ui.modal.rules_section_title")}
+                          </span>
+                          {currentOutputMode && (
+                            <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa] uppercase">
+                              {currentOutputMode}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={compatibleSingleRules.length === 0}
+                          onClick={() => {
+                            const firstRule = compatibleSingleRules[0]?.name;
+                            if (!firstRule) return;
+                            setDraft({
+                              ...draft,
+                              rules: [
+                                ...(draft.rules ?? []),
+                                { rule: firstRule, enabled: true, params: {} },
+                              ],
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/40 px-2 py-1 text-[11px] font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-40"
+                        >
+                          <Plus className="h-3 w-3" />
+                          {t("ui.modal.rules_add")}
+                        </button>
                       </div>
 
-                      {/* 单流后处理规则链配置区 */}
-                      <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
-                        <div className="mb-3 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-white">
-                              {t("ui.modal.rules_section_title")}
-                            </span>
-                            {currentOutputMode && (
-                              <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa] uppercase">
-                                {currentOutputMode}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            disabled={compatibleSingleRules.length === 0}
-                            onClick={() => {
-                              const firstRule = compatibleSingleRules[0]?.name;
-                              if (!firstRule) return;
-                              setDraft({
-                                ...draft,
-                                rules: [
-                                  ...(draft.rules ?? []),
-                                  { rule: firstRule, enabled: true, params: {} },
-                                ],
-                              });
-                            }}
-                            className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/40 px-2 py-1 text-[11px] font-medium text-white hover:border-white hover:bg-white/10 disabled:opacity-40"
-                          >
-                            <Plus className="h-3 w-3" />
-                            {t("ui.modal.rules_add")}
-                          </button>
-                        </div>
-
-                        {(draft.rules ?? []).length === 0 ? (
-                          <p className="py-2 text-[11px] text-[#767676]">
-                            {t("ui.modal.rules_empty")}
-                          </p>
-                        ) : (
-                          <div className="space-y-3">
-                            {(draft.rules ?? []).map((binding, rIdx) => {
-                              const ruleMeta = meta?.single_rules.find(
-                                (r) => r.name === binding.rule,
-                              );
-                              const isIncompatible = Boolean(
-                                currentOutputMode &&
-                                  ruleMeta &&
-                                  !ruleMeta.supported_modes.includes(currentOutputMode),
-                              );
-                              // 下拉选项仅列出兼容当前推理模式的规则（若当前已绑定的旧规则不兼容则保留以供辨识与切换）
-                              const dropdownRules = isIncompatible && ruleMeta
+                      {(draft.rules ?? []).length === 0 ? (
+                        <p className="py-2 text-[11px] text-[#767676]">
+                          {t("ui.modal.rules_empty")}
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {(draft.rules ?? []).map((binding, rIdx) => {
+                            const ruleMeta = meta?.single_rules.find(
+                              (r) => r.name === binding.rule,
+                            );
+                            const isIncompatible = Boolean(
+                              currentOutputMode &&
+                                ruleMeta &&
+                                !ruleMeta.supported_modes.includes(currentOutputMode),
+                            );
+                            // 下拉选项仅列出兼容当前推理模式的规则（若当前已绑定的旧规则不兼容则保留以供辨识与切换）
+                            const dropdownRules =
+                              isIncompatible && ruleMeta
                                 ? [ruleMeta, ...compatibleSingleRules]
                                 : compatibleSingleRules;
-                              return (
-                                <div
-                                  key={rIdx}
-                                  className={clsx(
-                                    "space-y-2.5 rounded-[2px] border bg-[#1e2124] p-3",
-                                    isIncompatible
-                                      ? "border-[#ff4136]/70"
-                                      : "border-[#aaaaaa]/25",
-                                  )}
-                                >
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <select
-                                      value={binding.rule}
+                            return (
+                              <div
+                                key={rIdx}
+                                className={clsx(
+                                  "space-y-2.5 rounded-[2px] border bg-[#1e2124] p-3",
+                                  isIncompatible ? "border-[#ff4136]/70" : "border-[#aaaaaa]/25",
+                                )}
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <select
+                                    value={binding.rule}
+                                    onChange={(e) => {
+                                      const nextRules = [...(draft.rules ?? [])];
+                                      nextRules[rIdx] = {
+                                        ...binding,
+                                        rule: e.target.value,
+                                        params: {},
+                                      };
+                                      setDraft({ ...draft, rules: nextRules });
+                                    }}
+                                    className="min-w-[180px] flex-1 rounded-[3px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1 text-xs text-white outline-none focus:border-white"
+                                  >
+                                    {dropdownRules.map((rm) => (
+                                      <option key={rm.name} value={rm.name}>
+                                        {rm.label} ({rm.name})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[#aaaaaa]">
+                                    <input
+                                      type="checkbox"
+                                      checked={binding.enabled}
                                       onChange={(e) => {
                                         const nextRules = [...(draft.rules ?? [])];
                                         nextRules[rIdx] = {
                                           ...binding,
-                                          rule: e.target.value,
-                                          params: {},
+                                          enabled: e.target.checked,
                                         };
                                         setDraft({ ...draft, rules: nextRules });
                                       }}
-                                      className="min-w-[180px] flex-1 rounded-[3px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1 text-xs text-white outline-none focus:border-white"
-                                    >
-                                      {dropdownRules.map((rm) => (
-                                        <option key={rm.name} value={rm.name}>
-                                          {rm.label} ({rm.name})
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#aaaaaa]">
-                                      <input
-                                        type="checkbox"
-                                        checked={binding.enabled}
-                                        onChange={(e) => {
-                                          const nextRules = [...(draft.rules ?? [])];
-                                          nextRules[rIdx] = {
-                                            ...binding,
-                                            enabled: e.target.checked,
-                                          };
-                                          setDraft({ ...draft, rules: nextRules });
-                                        }}
-                                        className="h-3.5 w-3.5 accent-[#2b5945]"
-                                      />
-                                      {t("ui.modal.rules_enabled")}
-                                    </label>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const nextRules = (draft.rules ?? []).filter(
-                                          (_, idx) => idx !== rIdx,
-                                        );
-                                        setDraft({ ...draft, rules: nextRules });
-                                      }}
-                                      className="rounded-[3px] border border-[#ff4136]/40 px-2 py-0.5 text-[11px] text-[#ff4136] hover:bg-[#ff4136]/15"
-                                    >
-                                      {t("ui.modal.rules_remove")}
-                                    </button>
-                                  </div>
-                                  {isIncompatible && ruleMeta && currentOutputMode && (
-                                    <div className="rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
-                                      {t("ui.modal.rules_incompatible", {
-                                        mode: currentOutputMode,
-                                        supported: ruleMeta.supported_modes.join(" / "),
-                                      })}
-                                    </div>
-                                  )}
-                                  {ruleMeta?.description && (
-                                    <p className="text-[11px] text-[#767676]">
-                                      {ruleMeta.description}
-                                    </p>
-                                  )}
-                                  <DynamicParamsForm
-                                    schema={ruleMeta?.params_schema}
-                                    value={binding.params}
-                                    onChange={(nextParams) => {
-                                      const nextRules = [...(draft.rules ?? [])];
-                                      nextRules[rIdx] = { ...binding, params: nextParams };
+                                      className="h-3.5 w-3.5 accent-[#2b5945]"
+                                    />
+                                    {t("ui.modal.rules_enabled")}
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextRules = (draft.rules ?? []).filter(
+                                        (_, idx) => idx !== rIdx,
+                                      );
                                       setDraft({ ...draft, rules: nextRules });
                                     }}
-                                  />
+                                    className="rounded-[3px] border border-[#ff4136]/40 px-2 py-0.5 text-[11px] text-[#ff4136] hover:bg-[#ff4136]/15"
+                                  >
+                                    {t("ui.modal.rules_remove")}
+                                  </button>
                                 </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* 底部操作条 */}
-            <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
-              <div className="flex w-full items-center justify-between gap-3">
-                <div className="min-w-0 flex-1 text-xs">
-                  {feedback && (
-                    <span
-                      className={clsx(
-                        "truncate",
-                        feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                                {isIncompatible && ruleMeta && currentOutputMode && (
+                                  <div className="rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
+                                    {t("ui.modal.rules_incompatible", {
+                                      mode: currentOutputMode,
+                                      supported: ruleMeta.supported_modes.join(" / "),
+                                    })}
+                                  </div>
+                                )}
+                                {ruleMeta?.description && (
+                                  <p className="text-[11px] text-[#767676]">
+                                    {ruleMeta.description}
+                                  </p>
+                                )}
+                                <DynamicParamsForm
+                                  schema={ruleMeta?.params_schema}
+                                  value={binding.params}
+                                  onChange={(nextParams) => {
+                                    const nextRules = [...(draft.rules ?? [])];
+                                    nextRules[rIdx] = { ...binding, params: nextParams };
+                                    setDraft({ ...draft, rules: nextRules });
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
                       )}
-                    >
-                      {feedback.text}
-                    </span>
-                  )}
-                </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleDelete()}
-                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t("ui.modal.delete")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving || !draft.stream_id || !draft.rtsp_url}
-                    onClick={() => void handleSave()}
-                    className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
-                  >
-                    {saving ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
+          {/* 底部操作条 */}
+          <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
+            <div className="flex w-full items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 text-xs">
+                {feedback && (
+                  <span
+                    className={clsx(
+                      "truncate",
+                      feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
                     )}
-                    {pendingSaveCount > 1
-                      ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
-                      : isCreating
-                        ? t("ui.modal.save_create")
-                        : t("ui.modal.save_update")}
-                  </button>
-                </div>
+                  >
+                    {feedback.text}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleDelete()}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t("ui.modal.delete")}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || !draft.stream_id || !draft.rtsp_url}
+                  onClick={() => void handleSave()}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  {pendingSaveCount > 1
+                    ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
+                    : isCreating
+                      ? t("ui.modal.save_create")
+                      : t("ui.modal.save_update")}
+                </button>
               </div>
             </div>
           </div>
-
-          {/* 右侧实时检查器（占 34%）：WebRTC 实时预览小窗 + 管线实时指标 + 绑定服务直达 */}
-          <aside className="hidden min-h-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] xl:flex">
-            <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
-              <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
-                <Radio className="h-3 w-3" />
-                {t("ui.inspector.header")}
-              </div>
-              <div className="mt-0.5 text-xs font-semibold text-white">
-                {t("ui.inspector.camera_preview")}
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
-              {/* 实时画面小窗：已保存摄像头直接拉取 WebRTC 流，热更新后即时可见 */}
-              {isCreating ? (
-                <div className="flex aspect-video w-full items-center justify-center rounded-[2px] border border-dashed border-[#aaaaaa]/30 bg-[#1e2124]/60 p-4 text-center text-[11px] leading-relaxed text-[#767676]">
-                  {t("ui.inspector.preview_unsaved")}
-                </div>
-              ) : (
-                <StreamPlayer
-                  streamId={selectedId}
-                  compact
-                  className="aspect-video w-full shrink-0"
-                />
-              )}
-
-              {/* 管线实时指标卡 */}
-              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
-                <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
-                  {t("ui.inspector.pipeline_metrics")}
-                </div>
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#767676]">{t("ui.inspector.metric_state")}</span>
-                    <span
-                      className={clsx(
-                        "plt-mono font-medium",
-                        currentLiveSummary?.state === "RUNNING"
-                          ? "text-[#3d8b68]"
-                          : "text-[#d4a017]",
-                      )}
-                    >
-                      {currentLiveSummary?.state ?? (isCreating ? "DRAFT" : "STOPPED")}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#767676]">{t("ui.inspector.metric_fps")}</span>
-                    <span className="plt-mono text-white">
-                      {currentLiveSummary
-                        ? `${currentLiveSummary.out_fps.toFixed(1)} FPS · ${currentLiveSummary.avg_algo_ms.toFixed(0)}ms`
-                        : "--"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#767676]">{t("ui.inspector.metric_resolution")}</span>
-                    <span className="plt-mono text-white">
-                      {draft.width}×{draft.height}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#767676]">{t("ui.inspector.metric_rules")}</span>
-                    <span className="plt-mono text-white">{enabledRulesCount}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 绑定推理服务卡片（支持一键跳转到 /01 推理服务池） */}
-              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
-                    {t("ui.inspector.metric_service")}
-                  </span>
-                  {onJumpToService && draft.inference_service_id && (
-                    <button
-                      type="button"
-                      onClick={() => onJumpToService(draft.inference_service_id)}
-                      className="inline-flex items-center gap-0.5 text-[10px] text-[#9ad9bc] hover:text-white"
-                    >
-                      {t("ui.inspector.jump_service")}
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-                <div className="text-xs font-medium text-white">
-                  {currentService?.name ?? draft.inference_service_id}
-                </div>
-                <div className="plt-mono flex items-center gap-2 text-[10px] text-[#767676]">
-                  <span>{draft.inference_service_id}</span>
-                  {currentService?.output_mode && (
-                    <span className="rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
-                      {currentService.output_mode}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </aside>
         </div>
+
+        {/* 右侧实时检查器（占 34%）：WebRTC 实时预览小窗 + 管线实时指标 + 绑定服务直达 */}
+        <aside className="hidden min-h-0 flex-col border-l border-[#aaaaaa]/20 bg-[#141619] xl:flex">
+          <div className="border-b border-[#aaaaaa]/20 px-4 py-3">
+            <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[#3d8b68] uppercase">
+              <Radio className="h-3 w-3" />
+              {t("ui.inspector.header")}
+            </div>
+            <div className="mt-0.5 text-xs font-semibold text-white">
+              {t("ui.inspector.camera_preview")}
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+            {/* 实时画面小窗：已保存摄像头直接拉取 WebRTC 流，热更新后即时可见 */}
+            {isCreating ? (
+              <div className="flex aspect-video w-full items-center justify-center rounded-[2px] border border-dashed border-[#aaaaaa]/30 bg-[#1e2124]/60 p-4 text-center text-[11px] leading-relaxed text-[#767676]">
+                {t("ui.inspector.preview_unsaved")}
+              </div>
+            ) : (
+              <StreamPlayer
+                streamId={selectedId}
+                compact
+                className="aspect-video w-full shrink-0"
+              />
+            )}
+
+            {/* 管线实时指标卡 */}
+            <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+              <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                {t("ui.inspector.pipeline_metrics")}
+              </div>
+              <div className="space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#767676]">{t("ui.inspector.metric_state")}</span>
+                  <span
+                    className={clsx(
+                      "plt-mono font-medium",
+                      currentLiveSummary?.state === "RUNNING" ? "text-[#3d8b68]" : "text-[#d4a017]",
+                    )}
+                  >
+                    {currentLiveSummary?.state ?? (isCreating ? "DRAFT" : "STOPPED")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#767676]">{t("ui.inspector.metric_fps")}</span>
+                  <span className="plt-mono text-white">
+                    {currentLiveSummary
+                      ? `${currentLiveSummary.out_fps.toFixed(1)} FPS · ${currentLiveSummary.avg_algo_ms.toFixed(0)}ms`
+                      : "--"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#767676]">{t("ui.inspector.metric_resolution")}</span>
+                  <span className="plt-mono text-white">
+                    {draft.width}×{draft.height}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#767676]">{t("ui.inspector.metric_rules")}</span>
+                  <span className="plt-mono text-white">{enabledRulesCount}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* 绑定推理服务卡片（支持一键跳转到 /01 推理服务池） */}
+            <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+              <div className="flex items-center justify-between">
+                <span className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
+                  {t("ui.inspector.metric_service")}
+                </span>
+                {onJumpToService && draft.inference_service_id && (
+                  <button
+                    type="button"
+                    onClick={() => onJumpToService(draft.inference_service_id)}
+                    className="inline-flex items-center gap-0.5 text-[10px] text-[#9ad9bc] hover:text-white"
+                  >
+                    {t("ui.inspector.jump_service")}
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <div className="text-xs font-medium text-white">
+                {currentService?.name ?? draft.inference_service_id}
+              </div>
+              <div className="plt-mono flex items-center gap-2 text-[10px] text-[#767676]">
+                <span>{draft.inference_service_id}</span>
+                {currentService?.output_mode && (
+                  <span className="rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
+                    {currentService.output_mode}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
+    </div>
   );
 }

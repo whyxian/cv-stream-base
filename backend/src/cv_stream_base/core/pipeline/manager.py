@@ -151,13 +151,9 @@ class PipelineManager:
         # 1) 校验绑定的推理服务是否存在且处于可用态
         svc = self._service_registry.get_service(item.inference_service_id)
         if svc is None:
-            raise ValueError(
-                t("api.service.not_found", locale=locale, service_id=item.inference_service_id)
-            )
+            raise ValueError(t("api.service.not_found", locale=locale, service_id=item.inference_service_id))
         if item.enabled and not svc.enabled:
-            raise ValueError(
-                t("api.service.disabled", locale=locale, service_id=item.inference_service_id)
-            )
+            raise ValueError(t("api.service.disabled", locale=locale, service_id=item.inference_service_id))
         output_mode = self._service_registry.get_output_mode(item.inference_service_id)
 
         # 2) 校验单流后处理规则链中的每条规则、输出模式兼容性及其参数
@@ -166,11 +162,7 @@ class PipelineManager:
             rule_spec = self._single_rule_specs.get(binding.rule)
             if rule_spec is None:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=binding.rule))
-            if (
-                binding.enabled
-                and output_mode is not None
-                and output_mode not in rule_spec.supported_modes
-            ):
+            if binding.enabled and output_mode is not None and output_mode not in rule_spec.supported_modes:
                 raise ValueError(
                     t(
                         "api.rule.incompatible_mode",
@@ -238,9 +230,7 @@ class PipelineManager:
         with self._lock:
             # 1) 快照旧配置与运行态，供后续热启动或写库失败时回滚
             old_cfg = self._configs.get(item.stream_id)
-            was_running = (
-                item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
-            )
+            was_running = item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
 
             # 2) 还原未改动的脱敏密码（***），并对推理参数与规则链执行 Pydantic 强校验
             resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
@@ -276,7 +266,11 @@ class PipelineManager:
             self._log.biz_info(
                 message_key=msg_key,
                 message_params={"name": candidate.name, "stream_id": candidate.stream_id},
-                context={"stream_id": candidate.stream_id, "enabled": candidate.enabled, "rtsp_url": candidate.rtsp_url},
+                context={
+                    "stream_id": candidate.stream_id,
+                    "enabled": candidate.enabled,
+                    "rtsp_url": candidate.rtsp_url,
+                },
             )
             return self._serialize_summary(candidate.stream_id)
 
@@ -389,7 +383,7 @@ class PipelineManager:
         try:
             # 2) 打开容器定位首个视频轨，并实测解码 1 帧以验证可读性（顺便兜底补全宽高）
             container = av.open(rtsp_url, options=options, timeout=(timeout_sec, timeout_sec))
-            video_stream = next((s for s in container.streams if s.type == "video"), None)
+            video_stream = container.streams.video[0] if container.streams.video else None
             if video_stream is None:
                 return {"ok": False, "error": t("api.stream.no_video_track", locale=locale)}
 
@@ -399,8 +393,9 @@ class PipelineManager:
             codec = video_stream.codec_context.name if video_stream.codec_context else "unknown"
 
             for frame in container.decode(video_stream):
-                width = width or frame.width
-                height = height or frame.height
+                if isinstance(frame, av.VideoFrame):
+                    width = width or frame.width
+                    height = height or frame.height
                 break
 
             return {
@@ -421,16 +416,14 @@ class PipelineManager:
     def get_meta(self, *, locale: str | None = None) -> dict[str, Any]:
         """返回前端动态配置表单所需的元信息（协议驱动 Schema、已登记推理服务、单流/跨流规则 Schema）。"""
         drivers_meta = [
-            self._inference_specs[name].localize_meta(locale=locale)
-            for name in sorted(self._inference_specs.keys())
+            self._inference_specs[name].localize_meta(locale=locale) for name in sorted(self._inference_specs.keys())
         ]
         single_rules_meta = [
             self._single_rule_specs[name].localize_meta(locale=locale)
             for name in sorted(self._single_rule_specs.keys())
         ]
         multi_rules_meta = [
-            self._multi_rule_specs[name].localize_meta(locale=locale)
-            for name in sorted(self._multi_rule_specs.keys())
+            self._multi_rule_specs[name].localize_meta(locale=locale) for name in sorted(self._multi_rule_specs.keys())
         ]
 
         best_enc = detect_best_h264_encoder(self._settings.ffmpeg_bin)
@@ -439,9 +432,7 @@ class PipelineManager:
             "inference_services": self._service_registry.list_services(),
             "single_rules": single_rules_meta,
             "multi_rules": multi_rules_meta,
-            "active_multi_rules": (
-                self._rule_coordinator.list_rules() if self._rule_coordinator else []
-            ),
+            "active_multi_rules": (self._rule_coordinator.list_rules() if self._rule_coordinator else []),
             "recommended_encoder": best_enc,
             "encoders": ["auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"],
             "aspect_modes": [m.value for m in AspectMode],

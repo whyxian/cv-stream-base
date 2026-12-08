@@ -158,9 +158,7 @@ class VideoPublisher:
         self._rtsp_public_base = rtsp_public_base.rstrip("/")
         self._path = f"{path_prefix.strip('/')}/{stream_id}" if path_prefix else stream_id
         self._ffmpeg_bin = ffmpeg_bin
-        self._log: ScopedLogger | None = (
-            log_hub.get_logger("stream_push", stream_id=stream_id) if log_hub else None
-        )
+        self._log: ScopedLogger | None = log_hub.get_logger("stream_push", stream_id=stream_id) if log_hub else None
 
         # 可配置参数
         self._fps: float = 12.0
@@ -235,11 +233,7 @@ class VideoPublisher:
 
         self._ffmpeg_bin = resolved_ffmpeg
         self._stop_event.clear()
-        self._metrics.encoder = (
-            detect_best_h264_encoder(self._ffmpeg_bin)
-            if self._encoder == "auto"
-            else self._encoder
-        )
+        self._metrics.encoder = detect_best_h264_encoder(self._ffmpeg_bin) if self._encoder == "auto" else self._encoder
         worker = threading.Thread(
             target=self._push_loop,
             name=f"ffmpeg-push-{self.stream_id}",
@@ -428,8 +422,7 @@ class VideoPublisher:
                 while not self._stop_event.is_set():
                     if proc.poll() is not None:
                         raise RuntimeError(
-                            f"FFmpeg exited with code {proc.returncode}: "
-                            + " | ".join(list(self._stderr_tail)[-5:])
+                            f"FFmpeg exited with code {proc.returncode}: " + " | ".join(list(self._stderr_tail)[-5:])
                         )
 
                     # 3) 从单槽读取最新帧；尚未收到真实画面时按保活开关输出占位帧，无新帧时复用旧帧保活
@@ -493,9 +486,7 @@ class VideoPublisher:
         if self._log:
             self._log.breadcrumb("ffmpeg_crashed", restart_count=self._metrics.restart_count)
             dev_key = (
-                "log.dev.push_pipe_broken"
-                if code == ErrorCode.PUSH_PIPE_BROKEN
-                else "log.dev.push_process_crashed"
+                "log.dev.push_pipe_broken" if code == ErrorCode.PUSH_PIPE_BROKEN else "log.dev.push_process_crashed"
             )
             self._log.biz_error(
                 message_key="log.biz.push_restarting",

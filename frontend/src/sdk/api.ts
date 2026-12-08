@@ -6,8 +6,8 @@ import type {
   MultiStreamRuleConfig,
   RtspProbeResult,
   StreamItemConfig,
-  StreamsMeta,
   StreamSummary,
+  StreamsMeta,
 } from "../types";
 
 // 默认后端 API 基地址三级回退策略：
@@ -17,7 +17,9 @@ import type {
 export const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL !== undefined
     ? import.meta.env.VITE_API_BASE_URL
-    : typeof window !== "undefined" && window.location.protocol.startsWith("http") && !import.meta.env.DEV
+    : typeof window !== "undefined" &&
+        window.location.protocol.startsWith("http") &&
+        !import.meta.env.DEV
       ? ""
       : "http://127.0.0.1:8000";
 
@@ -105,14 +107,11 @@ export async function updateStreamConfig(
   streamId: string,
   config: StreamItemConfig,
 ): Promise<StreamSummary> {
-  const res = await fetch(
-    `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
-    {
-      method: "PUT",
-      headers: apiHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(config),
-    },
-  );
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`, {
+    method: "PUT",
+    headers: apiHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(config),
+  });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.update_stream_failed")));
   }
@@ -121,10 +120,10 @@ export async function updateStreamConfig(
 }
 
 export async function deleteStreamConfig(baseUrl: string, streamId: string): Promise<void> {
-  const res = await fetch(
-    `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
-    { method: "DELETE", headers: apiHeaders() },
-  );
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.delete_stream_failed")));
   }

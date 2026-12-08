@@ -69,9 +69,7 @@ def create_app(
             driver_factories=inferences,
             driver_specs=BUILTIN_INFERENCE_SPECS,
         )
-        db.seed_inference_services_if_empty(
-            cfg.inference_services or _builtin_default_services()
-        )
+        db.seed_inference_services_if_empty(cfg.inference_services or _builtin_default_services())
         service_registry.configure(db.list_inference_services())
 
         coordinator = RuleCoordinator(

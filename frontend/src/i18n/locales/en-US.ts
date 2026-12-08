@@ -11,7 +11,8 @@ export const enUS = {
   "ui.app.connected_ok": "Connected (v{version})",
   "ui.app.connect_failed": "Failed: {error}",
   "ui.app.server_popover_title": "Backend Server Endpoint",
-  "ui.app.server_popover_hint": "Leave empty in Docker/Web mode to use Nginx same-origin /api proxy, or enter http://IP:8000",
+  "ui.app.server_popover_hint":
+    "Leave empty in Docker/Web mode to use Nginx same-origin /api proxy, or enter http://IP:8000",
   "ui.app.refresh_streams": "Refresh stream list & live metrics now",
   "ui.app.same_origin_api": "same-origin /api",
   "ui.app.connection_error": "Backend connection error ({base}): {error}",
@@ -24,24 +25,29 @@ export const enUS = {
   "ui.nav.monitor_tag": "/ LIVE MONITOR",
   "ui.nav.services": "Inference Services",
   "ui.nav.services_tag": "/ INFERENCE SERVICES",
-  "ui.nav.services_desc": "Manage isolated algorithm nodes & shared connection pools; updates hot-swap with zero stream restart.",
+  "ui.nav.services_desc":
+    "Manage isolated algorithm nodes & shared connection pools; updates hot-swap with zero stream restart.",
   "ui.nav.cameras": "Cameras & Streams",
   "ui.nav.cameras_tag": "/ CAMERA INGEST",
-  "ui.nav.cameras_desc": "Configure RTSP ingest, reconnect backoff, FFmpeg publish, bound inference service, and single-stream rules.",
+  "ui.nav.cameras_desc":
+    "Configure RTSP ingest, reconnect backoff, FFmpeg publish, bound inference service, and single-stream rules.",
   "ui.nav.rules": "Multi-Cam Rules",
   "ui.nav.rules_tag": "/ MULTI-CAM RULES",
-  "ui.nav.rules_desc": "Orchestrate cross-camera co-alert policies with zero-restart hot reload of global RuleCoordinator.",
+  "ui.nav.rules_desc":
+    "Orchestrate cross-camera co-alert policies with zero-restart hot reload of global RuleCoordinator.",
   "ui.nav.bound_cams_badge": "{count} CAM",
 
   // --- ui.inspector: Right-hand Live Inspector ---
   "ui.inspector.header": "LIVE INSPECTOR",
   "ui.inspector.service_topology": "Node Topology & Compatibility",
-  "ui.inspector.service_hot_swap": "Zero-restart hot swap: endpoint, timeout, or driver updates take effect on the next frame without restarting cameras.",
+  "ui.inspector.service_hot_swap":
+    "Zero-restart hot swap: endpoint, timeout, or driver updates take effect on the next frame without restarting cameras.",
   "ui.inspector.bound_cameras": "Bound Cameras ({count})",
   "ui.inspector.no_bound_cameras": "No cameras currently bound. Safe to modify or delete.",
   "ui.inspector.compatible_rules": "Compatible Single Rules ({mode})",
   "ui.inspector.camera_preview": "Live Preview & Pipeline Telemetry",
-  "ui.inspector.preview_unsaved": "Save and start this stream to connect the live WebRTC preview here.",
+  "ui.inspector.preview_unsaved":
+    "Save and start this stream to connect the live WebRTC preview here.",
   "ui.inspector.pipeline_metrics": "Pipeline Telemetry",
   "ui.inspector.metric_state": "State",
   "ui.inspector.metric_fps": "Live FPS",
@@ -53,7 +59,8 @@ export const enUS = {
   "ui.inspector.multi_participants": "Participating Cameras ({count})",
   "ui.inspector.multi_need_two": "Select at least 2 cameras to form a cross-camera rule.",
   "ui.inspector.multi_summary": "Policy Summary",
-  "ui.inspector.multi_hot_reload": "Saving hot-reloads global RuleCoordinator with zero video stream interruption.",
+  "ui.inspector.multi_hot_reload":
+    "Saving hot-reloads global RuleCoordinator with zero video stream interruption.",
 
   // --- ui.wall: Live video wall ---
   "ui.wall.title": "Live Video Wall",
@@ -134,15 +141,18 @@ export const enUS = {
   "ui.modal.aspect_center_crop": "center_crop (Center crop)",
   "ui.modal.aspect_stretch": "stretch (Force stretch)",
   "ui.modal.enable_stream_title": "Enable Stream",
-  "ui.modal.enable_stream_desc": "When disabled, config is saved without consuming ingest/encode resources",
+  "ui.modal.enable_stream_desc":
+    "When disabled, config is saved without consuming ingest/encode resources",
   "ui.modal.infinite_retry_title": "Infinite Reconnect (Recommended)",
-  "ui.modal.infinite_retry_desc": "Keep retrying with exponential backoff until the industrial camera recovers",
+  "ui.modal.infinite_retry_desc":
+    "Keep retrying with exponential backoff until the industrial camera recovers",
   "ui.modal.max_retries_label": "Max Retries",
   "ui.modal.base_delay_label": "Initial Delay (sec)",
   "ui.modal.max_delay_label": "Max Delay (sec)",
   "ui.modal.backoff_factor_label": "Backoff Factor",
   "ui.modal.enable_publish_title": "Enable MediaMTX Live Publish",
-  "ui.modal.enable_publish_desc": "When disabled, runs inference and logs only without pushing live video",
+  "ui.modal.enable_publish_desc":
+    "When disabled, runs inference and logs only without pushing live video",
   "ui.modal.publish_fps_label": "Publish FPS",
   "ui.modal.publish_width_label": "Publish Width (even)",
   "ui.modal.publish_height_label": "Publish Height (even)",
@@ -152,13 +162,16 @@ export const enUS = {
   "ui.modal.encoder_recommended": "(Recommended: {encoder})",
   "ui.modal.encoder_auto": "auto (Auto-detect best encoder)",
   "ui.modal.inference_label": "Bound Inference Service",
-  "ui.modal.inference_service_hint": "To add A1/A2 service nodes or edit endpoints, switch to 'Inference Services' in the left rail",
-  "ui.modal.rules_section_title": "Single-Stream Post-Processing Rules (N-Frame Debounce / Cooldown)",
+  "ui.modal.inference_service_hint":
+    "To add A1/A2 service nodes or edit endpoints, switch to 'Inference Services' in the left rail",
+  "ui.modal.rules_section_title":
+    "Single-Stream Post-Processing Rules (N-Frame Debounce / Cooldown)",
   "ui.modal.rules_add": "Add Rule",
   "ui.modal.rules_empty": "No post-processing rules attached (runs inference & overlay only)",
   "ui.modal.rules_enabled": "Enabled",
   "ui.modal.rules_remove": "Remove",
-  "ui.modal.rules_incompatible": "Incompatible with current inference mode ({mode}): supports {supported} only — remove or switch inference client",
+  "ui.modal.rules_incompatible":
+    "Incompatible with current inference mode ({mode}): supports {supported} only — remove or switch inference client",
   "ui.modal.custom_params_json": "Custom Algorithm Parameters (JSON)",
   "ui.modal.invalid_json": "Invalid JSON format — check brackets and quotes",
   "ui.modal.delete": "Delete",
@@ -222,34 +235,44 @@ export const enUS = {
   "log.biz.rtsp_connected": "{name} connected, receiving video stream",
   "log.biz.rtsp_reconnected": "{name} reconnected and video recovered",
   "log.biz.rtsp_reconnecting": "{name} disconnected, retry #{attempt} in {delay}s",
-  "log.biz.rtsp_retry_exhausted": "{name} reconnect failed after max retries ({max_retries}), ingest stopped",
+  "log.biz.rtsp_retry_exhausted":
+    "{name} reconnect failed after max retries ({max_retries}), ingest stopped",
   "log.biz.push_ffmpeg_missing": "{name} publish failed: FFmpeg not found",
   "log.biz.push_restarting": "{name} publish interrupted, rebuilding channel in {delay}s",
-  "log.biz.pipeline_inference_missing": "{name} start failed: inference client '{inference}' not found",
+  "log.biz.pipeline_inference_missing":
+    "{name} start failed: inference client '{inference}' not found",
   "log.biz.pipeline_algo_error": "{name} inference/rule error, continuing with subsequent frames",
-  "log.biz.pipeline_heartbeat": "{name} healthy ({frames} frames in {window_sec}s, avg inference {avg_ms}ms)",
+  "log.biz.pipeline_heartbeat":
+    "{name} healthy ({frames} frames in {window_sec}s, avg inference {avg_ms}ms)",
   "log.biz.stream_created": "Created camera stream: {name} ({stream_id})",
   "log.biz.stream_updated": "Updated camera stream: {name} ({stream_id})",
   "log.biz.stream_deleted": "Deleted camera stream: {name} ({stream_id})",
   "log.biz.algo_helmet_missing": "Anomaly detected: No Helmet (confidence {confidence})",
   "log.biz.algo_surface_defect": "Surface defect detected (annotated by algorithm)",
-  "log.biz.rule_consecutive_alert": "Confirmed over {frames} frames: {label} (confidence {confidence})",
+  "log.biz.rule_consecutive_alert":
+    "Confirmed over {frames} frames: {label} (confidence {confidence})",
   "log.biz.rule_multi_cam_alert": "Cross-camera joint alert: simultaneous anomaly on {streams}",
   "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
-  "log.biz.services_updated": "Updated and hot-reloaded {count} inference services with zero stream downtime",
+  "log.biz.services_updated":
+    "Updated and hot-reloaded {count} inference services with zero stream downtime",
 
   // --- log.err: Shared error code troubleshooting hints ---
   "log.err.e_rtsp_001_hint": "Check camera power, Ethernet cable, RTSP URL, and credentials",
-  "log.err.e_rtsp_002_hint": "Network jitter or camera freeze detected; automatic reconnect is in progress",
-  "log.err.e_rtsp_003_hint": "Possible packet loss or codec change; ensure TCP transport is enabled",
+  "log.err.e_rtsp_002_hint":
+    "Network jitter or camera freeze detected; automatic reconnect is in progress",
+  "log.err.e_rtsp_003_hint":
+    "Possible packet loss or codec change; ensure TCP transport is enabled",
   "log.err.e_rtsp_004_hint": "Notify IT to inspect network/device and manually restart the stream",
   "log.err.e_algo_001_hint": "Check algorithm server load and LAN latency",
-  "log.err.e_algo_002_hint": "Notify IT to check the algorithm service process and HTTP status code",
-  "log.err.e_algo_003_hint": "Contact R&D to verify response JSON fields or returned image encoding",
+  "log.err.e_algo_002_hint":
+    "Notify IT to check the algorithm service process and HTTP status code",
+  "log.err.e_algo_003_hint":
+    "Contact R&D to verify response JSON fields or returned image encoding",
   "log.err.e_algo_004_hint": "Contact IT to inspect the AI incident snapshot for this error code",
   "log.err.e_push_001_hint": "Confirm FFmpeg is installed in the runtime environment and on PATH",
   "log.err.e_push_002_hint": "Check MediaMTX service health; publisher is restarting automatically",
-  "log.err.e_push_003_hint": "Media gateway connection dropped; rebuilding publish channel automatically",
+  "log.err.e_push_003_hint":
+    "Media gateway connection dropped; rebuilding publish channel automatically",
   "log.err.e_pipe_001_hint": "Verify stream configuration parameters and algorithm adapter name",
   "log.err.e_sys_001_hint": "Report the error code to IT and inspect the AI diagnostic snapshot",
 } as const satisfies Record<MessageKey, string>;

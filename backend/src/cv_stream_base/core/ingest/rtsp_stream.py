@@ -6,6 +6,7 @@ import time
 from typing import Any, Literal
 
 import av
+import av.error
 
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest.models import AspectMode, FramePacket, IngestMetrics, StreamState
@@ -167,8 +168,7 @@ class RtspStream:
             # 2) 严格新帧模式：在条件变量上等待更高 frame_id 的新帧或停止信号，避免重复推理
             def _has_new() -> bool:
                 return (
-                    self._latest_packet is not None
-                    and self._latest_packet.frame_id > self._last_consumed_id
+                    self._latest_packet is not None and self._latest_packet.frame_id > self._last_consumed_id
                 ) or self._stop_event.is_set()
 
             if not _has_new():
@@ -225,9 +225,7 @@ class RtspStream:
 
         # 1) 外层重连循环：维护 CONNECTING / RECONNECTING 状态并按指数退避恢复断连
         while not self._stop_event.is_set():
-            self._metrics.state = (
-                StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
-            )
+            self._metrics.state = StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
             if self._log:
                 self._log.breadcrumb("connecting", attempt=attempt, url=self.rtsp_url)
                 self._log.dev_info(
@@ -245,10 +243,7 @@ class RtspStream:
                     options=self._build_av_options(),
                     timeout=(self._read_timeout_sec, self._read_timeout_sec),
                 )
-                video_stream = next(
-                    (s for s in container.streams if s.type == "video"),
-                    None,
-                )
+                video_stream = container.streams.video[0] if container.streams.video else None
                 if video_stream is None:
                     raise RuntimeError("No video stream found in container")
 
@@ -303,6 +298,8 @@ class RtspStream:
                         continue
 
                     # 5) 命中窗口后执行 BGR 转换与分辨率变换，写入单槽缓冲唤醒下游消费端
+                    if not isinstance(frame, av.VideoFrame):
+                        continue
                     bgr = frame.to_ndarray(format="bgr24")
                     orig_h, orig_w = bgr.shape[:2]
                     processed = transform_frame(
@@ -393,10 +390,7 @@ class RtspStream:
     def _publish_slot(self, packet: FramePacket) -> None:
         """单槽位覆盖写入（丢旧保新）：若上一帧未被消费则计入丢帧，随后唤醒所有等待方。"""
         with self._slot_cond:
-            if (
-                self._latest_packet is not None
-                and self._latest_packet.frame_id > self._last_consumed_id
-            ):
+            if self._latest_packet is not None and self._latest_packet.frame_id > self._last_consumed_id:
                 self._metrics.dropped_frames += 1
             self._latest_packet = packet
             self._slot_cond.notify_all()

@@ -324,9 +324,7 @@ class LogHub:
         lvl_num = _LEVEL_MAP.get(lvl_name, logging.INFO)
         need_dev = self.config.dev.enabled and lvl_num >= self._dev_min_level
         should_write_ai = self.config.ai.enabled and (
-            write_ai
-            if write_ai is not None
-            else (lvl_num >= logging.WARNING or exc is not None)
+            write_ai if write_ai is not None else (lvl_num >= logging.WARNING or exc is not None)
         )
         if not need_dev and not should_write_ai:
             return
@@ -609,17 +607,9 @@ class LogHub:
         }.get(entry.level)
         level_label = t(level_key) if level_key else entry.level
         stream_tag = f"[{entry.stream_name or entry.stream_id}] " if entry.stream_id else ""
-        code_tag = (
-            t("log.fmt.error_code_suffix", code=entry.error_code)
-            if entry.error_code
-            else ""
-        )
+        code_tag = t("log.fmt.error_code_suffix", code=entry.error_code) if entry.error_code else ""
         hint_tag = t("log.fmt.hint_suffix", hint=entry.hint) if entry.hint else ""
-        repeat_tag = (
-            t("log.fmt.repeat_suffix", count=entry.repeat_count)
-            if entry.repeat_count > 1
-            else ""
-        )
+        repeat_tag = t("log.fmt.repeat_suffix", count=entry.repeat_count) if entry.repeat_count > 1 else ""
         line = f"[{entry.ts}] [{level_label}] {stream_tag}{entry.message}{code_tag}{repeat_tag}{hint_tag}\n"
 
         biz_fh = self._get_daily_handle(self.biz_dir / f"{today}.log", today)
@@ -683,9 +673,7 @@ class LogHub:
             if not path.is_file():
                 continue
             # 跳过正在活跃写入的当前开发日志文件（无轮转后缀）
-            if path.name in ("app.log", "error.log") or (
-                path.parent.name == "modules" and path.suffix == ".log"
-            ):
+            if path.name in ("app.log", "error.log") or (path.parent.name == "modules" and path.suffix == ".log"):
                 continue
             try:
                 # 优先按文件名前缀 YYYY-MM-DD 判断是否过期

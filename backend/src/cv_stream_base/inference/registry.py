@@ -73,19 +73,13 @@ class InferenceServiceRegistry:
         normalized: list[InferenceServiceConfig] = []
         for cfg in configs:
             if not cfg.service_id or cfg.service_id in seen_ids:
-                raise ValueError(
-                    t("api.service.duplicate_id", locale=locale, service_id=cfg.service_id)
-                )
+                raise ValueError(t("api.service.duplicate_id", locale=locale, service_id=cfg.service_id))
             seen_ids.add(cfg.service_id)
             if cfg.driver not in self._factories:
-                raise ValueError(
-                    t("api.service.driver_not_found", locale=locale, driver=cfg.driver)
-                )
+                raise ValueError(t("api.service.driver_not_found", locale=locale, driver=cfg.driver))
             spec = self._specs.get(cfg.driver)
             validated_params = (
-                spec.params_model.model_validate(cfg.params).model_dump()
-                if spec is not None
-                else dict(cfg.params)
+                spec.params_model.model_validate(cfg.params).model_dump() if spec is not None else dict(cfg.params)
             )
             normalized.append(cfg.model_copy(update={"params": validated_params}))
         return normalized

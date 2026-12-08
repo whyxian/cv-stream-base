@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
 import {
   Check,
   Copy,
@@ -11,13 +11,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import clsx from "clsx";
-import { useI18n, type MessageKey } from "../i18n";
-import {
-  buildBizLogDownloadUrl,
-  fetchBizLogDates,
-  fetchBizLogHistory,
-} from "../sdk/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { type MessageKey, useI18n } from "../i18n";
+import { buildBizLogDownloadUrl, fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
 import { useBizLogStore } from "../stores/useBizLogStore";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { BizLogEntry, BizLogLevel } from "../types";
@@ -462,7 +458,9 @@ export function BizLogPanel({
 
             <div className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs">
               {historyLoading ? (
-                <div className="py-12 text-center text-[#aaaaaa]">{t("ui.logs.loading_history")}</div>
+                <div className="py-12 text-center text-[#aaaaaa]">
+                  {t("ui.logs.loading_history")}
+                </div>
               ) : historyEntries.length === 0 ? (
                 <div className="py-12 text-center text-[#767676]">{t("ui.logs.empty_history")}</div>
               ) : (
@@ -470,10 +468,7 @@ export function BizLogPanel({
                   const style = LEVEL_STYLES[entry.level];
                   const localized = formatBizLog(entry);
                   return (
-                    <div
-                      key={entry.id}
-                      className={clsx("border-l-2 px-4 py-2.5", style.border)}
-                    >
+                    <div key={entry.id} className={clsx("border-l-2 px-4 py-2.5", style.border)}>
                       <div className="flex items-center gap-2">
                         <span className="plt-mono text-[11px] text-[#767676]">{entry.ts}</span>
                         <span className={clsx("text-[10px] font-medium", style.text)}>

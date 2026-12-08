@@ -147,11 +147,7 @@ class RuleCoordinator:
             summary = (
                 entry.message
                 if entry is not None
-                else (
-                    t(alert.message_key, **alert.message_params)
-                    if alert.message_key
-                    else alert.message
-                )
+                else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
             )
             self._db.insert_event(
                 stream_id=snapshot.stream_id,

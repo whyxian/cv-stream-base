@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { WhepSession, type PlayerStatus } from "./whepClient";
+import { type PlayerStatus, WhepSession } from "./whepClient";
 
 export type { PlayerStatus };
 
@@ -98,7 +98,7 @@ export function useWhepPlayer(
     const scheduleRetry = () => {
       if (cancelled || retryTimerRef.current !== null) return;
       attempt += 1;
-      const delayMs = Math.min(15000, 1000 * Math.pow(1.6, attempt - 1));
+      const delayMs = Math.min(15000, 1000 * 1.6 ** (attempt - 1));
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null;
         void connect();

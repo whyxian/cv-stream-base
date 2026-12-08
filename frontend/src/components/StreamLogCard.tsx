@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { PanelBottomClose, PanelBottomOpen } from "lucide-react";
 import clsx from "clsx";
+import { PanelBottomClose, PanelBottomOpen } from "lucide-react";
+import { useState } from "react";
 import { useI18n } from "../i18n";
 import { BizLogPanel } from "./BizLogPanel";
 import { StreamPlayer } from "./StreamPlayer";

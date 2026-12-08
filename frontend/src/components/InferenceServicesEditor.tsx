@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { ArrowUpRight, CheckCircle2, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
+import { ArrowUpRight, CheckCircle2, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { fetchInferenceServices, saveInferenceServices } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
@@ -49,7 +49,7 @@ export function InferenceServicesEditor({
         const targetIdx = initialServiceId
           ? items.findIndex((s) => s.service_id === initialServiceId)
           : -1;
-        setSelectedIdx(targetIdx >= 0 ? targetIdx : 0);
+        setSelectedIdx(Math.max(0, targetIdx));
         setDirty(false);
       } catch (err) {
         setFeedback({
@@ -79,9 +79,7 @@ export function InferenceServicesEditor({
   const handleAdd = () => {
     const nextIdx = services.length + 1;
     const defaultDriver =
-      driverMetas.find((d) => d.name === "http_json")?.name ??
-      driverMetas[0]?.name ??
-      "http_json";
+      driverMetas.find((d) => d.name === "http_json")?.name ?? driverMetas[0]?.name ?? "http_json";
     const driverMeta = driverMetas.find((d) => d.name === defaultDriver);
     const created: InferenceServiceConfig = {
       service_id: `svc_algo_${String(nextIdx).padStart(2, "0")}`,
@@ -290,9 +288,7 @@ export function InferenceServicesEditor({
                 <input
                   type="checkbox"
                   checked={currentService.enabled}
-                  onChange={(e) =>
-                    updateCurrent({ ...currentService, enabled: e.target.checked })
-                  }
+                  onChange={(e) => updateCurrent({ ...currentService, enabled: e.target.checked })}
                   className="h-4 w-4 accent-[#2b5945]"
                 />
               </label>

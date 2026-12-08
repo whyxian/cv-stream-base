@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
 import clsx from "clsx";
+import { AlertTriangle, ArrowUpRight, Loader2, Plus, Radio, Save, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { fetchMultiStreamRules, saveMultiStreamRules } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
@@ -275,7 +275,9 @@ export function MultiRulesEditor({ multiRuleMetas, onJumpToCamera }: MultiRulesE
               <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                 <div>
                   <div className="font-medium text-white">{t("ui.modal.multi_enable_title")}</div>
-                  <div className="text-[11px] text-[#767676]">{t("ui.modal.multi_enable_desc")}</div>
+                  <div className="text-[11px] text-[#767676]">
+                    {t("ui.modal.multi_enable_desc")}
+                  </div>
                 </div>
                 <input
                   type="checkbox"

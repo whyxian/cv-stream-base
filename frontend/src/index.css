@@ -19,7 +19,8 @@
 
 @layer base {
   body {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    font-family:
+      "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei", sans-serif;
     background-color: var(--plt-floor);
     color: var(--plt-ink-on-dark);
@@ -34,5 +35,7 @@
 /* 等宽遥测数字（开启斜杠零 zero 与等宽数字 tnum，呼应 Palantir 遥测排版规范） */
 .plt-mono {
   font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-  font-feature-settings: "zero" 1, "tnum" 1;
+  font-feature-settings:
+    "zero" 1,
+    "tnum" 1;
 }

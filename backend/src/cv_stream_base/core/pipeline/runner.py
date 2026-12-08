@@ -182,9 +182,7 @@ class StreamPipeline:
                 self._processed_frames += 1
                 frames_since_heartbeat += 1
                 self._avg_algo_ms = (
-                    elapsed_ms
-                    if self._avg_algo_ms == 0.0
-                    else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
+                    elapsed_ms if self._avg_algo_ms == 0.0 else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
                 )
 
                 # 3) 构建单帧推理快照：依次执行本路单流后处理规则链，并同步上报跨摄像头协调器
@@ -237,11 +235,7 @@ class StreamPipeline:
                         summary = (
                             entry.message
                             if entry is not None
-                            else (
-                                t(alert.message_key, **alert.message_params)
-                                if alert.message_key
-                                else alert.message
-                            )
+                            else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
                         )
                         self._db.insert_event(
                             stream_id=self.stream_id,

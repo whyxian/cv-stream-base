@@ -9,7 +9,8 @@ export const zhCN = {
   "ui.app.connected_ok": "连接成功（v{version}）",
   "ui.app.connect_failed": "连接失败：{error}",
   "ui.app.server_popover_title": "后端服务地址",
-  "ui.app.server_popover_hint": "Docker/Web 模式默认留空走 Nginx 同源反代 /api；跨机调试可填 http://IP:8000",
+  "ui.app.server_popover_hint":
+    "Docker/Web 模式默认留空走 Nginx 同源反代 /api；跨机调试可填 http://IP:8000",
   "ui.app.refresh_streams": "立即刷新视频流列表与帧率状态",
   "ui.app.same_origin_api": "同源 /api",
   "ui.app.connection_error": "后端服务连接异常（{base}）：{error}",
@@ -22,19 +23,22 @@ export const zhCN = {
   "ui.nav.monitor_tag": "/ LIVE MONITOR",
   "ui.nav.services": "推理服务池",
   "ui.nav.services_tag": "/ INFERENCE SERVICES",
-  "ui.nav.services_desc": "管理独立算法节点与共享连接池；修改端点或参数后零断流热切换，无需重启摄像头。",
+  "ui.nav.services_desc":
+    "管理独立算法节点与共享连接池；修改端点或参数后零断流热切换，无需重启摄像头。",
   "ui.nav.cameras": "摄像头接入",
   "ui.nav.cameras_tag": "/ CAMERA INGEST",
   "ui.nav.cameras_desc": "配置 RTSP 拉流、断连重试、推流编码、绑定的推理服务与单流后处理规则链。",
   "ui.nav.rules": "跨摄像头联动",
   "ui.nav.rules_tag": "/ MULTI-CAM RULES",
-  "ui.nav.rules_desc": "编排跨多路摄像头的联合研判规则，保存后热重载全局 RuleCoordinator（零视频中断）。",
+  "ui.nav.rules_desc":
+    "编排跨多路摄像头的联合研判规则，保存后热重载全局 RuleCoordinator（零视频中断）。",
   "ui.nav.bound_cams_badge": "{count} 路绑定",
 
   // --- ui.inspector: 右侧实时上下文检查器 ---
   "ui.inspector.header": "LIVE INSPECTOR",
   "ui.inspector.service_topology": "节点拓扑与规则兼容",
-  "ui.inspector.service_hot_swap": "零重启热切换：修改端点、超时或驱动参数保存后，所有绑定摄像头将在下一帧无感生效。",
+  "ui.inspector.service_hot_swap":
+    "零重启热切换：修改端点、超时或驱动参数保存后，所有绑定摄像头将在下一帧无感生效。",
   "ui.inspector.bound_cameras": "已绑定摄像头（{count}）",
   "ui.inspector.no_bound_cameras": "暂无摄像头绑定此推理服务，可安全编辑或删除。",
   "ui.inspector.compatible_rules": "兼容单流规则（{mode} 模式）",
@@ -51,7 +55,8 @@ export const zhCN = {
   "ui.inspector.multi_participants": "参与联动摄像头（{count}）",
   "ui.inspector.multi_need_two": "至少勾选 2 路摄像头才能形成跨摄像头联动判定。",
   "ui.inspector.multi_summary": "触发策略摘要",
-  "ui.inspector.multi_hot_reload": "保存后仅热重载全局 RuleCoordinator，不会中断任何一路视频拉流与推流。",
+  "ui.inspector.multi_hot_reload":
+    "保存后仅热重载全局 RuleCoordinator，不会中断任何一路视频拉流与推流。",
 
   // --- ui.wall: 实时视频墙 ---
   "ui.wall.title": "实时视频墙",
@@ -150,13 +155,15 @@ export const zhCN = {
   "ui.modal.encoder_recommended": "（探测推荐：{encoder}）",
   "ui.modal.encoder_auto": "auto（自动探测最优编码器）",
   "ui.modal.inference_label": "绑定推理服务实例",
-  "ui.modal.inference_service_hint": "如需新增 A1 / A2 节点或修改接口地址，请切换到左侧导航栏「推理服务池」统一管理",
+  "ui.modal.inference_service_hint":
+    "如需新增 A1 / A2 节点或修改接口地址，请切换到左侧导航栏「推理服务池」统一管理",
   "ui.modal.rules_section_title": "单流后处理规则链（连续 N 帧防抖 / 告警冷却）",
   "ui.modal.rules_add": "添加规则",
   "ui.modal.rules_empty": "暂未挂载后处理规则（仅执行推理画框，不触发规则告警）",
   "ui.modal.rules_enabled": "启用",
   "ui.modal.rules_remove": "移除",
-  "ui.modal.rules_incompatible": "不兼容当前推理模式（{mode}）：该规则仅支持 {supported} 模式，请移除或切换推理客户端",
+  "ui.modal.rules_incompatible":
+    "不兼容当前推理模式（{mode}）：该规则仅支持 {supported} 模式，请移除或切换推理客户端",
   "ui.modal.custom_params_json": "自定义算法参数（JSON）",
   "ui.modal.invalid_json": "JSON 格式无效，请检查括号与引号",
   "ui.modal.delete": "删除",
@@ -220,12 +227,14 @@ export const zhCN = {
   "log.biz.rtsp_connected": "{name} 摄像头连接成功，开始接收视频流",
   "log.biz.rtsp_reconnected": "{name} 摄像头已重新连接并恢复画面",
   "log.biz.rtsp_reconnecting": "{name} 摄像头连接中断，{delay} 秒后进行第 {attempt} 次重连",
-  "log.biz.rtsp_retry_exhausted": "{name} 摄像头重连失败且已达最大次数（{max_retries}次），已停止拉流",
+  "log.biz.rtsp_retry_exhausted":
+    "{name} 摄像头重连失败且已达最大次数（{max_retries}次），已停止拉流",
   "log.biz.push_ffmpeg_missing": "{name} 推流启动失败：未检测到 FFmpeg",
   "log.biz.push_restarting": "{name} 视频推流中断，{delay}秒后自动重建通道",
   "log.biz.pipeline_inference_missing": "{name} 启动失败：未找到推理客户端 {inference}",
   "log.biz.pipeline_algo_error": "{name} 推理或规则处理异常，正在继续处理后续画面",
-  "log.biz.pipeline_heartbeat": "{name} 运行正常（近 {window_sec} 秒处理 {frames} 帧，平均算法耗时 {avg_ms}ms）",
+  "log.biz.pipeline_heartbeat":
+    "{name} 运行正常（近 {window_sec} 秒处理 {frames} 帧，平均算法耗时 {avg_ms}ms）",
   "log.biz.stream_created": "已新增摄像头配置：{name}（{stream_id}）",
   "log.biz.stream_updated": "已更新摄像头配置：{name}（{stream_id}）",
   "log.biz.stream_deleted": "已删除摄像头配置：{name}（{stream_id}）",

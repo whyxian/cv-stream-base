@@ -34,15 +34,12 @@ def test_catalog_keys_and_placeholders_are_in_sync() -> None:
     for locale in SUPPORTED_LOCALES:
         locale_keys = set(CATALOGS[locale].keys())
         assert locale_keys == base_keys, (
-            f"Locale {locale} key mismatch: "
-            f"missing={base_keys - locale_keys}, extra={locale_keys - base_keys}"
+            f"Locale {locale} key mismatch: missing={base_keys - locale_keys}, extra={locale_keys - base_keys}"
         )
         for key in base_keys:
             base_ph = set(_PLACEHOLDER_RE.findall(CATALOGS["zh-CN"][key]))
             cur_ph = set(_PLACEHOLDER_RE.findall(CATALOGS[locale][key]))
-            assert cur_ph == base_ph, (
-                f"Placeholder mismatch for {key} in {locale}: expected {base_ph}, got {cur_ph}"
-            )
+            assert cur_ph == base_ph, f"Placeholder mismatch for {key} in {locale}: expected {base_ph}, got {cur_ph}"
 
 
 def test_error_codes_have_localized_summary_and_hint() -> None:

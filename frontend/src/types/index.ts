@@ -1,11 +1,5 @@
 /** 视频流生命周期状态（与后端 Pipeline 状态机保持一致） */
-export type StreamState =
-  | "IDLE"
-  | "CONNECTING"
-  | "RUNNING"
-  | "RECONNECTING"
-  | "ERROR"
-  | "STOPPED";
+export type StreamState = "IDLE" | "CONNECTING" | "RUNNING" | "RECONNECTING" | "ERROR" | "STOPPED";
 
 /** 后端 MediaMTX 暴露的多协议播放地址集合（前端默认优先使用 webrtc_whep） */
 export interface PlayUrls {

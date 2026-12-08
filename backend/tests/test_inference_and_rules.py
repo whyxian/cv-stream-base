@@ -97,12 +97,8 @@ def test_rule_coordinator_cross_camera_sync_and_event_persistence(tmp_path: Path
         ]
     )
 
-    alert_res = AlgoResult(
-        detections=[Detection(bbox=(10, 10, 80, 80), label="No Helmet", score=0.95, is_alert=True)]
-    )
-    ok_res = AlgoResult(
-        detections=[Detection(bbox=(10, 10, 80, 80), label="Normal", score=0.92, is_alert=False)]
-    )
+    alert_res = AlgoResult(detections=[Detection(bbox=(10, 10, 80, 80), label="No Helmet", score=0.95, is_alert=True)])
+    ok_res = AlgoResult(detections=[Detection(bbox=(10, 10, 80, 80), label="Normal", score=0.92, is_alert=False)])
 
     # 1) 仅 cam_01 异常，cam_02 尚未上报 -> 不触发
     assert (
@@ -114,9 +110,7 @@ def test_rule_coordinator_cross_camera_sync_and_event_persistence(tmp_path: Path
 
     # 2) cam_02 正常 -> 不触发
     assert (
-        coordinator.publish(
-            FrameInferenceSnapshot("cam_02", "2号工位", 1, mono_ts=10.5, wall_ts=100.5, result=ok_res)
-        )
+        coordinator.publish(FrameInferenceSnapshot("cam_02", "2号工位", 1, mono_ts=10.5, wall_ts=100.5, result=ok_res))
         == []
     )
 

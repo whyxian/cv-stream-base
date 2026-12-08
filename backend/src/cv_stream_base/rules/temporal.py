@@ -50,10 +50,7 @@ class SlidingWindowCounter:
             return False
 
         # 2) 判断是否达到连续帧阈值或滑窗占比阈值
-        triggered = (
-            self._consecutive_hits >= self._min_consecutive
-            or self.window_hits >= self._min_hits_in_window
-        )
+        triggered = self._consecutive_hits >= self._min_consecutive or self.window_hits >= self._min_hits_in_window
         if not triggered:
             return False
 

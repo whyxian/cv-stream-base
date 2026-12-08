@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { create } from "zustand";
 import type { BizLogEntry } from "../types";
 import { enUS } from "./locales/en-US";
-import { zhCN, type MessageKey } from "./locales/zh-CN";
+import { type MessageKey, zhCN } from "./locales/zh-CN";
 
 export type Locale = "zh-CN" | "en-US";
 export type { MessageKey };
@@ -68,10 +68,7 @@ export function getCurrentLocale(): Locale {
   return useLocaleStore.getState().locale;
 }
 
-function interpolate(
-  template: string,
-  params?: Record<string, unknown>,
-): string {
+function interpolate(template: string, params?: Record<string, unknown>): string {
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (match, key: string) => {
     const val = params[key];
@@ -80,11 +77,7 @@ function interpolate(
 }
 
 /** 前端核心翻译函数：TS 编译期校验 key 合法性，支持 {param} 命名占位符插值。 */
-export function t(
-  key: MessageKey,
-  params?: Record<string, unknown>,
-  locale?: Locale,
-): string {
+export function t(key: MessageKey, params?: Record<string, unknown>, locale?: Locale): string {
   const active = locale ?? getCurrentLocale();
   const template = CATALOGS[active][key] ?? CATALOGS["zh-CN"][key] ?? key;
   return interpolate(template, params);
@@ -129,10 +122,7 @@ export function useI18n() {
     [locale],
   );
 
-  const localizeBizLog = useCallback(
-    (entry: BizLogEntry) => formatBizLog(entry, locale),
-    [locale],
-  );
+  const localizeBizLog = useCallback((entry: BizLogEntry) => formatBizLog(entry, locale), [locale]);
 
   return {
     locale,
