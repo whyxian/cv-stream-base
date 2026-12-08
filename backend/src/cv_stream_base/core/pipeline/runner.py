@@ -4,15 +4,21 @@ import contextlib
 import threading
 import time
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cv_stream_base.config import MediaMtxConfig, StreamItemConfig
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import RtspStream
 from cv_stream_base.core.logging import ErrorCode, LogHub
-from cv_stream_base.core.pipeline.models import AlgorithmAdapter
+from cv_stream_base.core.pipeline.models import AlgoAlert, AlgorithmAdapter
 from cv_stream_base.core.pipeline.renderer import FrameRenderer
 from cv_stream_base.core.publish import VideoPublisher
+from cv_stream_base.rules.models import FrameInferenceSnapshot
+
+if TYPE_CHECKING:
+    from cv_stream_base.core.storage import AppDatabase
+    from cv_stream_base.rules.base import StreamRule
+    from cv_stream_base.rules.coordinator import RuleCoordinator
 
 
 class StreamPipeline:
@@ -25,16 +31,22 @@ class StreamPipeline:
         self,
         config: StreamItemConfig,
         *,
-        adapter: AlgorithmAdapter,
+        inference_client: AlgorithmAdapter,
         mediamtx: MediaMtxConfig,
         ffmpeg_bin: str,
         log_hub: LogHub,
+        rules: list[StreamRule] | None = None,
+        rule_coordinator: RuleCoordinator | None = None,
+        db: AppDatabase | None = None,
         heartbeat_interval_sec: float = 30.0,
     ) -> None:
         self.config = config
         self.stream_id = config.stream_id
         self.name = config.name
-        self._adapter = adapter
+        self._inference_client = inference_client
+        self._rules: list[StreamRule] = list(rules or [])
+        self._rule_coordinator = rule_coordinator
+        self._db = db
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
         self._renderer = FrameRenderer(show_hud=True)
@@ -106,7 +118,7 @@ class StreamPipeline:
             daemon=True,
         )
         self._thread.start()
-        self._log.breadcrumb("pipeline_started", adapter=self.config.adapter)
+        self._log.breadcrumb("pipeline_started", inference=self.config.inference)
 
     def stop(self) -> None:
         # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
@@ -118,7 +130,12 @@ class StreamPipeline:
         if self.publisher:
             self.publisher.stop()
         with contextlib.suppress(Exception):
-            self._adapter.close()
+            self._inference_client.close()
+        for rule in self._rules:
+            with contextlib.suppress(Exception):
+                rule.reset()
+        if self._rule_coordinator is not None:
+            self._rule_coordinator.remove_stream(self.stream_id)
         self._log_hub.unregister_stream(self.stream_id)
         self._log.breadcrumb("pipeline_stopped")
 
@@ -132,7 +149,7 @@ class StreamPipeline:
         return {
             "stream_id": self.stream_id,
             "name": self.name,
-            "adapter": self.config.adapter,
+            "inference": self.config.inference,
             "running": self.is_running(),
             "processed_frames": self._processed_frames,
             "algo_errors": self._algo_errors,
@@ -155,7 +172,8 @@ class StreamPipeline:
             trace_id = uuid.uuid4().hex[:10]
             t0 = time.perf_counter()
             try:
-                result = self._adapter.process(packet)
+                # 2) 调用无状态推理客户端获取单帧原始检测框或标注图
+                result = self._inference_client.process(packet)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 if result.inference_ms <= 0:
                     result.inference_ms = elapsed_ms
@@ -168,10 +186,27 @@ class StreamPipeline:
                     else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
                 )
 
-                # 3) 将算法产出的业务告警按级别路由至现场操作员日志框（支持结构化 message_key 与裸文本兼容）
-                for alert in result.alerts:
+                # 3) 构建单帧推理快照：依次执行本路单流后处理规则链，并同步上报跨摄像头协调器
+                snapshot = FrameInferenceSnapshot(
+                    stream_id=self.stream_id,
+                    stream_name=self.name,
+                    frame_id=packet.frame_id,
+                    mono_ts=time.monotonic(),
+                    wall_ts=time.time(),
+                    result=result,
+                )
+                all_alerts: list[AlgoAlert] = list(result.alerts)
+                for rule in self._rules:
+                    all_alerts.extend(rule.evaluate(snapshot))
+
+                if self._rule_coordinator is not None:
+                    self._rule_coordinator.publish(snapshot)
+
+                # 4) 将告警按级别路由至现场操作员日志框，并同步归档 WARNING/ERROR 事件到 SQLite
+                for alert in all_alerts:
+                    entry = None
                     if alert.level == "ERROR":
-                        self._log.biz_error(
+                        entry = self._log.biz_error(
                             alert.message,
                             message_key=alert.message_key,
                             message_params=alert.message_params,
@@ -180,7 +215,7 @@ class StreamPipeline:
                             trace_id=trace_id,
                         )
                     elif alert.level == "WARNING":
-                        self._log.biz_warning(
+                        entry = self._log.biz_warning(
                             alert.message,
                             message_key=alert.message_key,
                             message_params=alert.message_params,
@@ -189,7 +224,7 @@ class StreamPipeline:
                             trace_id=trace_id,
                         )
                     else:
-                        self._log.biz_info(
+                        entry = self._log.biz_info(
                             alert.message,
                             message_key=alert.message_key,
                             message_params=alert.message_params,
@@ -197,14 +232,31 @@ class StreamPipeline:
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
                         )
+                    if self._db is not None and alert.level in ("WARNING", "ERROR"):
+                        summary = (
+                            entry.message
+                            if entry is not None
+                            else (
+                                t(alert.message_key, **alert.message_params)
+                                if alert.message_key
+                                else alert.message
+                            )
+                        )
+                        self._db.insert_event(
+                            stream_id=self.stream_id,
+                            event_type=str(alert.detail.get("rule", "stream_alert")),
+                            level=alert.level,
+                            summary=summary,
+                            detail=alert.detail,
+                        )
 
-                # 4) 渲染检测框与 HUD 状态条，并以非阻塞单槽方式喂给推流器
+                # 5) 渲染检测框与 HUD 状态条，并以非阻塞单槽方式喂给推流器
                 rendered = self._renderer.render(packet, result, stream_name=self.name)
                 if self.publisher:
                     self.publisher.push(rendered)
 
             except Exception as exc:
-                # 5) 算法异常隔离与降级：记录错误但不中断管线，透传原始画面保障现场监控不黑屏
+                # 6) 推理/规则异常隔离与降级：记录错误但不中断管线，透传原始画面保障现场监控不黑屏
                 self._algo_errors += 1
                 self._log.breadcrumb("algo_error", frame_id=packet.frame_id, error=type(exc).__name__)
                 self._log.biz_error(
@@ -212,7 +264,7 @@ class StreamPipeline:
                     message_params={"name": self.name},
                     code=ErrorCode.ALGO_RUNTIME_ERROR,
                     dev_msg=t("log.dev.pipeline_algo_error"),
-                    context={"adapter": self.config.adapter, "frame_id": packet.frame_id},
+                    context={"inference": self.config.inference, "frame_id": packet.frame_id},
                     exc=exc,
                     frame_id=packet.frame_id,
                     trace_id=trace_id,

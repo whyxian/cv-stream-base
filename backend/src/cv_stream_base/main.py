@@ -10,42 +10,57 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cv_stream_base import __version__
-from cv_stream_base.adapters import BUILTIN_ADAPTER_SPECS, BUILTIN_ADAPTERS
 from cv_stream_base.api import logs_router, streams_router
 from cv_stream_base.config import AppSettings, load_settings
 from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.logging import LogHub
-from cv_stream_base.core.pipeline import AdapterFactory, PipelineManager
+from cv_stream_base.core.pipeline import InferenceFactory, PipelineManager
 from cv_stream_base.core.storage import AppDatabase
+from cv_stream_base.inference import BUILTIN_INFERENCE_CLIENTS, BUILTIN_INFERENCE_SPECS
+from cv_stream_base.rules import (
+    BUILTIN_MULTI_RULE_SPECS,
+    BUILTIN_SINGLE_RULE_SPECS,
+    RuleCoordinator,
+)
 
 
 def create_app(
     settings: AppSettings | None = None,
     *,
-    extra_adapters: dict[str, AdapterFactory] | None = None,
+    extra_inferences: dict[str, InferenceFactory] | None = None,
     auto_start_streams: bool = True,
 ) -> FastAPI:
     cfg = settings or load_settings()
     set_default_locale(cfg.locale)
-    adapters = {**BUILTIN_ADAPTERS, **(extra_adapters or {})}
+    inferences = {**BUILTIN_INFERENCE_CLIENTS, **(extra_inferences or {})}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub（依赖 DB 双写）-> PipelineManager（依赖两者）
+        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> RuleCoordinator -> PipelineManager
         db = AppDatabase(cfg.storage.db_path)
         log_hub = LogHub(cfg.logging, db=db)
         sys_log = log_hub.get_logger("api_server")
+        coordinator = RuleCoordinator(
+            multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
+            log_hub=log_hub,
+            db=db,
+        )
+        coordinator.configure(cfg.multi_stream_rules)
         manager = PipelineManager(
             cfg,
             log_hub,
-            adapters,
+            inferences,
             db=db,
-            adapter_specs=BUILTIN_ADAPTER_SPECS,
+            inference_specs=BUILTIN_INFERENCE_SPECS,
+            single_rule_specs=BUILTIN_SINGLE_RULE_SPECS,
+            multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
+            rule_coordinator=coordinator,
         )
 
         app.state.settings = cfg
         app.state.db = db
         app.state.log_hub = log_hub
+        app.state.rule_coordinator = coordinator
         app.state.pipeline_manager = manager
 
         # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）

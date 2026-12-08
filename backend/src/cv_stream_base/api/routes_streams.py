@@ -26,9 +26,16 @@ class StreamImportRequest(BaseModel):
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta")
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
-    """返回前端动态配置表单所需的元信息（算法适配器 Schema、可用编码器等）。"""
+    """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
     return manager.get_meta(locale=locale)
+
+
+@router.get("/rules/multi")
+def list_multi_stream_rules(request: Request) -> dict[str, Any]:
+    """返回当前全局跨摄像头规则协调器中已生效的联合规则列表。"""
+    coordinator = request.app.state.rule_coordinator
+    return {"items": coordinator.list_rules()}
 
 
 @router.post("/probe")

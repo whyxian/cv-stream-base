@@ -66,6 +66,25 @@ class ReconnectConfig(BaseModel):
     backoff_factor: float = 2.0
 
 
+class RuleBindingConfig(BaseModel):
+    """单路视频流上挂载的一条后处理规则配置。"""
+
+    rule: str
+    enabled: bool = True
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class MultiStreamRuleConfig(BaseModel):
+    """跨摄像头联合判定规则配置（挂载在全局 RuleCoordinator 上）。"""
+
+    rule_id: str
+    name: str
+    rule: str
+    stream_ids: list[str]
+    enabled: bool = True
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
 class StreamItemConfig(BaseModel):
     """单路摄像头的拉流、算法适配器与推流全量配置。"""
 
@@ -86,8 +105,9 @@ class StreamItemConfig(BaseModel):
     publish_height: int = 720
     publish_bitrate: str = "2M"
     publish_encoder: str = "auto"
-    adapter: str = "mock_json"
-    adapter_params: dict[str, Any] = Field(default_factory=dict)
+    inference: str = "mock_json"
+    inference_params: dict[str, Any] = Field(default_factory=dict)
+    rules: list[RuleBindingConfig] = Field(default_factory=list)
 
 
 class ServerConfig(BaseModel):
@@ -105,6 +125,7 @@ class AppSettings(BaseModel):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     ffmpeg_bin: str = "ffmpeg"
     streams: list[StreamItemConfig] = Field(default_factory=list)
+    multi_stream_rules: list[MultiStreamRuleConfig] = Field(default_factory=list)
 
 
 def load_settings(config_path: str | Path | None = None) -> AppSettings:

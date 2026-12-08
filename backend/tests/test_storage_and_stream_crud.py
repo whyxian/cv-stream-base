@@ -96,12 +96,13 @@ def test_stream_full_config_crud_password_preservation_and_meta(tmp_path: Path) 
     app = create_app(settings, auto_start_streams=False)
 
     with TestClient(app) as client:
-        # 1. 元信息接口应返回内置适配器及 JSON Schema
+        # 1. 元信息接口应返回内置推理客户端、单流/跨流规则及 JSON Schema
         meta = client.get("/api/streams/meta").json()
-        adapter_names = {a["name"] for a in meta["adapters"]}
-        assert {"mock_json", "mock_image", "http_json", "http_image"}.issubset(adapter_names)
-        http_meta = next(a for a in meta["adapters"] if a["name"] == "http_json")
+        inference_names = {i["name"] for i in meta["inferences"]}
+        assert {"mock_json", "mock_image", "http_json", "http_image"}.issubset(inference_names)
+        http_meta = next(i for i in meta["inferences"] if i["name"] == "http_json")
         assert "endpoint" in http_meta["params_schema"]["properties"]
+        assert "consecutive_alert" in {r["name"] for r in meta["single_rules"]}
 
         # 2. 新增一路禁用态摄像头（避免测试期间真实连 RTSP）
         payload = {
@@ -114,12 +115,19 @@ def test_stream_full_config_crud_password_preservation_and_meta(tmp_path: Path) 
             "height": 720,
             "aspect_mode": "letterbox",
             "transport": "tcp",
-            "adapter": "http_json",
-            "adapter_params": {
+            "inference": "http_json",
+            "inference_params": {
                 "endpoint": "http://127.0.0.1:9001/yolo",
                 "timeout_sec": 2.5,
                 "jpeg_quality": 90,
             },
+            "rules": [
+                {
+                    "rule": "consecutive_alert",
+                    "enabled": True,
+                    "params": {"min_consecutive_frames": 4, "cooldown_sec": 8.0},
+                }
+            ],
         }
         create_res = client.post("/api/streams", json=payload)
         assert create_res.status_code == 200

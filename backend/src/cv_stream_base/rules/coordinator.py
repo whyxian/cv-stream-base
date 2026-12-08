@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+from cv_stream_base.core.i18n import t
+from cv_stream_base.core.logging import LogHub
+from cv_stream_base.core.pipeline.models import AlgoAlert
+from cv_stream_base.core.storage import AppDatabase
+from cv_stream_base.rules.base import MultiStreamRule
+from cv_stream_base.rules.models import (
+    FrameInferenceSnapshot,
+    MultiStreamRuleConfig,
+    RuleSpec,
+)
+
+
+@dataclass
+class _RegisteredMultiRule:
+    config: MultiStreamRuleConfig
+    instance: MultiStreamRule
+
+
+class RuleCoordinator:
+    """
+    跨摄像头规则协调器（位于 PipelineManager 同级）：
+    1) 线程安全地缓存每路视频流的最新 FrameInferenceSnapshot；
+    2) 每当任一摄像头产出新推理帧，立即触发订阅了该 stream_id 的跨流联合规则；
+    3) 将触发的联合告警统一推送到 LogHub（L1 SSE）并双写至 SQLite events 表。
+    """
+
+    def __init__(
+        self,
+        *,
+        multi_rule_specs: dict[str, RuleSpec],
+        log_hub: LogHub | None = None,
+        db: AppDatabase | None = None,
+    ) -> None:
+        self._specs = dict(multi_rule_specs)
+        self._log_hub = log_hub
+        self._log = log_hub.get_logger("rule_coordinator") if log_hub else None
+        self._db = db
+        self._lock = threading.RLock()
+        self._latest: dict[str, FrameInferenceSnapshot] = {}
+        self._rules: dict[str, _RegisteredMultiRule] = {}
+
+    def configure(self, configs: list[MultiStreamRuleConfig]) -> None:
+        """全量加载或热重载跨摄像头规则列表。"""
+        with self._lock:
+            self._rules.clear()
+            for cfg in configs:
+                if not cfg.enabled:
+                    continue
+                spec = self._specs.get(cfg.rule)
+                if spec is None:
+                    raise ValueError(t("api.rule.not_found", rule=cfg.rule))
+                validated = spec.params_model.model_validate(cfg.params)
+                instance = spec.factory(validated.model_dump())
+                self._rules[cfg.rule_id] = _RegisteredMultiRule(
+                    config=cfg.model_copy(update={"params": validated.model_dump()}),
+                    instance=instance,
+                )
+
+    def list_rules(self) -> list[dict[str, Any]]:
+        """返回当前已生效的跨摄像头规则配置列表（供管理接口查询）。"""
+        with self._lock:
+            return [entry.config.model_dump() for entry in self._rules.values()]
+
+    def remove_stream(self, stream_id: str) -> None:
+        """某路流停止或删除时清理其缓存快照，避免旧快照误触发联合规则。"""
+        with self._lock:
+            self._latest.pop(stream_id, None)
+
+    def publish(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
+        """接收单路管线的最新推理快照并执行所有关联的跨摄像头联合规则。"""
+        emitted: list[AlgoAlert] = []
+        with self._lock:
+            self._latest[snapshot.stream_id] = snapshot
+            if not self._rules:
+                return emitted
+
+            for reg in self._rules.values():
+                if snapshot.stream_id not in reg.config.stream_ids:
+                    continue
+                alerts = reg.instance.evaluate(
+                    self._latest,
+                    trigger_stream_id=snapshot.stream_id,
+                    stream_ids=reg.config.stream_ids,
+                )
+                for alert in alerts:
+                    emitted.append(alert)
+                    self._dispatch_alert(reg.config, snapshot, alert)
+
+        return emitted
+
+    def _dispatch_alert(
+        self,
+        rule_cfg: MultiStreamRuleConfig,
+        snapshot: FrameInferenceSnapshot,
+        alert: AlgoAlert,
+    ) -> None:
+        detail = {"rule_id": rule_cfg.rule_id, "rule_name": rule_cfg.name, **alert.detail}
+        entry = None
+        if self._log is not None:
+            if alert.level == "ERROR":
+                entry = self._log.biz_error(
+                    alert.message,
+                    message_key=alert.message_key,
+                    message_params=alert.message_params,
+                    context=detail,
+                    frame_id=snapshot.frame_id,
+                )
+            elif alert.level == "WARNING":
+                entry = self._log.biz_warning(
+                    alert.message,
+                    message_key=alert.message_key,
+                    message_params=alert.message_params,
+                    context=detail,
+                    frame_id=snapshot.frame_id,
+                )
+            else:
+                entry = self._log.biz_info(
+                    alert.message,
+                    message_key=alert.message_key,
+                    message_params=alert.message_params,
+                    context=detail,
+                    frame_id=snapshot.frame_id,
+                )
+
+        # 跨流联合告警自动归档至 SQLite events 表，便于事后按规则或时间段统计复盘
+        if self._db is not None and alert.level in ("WARNING", "ERROR"):
+            summary = (
+                entry.message
+                if entry is not None
+                else (
+                    t(alert.message_key, **alert.message_params)
+                    if alert.message_key
+                    else alert.message
+                )
+            )
+            self._db.insert_event(
+                stream_id=snapshot.stream_id,
+                event_type=f"multi_rule:{rule_cfg.rule}",
+                level=alert.level,
+                summary=summary,
+                detail=detail,
+            )

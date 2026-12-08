@@ -114,16 +114,16 @@ def test_api_accept_language_localizes_meta_and_errors(tmp_path: Path) -> None:
     )
     app = create_app(settings, auto_start_streams=False)
     with TestClient(app) as client:
-        # 1) /api/streams/meta 随 Accept-Language 切换适配器名称与参数 Schema 标题
+        # 1) /api/streams/meta 随 Accept-Language 切换推理客户端与规则名称及参数 Schema 标题
         zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()
         en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()
 
-        zh_mock = next(a for a in zh_meta["adapters"] if a["name"] == "mock_json")
-        en_mock = next(a for a in en_meta["adapters"] if a["name"] == "mock_json")
+        zh_mock = next(i for i in zh_meta["inferences"] if i["name"] == "mock_json")
+        en_mock = next(i for i in en_meta["inferences"] if i["name"] == "mock_json")
         assert "示例" in zh_mock["label"]
         assert "Demo" in en_mock["label"]
-        assert "模拟告警间隔" in zh_mock["params_schema"]["properties"]["alert_every_frames"]["title"]
-        assert "Alert Interval" in en_mock["params_schema"]["properties"]["alert_every_frames"]["title"]
+        assert "模拟异常周期" in zh_mock["params_schema"]["properties"]["alert_every_frames"]["title"]
+        assert "Alert Cycle" in en_mock["params_schema"]["properties"]["alert_every_frames"]["title"]
 
         # 2) 404 错误提示随 Accept-Language 切换
         zh_404 = client.get("/api/streams/missing/config", headers={"Accept-Language": "zh-CN"})

@@ -134,15 +134,22 @@ class AppDatabase:
             self._conn.commit()
             return len(defaults)
 
+    @staticmethod
+    def _parse_stream_config(raw_json: str) -> StreamItemConfig:
+        data = json.loads(raw_json)
+        # 兼容升级本地已有 SQLite 卷中旧键名（adapter -> inference）
+        if "inference" not in data and "adapter" in data:
+            data["inference"] = data.pop("adapter")
+        if "inference_params" not in data and "adapter_params" in data:
+            data["inference_params"] = data.pop("adapter_params")
+        return StreamItemConfig.model_validate(data)
+
     def list_streams(self) -> list[StreamItemConfig]:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT config_json FROM streams ORDER BY stream_id ASC"
             ).fetchall()
-        result: list[StreamItemConfig] = []
-        for row in rows:
-            result.append(StreamItemConfig.model_validate_json(row["config_json"]))
-        return result
+        return [self._parse_stream_config(row["config_json"]) for row in rows]
 
     def get_stream(self, stream_id: str) -> StreamItemConfig | None:
         with self._lock:
@@ -152,7 +159,7 @@ class AppDatabase:
             ).fetchone()
         if row is None:
             return None
-        return StreamItemConfig.model_validate_json(row["config_json"])
+        return self._parse_stream_config(row["config_json"])
 
     def upsert_stream(self, item: StreamItemConfig) -> None:
         with self._lock:

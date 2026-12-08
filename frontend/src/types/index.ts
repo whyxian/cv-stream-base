@@ -21,7 +21,8 @@ export interface StreamSummary {
   name: string;
   rtsp_url?: string;
   enabled?: boolean;
-  adapter: string;
+  inference: string;
+  rules_count?: number;
   state: StreamState;
   running: boolean;
   target_fps: number;
@@ -40,7 +41,14 @@ export interface ReconnectConfig {
   backoff_factor: number;
 }
 
-/** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码与算法参数，用于 CRUD 与导入导出） */
+/** 单路视频流上挂载的后处理规则配置 */
+export interface RuleBindingConfig {
+  rule: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+}
+
+/** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、推理客户端与单流后处理规则链） */
 export interface StreamItemConfig {
   stream_id: string;
   name: string;
@@ -59,11 +67,12 @@ export interface StreamItemConfig {
   publish_height: number;
   publish_bitrate: string;
   publish_encoder: string;
-  adapter: string;
-  adapter_params: Record<string, unknown>;
+  inference: string;
+  inference_params: Record<string, unknown>;
+  rules: RuleBindingConfig[];
 }
 
-/** 后端下发的 JSON Schema 单字段描述，用于动态渲染算法参数表单 */
+/** 后端下发的 JSON Schema 单字段描述，用于动态渲染推理/规则参数表单 */
 export interface JsonSchemaProperty {
   type?: string;
   title?: string;
@@ -74,9 +83,22 @@ export interface JsonSchemaProperty {
   enum?: unknown[];
 }
 
-/** 算法适配器元信息（含展示名称与参数 Schema，避免前端硬编码算法字段） */
-export interface AdapterMeta {
+/** 推理客户端元信息（含展示名称与参数 Schema） */
+export interface InferenceMeta {
   name: string;
+  label: string;
+  description: string;
+  params_schema: {
+    type?: string;
+    properties?: Record<string, JsonSchemaProperty>;
+    required?: string[];
+  };
+}
+
+/** 后处理规则元信息（单流/跨流通用） */
+export interface RuleMeta {
+  name: string;
+  scope: "single" | "multi";
   label: string;
   description: string;
   params_schema: {
@@ -88,7 +110,9 @@ export interface AdapterMeta {
 
 /** 流配置元信息（由 /api/streams/meta 下发，驱动表单下拉选项与默认编码器推荐） */
 export interface StreamsMeta {
-  adapters: AdapterMeta[];
+  inferences: InferenceMeta[];
+  single_rules: RuleMeta[];
+  multi_rules: RuleMeta[];
   recommended_encoder: string;
   encoders: string[];
   aspect_modes: Array<"keep" | "stretch" | "letterbox" | "center_crop">;

@@ -17,10 +17,11 @@ from cv_stream_base.core.pipeline.runner import StreamPipeline
 from cv_stream_base.core.publish import detect_best_h264_encoder
 
 if TYPE_CHECKING:
-    from cv_stream_base.adapters import AdapterSpec
     from cv_stream_base.core.storage import AppDatabase
+    from cv_stream_base.inference import InferenceSpec
+    from cv_stream_base.rules import RuleCoordinator, RuleSpec
 
-AdapterFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
+InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
 
 _MASKED_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)\*\*\*(@.+)$")
 _REAL_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)([^@\s]+)(@.+)$")
@@ -44,16 +45,22 @@ class PipelineManager:
         self,
         settings: AppSettings,
         log_hub: LogHub,
-        adapter_factories: dict[str, AdapterFactory],
+        inference_factories: dict[str, InferenceFactory],
         *,
         db: AppDatabase | None = None,
-        adapter_specs: dict[str, AdapterSpec] | None = None,
+        inference_specs: dict[str, InferenceSpec] | None = None,
+        single_rule_specs: dict[str, RuleSpec] | None = None,
+        multi_rule_specs: dict[str, RuleSpec] | None = None,
+        rule_coordinator: RuleCoordinator | None = None,
     ) -> None:
         self._settings = settings
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline_manager")
-        self._adapter_factories = dict(adapter_factories)
-        self._adapter_specs = dict(adapter_specs or {})
+        self._inference_factories = dict(inference_factories)
+        self._inference_specs = dict(inference_specs or {})
+        self._single_rule_specs = dict(single_rule_specs or {})
+        self._multi_rule_specs = dict(multi_rule_specs or {})
+        self._rule_coordinator = rule_coordinator
         self._db = db
         self._lock = threading.RLock()
         self._configs: dict[str, StreamItemConfig] = {}
@@ -78,19 +85,34 @@ class PipelineManager:
                 continue
             self.add_and_start(item)
 
-    def _validate_adapter_params(
+    def _validate_stream_processing(
         self,
         item: StreamItemConfig,
         *,
         locale: str | None = None,
     ) -> StreamItemConfig:
-        if item.adapter not in self._adapter_factories:
-            raise ValueError(t("api.stream.adapter_not_found", locale=locale, adapter=item.adapter))
-        spec = self._adapter_specs.get(item.adapter)
+        # 1) 校验推理客户端是否存在并执行 Pydantic 参数强校验
+        if item.inference not in self._inference_factories:
+            raise ValueError(
+                t("api.stream.inference_not_found", locale=locale, inference=item.inference)
+            )
+        spec = self._inference_specs.get(item.inference)
+        validated_inf_params = item.inference_params
         if spec is not None:
-            validated = spec.params_model.model_validate(item.adapter_params)
-            return item.model_copy(update={"adapter_params": validated.model_dump()})
-        return item
+            validated_inf_params = spec.params_model.model_validate(item.inference_params).model_dump()
+
+        # 2) 校验单流后处理规则链中的每条规则及其参数
+        validated_rules = []
+        for binding in item.rules:
+            rule_spec = self._single_rule_specs.get(binding.rule)
+            if rule_spec is None:
+                raise ValueError(t("api.rule.not_found", locale=locale, rule=binding.rule))
+            validated_rule_params = rule_spec.params_model.model_validate(binding.params).model_dump()
+            validated_rules.append(binding.model_copy(update={"params": validated_rule_params}))
+
+        return item.model_copy(
+            update={"inference_params": validated_inf_params, "rules": validated_rules}
+        )
 
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
         with self._lock:
@@ -98,26 +120,37 @@ class PipelineManager:
             if item.stream_id in self._pipelines:
                 self.stop_stream(item.stream_id)
 
-            # 2) 通过适配器工厂实例化算法对象，装配并启动新管线
-            factory = self._adapter_factories.get(item.adapter)
+            # 2) 实例化无状态推理客户端与有状态单流后处理规则链，装配并启动新管线
+            factory = self._inference_factories.get(item.inference)
             if factory is None:
-                msg = t("api.stream.adapter_not_found", adapter=item.adapter)
+                msg = t("api.stream.inference_not_found", inference=item.inference)
                 self._log.biz_error(
-                    message_key="log.biz.pipeline_adapter_missing",
-                    message_params={"name": item.name, "adapter": item.adapter},
+                    message_key="log.biz.pipeline_inference_missing",
+                    message_params={"name": item.name, "inference": item.inference},
                     code=ErrorCode.PIPE_INIT_ERROR,
-                    dev_msg=t("log.dev.manager_adapter_missing"),
-                    context={"stream_id": item.stream_id, "adapter": item.adapter},
+                    dev_msg=t("log.dev.manager_inference_missing"),
+                    context={"stream_id": item.stream_id, "inference": item.inference},
                 )
                 raise KeyError(msg)
 
-            adapter = factory(item.adapter_params)
+            inference_client = factory(item.inference_params)
+            rule_instances = []
+            for binding in item.rules:
+                if not binding.enabled:
+                    continue
+                rule_spec = self._single_rule_specs.get(binding.rule)
+                if rule_spec is not None:
+                    rule_instances.append(rule_spec.factory(binding.params))
+
             pipeline = StreamPipeline(
                 item,
-                adapter=adapter,
+                inference_client=inference_client,
                 mediamtx=self._settings.mediamtx,
                 ffmpeg_bin=self._settings.ffmpeg_bin,
                 log_hub=self._log_hub,
+                rules=rule_instances,
+                rule_coordinator=self._rule_coordinator,
+                db=self._db,
                 heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
             )
             self._configs[item.stream_id] = item
@@ -136,9 +169,9 @@ class PipelineManager:
                 item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
             )
 
-            # 2) 还原未改动的脱敏密码（***），并对适配器参数执行 Pydantic 强校验
+            # 2) 还原未改动的脱敏密码（***），并对推理参数与规则链执行 Pydantic 强校验
             resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
-            candidate = self._validate_adapter_params(
+            candidate = self._validate_stream_processing(
                 item.model_copy(update={"rtsp_url": resolved_url}),
                 locale=locale,
             )
@@ -313,25 +346,39 @@ class PipelineManager:
                     container.close()
 
     def get_meta(self, *, locale: str | None = None) -> dict[str, Any]:
-        """返回前端动态配置表单所需的元信息（按请求语言本地化适配器 Schema、可用编码器与枚举项）。"""
-        adapters_meta: list[dict[str, Any]] = []
-        for name in sorted(self._adapter_factories.keys()):
-            spec = self._adapter_specs.get(name)
+        """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema 与可用编码器）。"""
+        inferences_meta: list[dict[str, Any]] = []
+        for name in sorted(self._inference_factories.keys()):
+            spec = self._inference_specs.get(name)
             if spec is not None:
-                adapters_meta.append(spec.localize_meta(locale=locale))
+                inferences_meta.append(spec.localize_meta(locale=locale))
             else:
-                adapters_meta.append(
+                inferences_meta.append(
                     {
                         "name": name,
                         "label": name,
-                        "description": t("api.adapter.custom_desc", locale=locale),
+                        "description": t("api.inference.custom_desc", locale=locale),
                         "params_schema": {"type": "object", "properties": {}},
                     }
                 )
 
+        single_rules_meta = [
+            self._single_rule_specs[name].localize_meta(locale=locale)
+            for name in sorted(self._single_rule_specs.keys())
+        ]
+        multi_rules_meta = [
+            self._multi_rule_specs[name].localize_meta(locale=locale)
+            for name in sorted(self._multi_rule_specs.keys())
+        ]
+
         best_enc = detect_best_h264_encoder(self._settings.ffmpeg_bin)
         return {
-            "adapters": adapters_meta,
+            "inferences": inferences_meta,
+            "single_rules": single_rules_meta,
+            "multi_rules": multi_rules_meta,
+            "active_multi_rules": (
+                self._rule_coordinator.list_rules() if self._rule_coordinator else []
+            ),
             "recommended_encoder": best_enc,
             "encoders": ["auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"],
             "aspect_modes": [m.value for m in AspectMode],
@@ -348,7 +395,8 @@ class PipelineManager:
                 "name": pipeline.name,
                 "rtsp_url": sanitize_url(cfg.rtsp_url),
                 "enabled": cfg.enabled,
-                "adapter": cfg.adapter,
+                "inference": cfg.inference,
+                "rules_count": len([r for r in cfg.rules if r.enabled]),
                 "state": metrics["ingest"]["state"],
                 "running": pipeline.is_running(),
                 "target_fps": cfg.target_fps,
@@ -363,7 +411,8 @@ class PipelineManager:
             "name": cfg.name,
             "rtsp_url": sanitize_url(cfg.rtsp_url),
             "enabled": cfg.enabled,
-            "adapter": cfg.adapter,
+            "inference": cfg.inference,
+            "rules_count": len([r for r in cfg.rules if r.enabled]),
             "state": StreamState.STOPPED.value,
             "running": False,
             "target_fps": cfg.target_fps,

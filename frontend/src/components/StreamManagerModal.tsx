@@ -33,7 +33,7 @@ export interface StreamManagerModalProps {
   onClose: () => void;
 }
 
-type ConfigTab = "ingest" | "reconnect" | "publish" | "adapter";
+type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
 
 const RESOLUTION_PRESETS = [
   { label: "720p (1280×720)", w: 1280, h: 720 },
@@ -66,8 +66,20 @@ function createDefaultDraft(index: number): StreamItemConfig {
     publish_height: 720,
     publish_bitrate: "2M",
     publish_encoder: "auto",
-    adapter: "mock_json",
-    adapter_params: {},
+    inference: "mock_json",
+    inference_params: {},
+    rules: [
+      {
+        rule: "consecutive_alert",
+        enabled: true,
+        params: {
+          min_consecutive_frames: 3,
+          window_size: 5,
+          min_hits_in_window: 3,
+          cooldown_sec: 10,
+        },
+      },
+    ],
   };
 }
 
@@ -150,7 +162,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
   if (!open) return null;
 
   const isCreating = selectedId === "__new__";
-  const currentAdapterMeta = meta?.adapters.find((a) => a.name === draft.adapter);
+  const currentInferenceMeta = meta?.inferences.find((i) => i.name === draft.inference);
 
   // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
   const handleProbe = async () => {
@@ -354,7 +366,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                       />
                     </div>
                     <div className="plt-mono mt-0.5 truncate text-[10px] text-[#767676]">
-                      {item.stream_id} / {item.adapter}
+                      {item.stream_id} / {item.inference}
                     </div>
                   </button>
                 );
@@ -371,7 +383,7 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                   { id: "ingest", label: t("ui.modal.tab_ingest") },
                   { id: "reconnect", label: t("ui.modal.tab_reconnect") },
                   { id: "publish", label: t("ui.modal.tab_publish") },
-                  { id: "adapter", label: t("ui.modal.tab_adapter") },
+                  { id: "inference", label: t("ui.modal.tab_inference") },
                 ] as const
               ).map((tab) => (
                 <button
@@ -848,46 +860,156 @@ export function StreamManagerModal({ open, onClose }: StreamManagerModalProps) {
                     </div>
                   )}
 
-                  {/* Tab 4: 算法与动态业务参数（切换适配器时清空 adapter_params，防止旧适配器字段残留污染新 Schema） */}
-                  {activeTab === "adapter" && (
+                  {/* Tab 4: 推理客户端（无状态）+ 单流后处理规则链（有状态滑窗/冷却） */}
+                  {activeTab === "inference" && (
                     <div className="space-y-4">
                       <div className="space-y-1">
                         <label className="block font-medium text-[#aaaaaa]">
-                          {t("ui.modal.adapter_label")}
+                          {t("ui.modal.inference_label")}
                         </label>
                         <select
-                          value={draft.adapter}
+                          value={draft.inference}
                           onChange={(e) =>
                             setDraft({
                               ...draft,
-                              adapter: e.target.value,
-                              adapter_params: {},
+                              inference: e.target.value,
+                              inference_params: {},
                             })
                           }
                           className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
                         >
-                          {(meta?.adapters ?? []).map((adp) => (
-                            <option key={adp.name} value={adp.name}>
-                              {adp.label} ({adp.name})
+                          {(meta?.inferences ?? []).map((inf) => (
+                            <option key={inf.name} value={inf.name}>
+                              {inf.label} ({inf.name})
                             </option>
                           ))}
                         </select>
-                        {currentAdapterMeta?.description && (
+                        {currentInferenceMeta?.description && (
                           <p className="text-[11px] text-[#767676]">
-                            {currentAdapterMeta.description}
+                            {currentInferenceMeta.description}
                           </p>
                         )}
                       </div>
 
                       <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
                         <div className="mb-3 text-xs font-semibold text-white">
-                          {t("ui.modal.adapter_params_title")}
+                          {t("ui.modal.inference_params_title")}
                         </div>
                         <DynamicParamsForm
-                          schema={currentAdapterMeta?.params_schema}
-                          value={draft.adapter_params}
-                          onChange={(next) => setDraft({ ...draft, adapter_params: next })}
+                          schema={currentInferenceMeta?.params_schema}
+                          value={draft.inference_params}
+                          onChange={(next) => setDraft({ ...draft, inference_params: next })}
                         />
+                      </div>
+
+                      {/* 单流后处理规则链配置区 */}
+                      <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">
+                            {t("ui.modal.rules_section_title")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstRule = meta?.single_rules[0]?.name ?? "consecutive_alert";
+                              setDraft({
+                                ...draft,
+                                rules: [
+                                  ...(draft.rules ?? []),
+                                  { rule: firstRule, enabled: true, params: {} },
+                                ],
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-[3px] border border-[#aaaaaa]/40 px-2 py-1 text-[11px] font-medium text-white hover:border-white hover:bg-white/10"
+                          >
+                            <Plus className="h-3 w-3" />
+                            {t("ui.modal.rules_add")}
+                          </button>
+                        </div>
+
+                        {(draft.rules ?? []).length === 0 ? (
+                          <p className="py-2 text-[11px] text-[#767676]">
+                            {t("ui.modal.rules_empty")}
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            {(draft.rules ?? []).map((binding, rIdx) => {
+                              const ruleMeta = meta?.single_rules.find(
+                                (r) => r.name === binding.rule,
+                              );
+                              return (
+                                <div
+                                  key={rIdx}
+                                  className="space-y-2.5 rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] p-3"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <select
+                                      value={binding.rule}
+                                      onChange={(e) => {
+                                        const nextRules = [...(draft.rules ?? [])];
+                                        nextRules[rIdx] = {
+                                          ...binding,
+                                          rule: e.target.value,
+                                          params: {},
+                                        };
+                                        setDraft({ ...draft, rules: nextRules });
+                                      }}
+                                      className="min-w-[180px] flex-1 rounded-[3px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1 text-xs text-white outline-none focus:border-white"
+                                    >
+                                      {(meta?.single_rules ?? []).map((rm) => (
+                                        <option key={rm.name} value={rm.name}>
+                                          {rm.label} ({rm.name})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#aaaaaa]">
+                                      <input
+                                        type="checkbox"
+                                        checked={binding.enabled}
+                                        onChange={(e) => {
+                                          const nextRules = [...(draft.rules ?? [])];
+                                          nextRules[rIdx] = {
+                                            ...binding,
+                                            enabled: e.target.checked,
+                                          };
+                                          setDraft({ ...draft, rules: nextRules });
+                                        }}
+                                        className="h-3.5 w-3.5 accent-[#2b5945]"
+                                      />
+                                      {t("ui.modal.rules_enabled")}
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextRules = (draft.rules ?? []).filter(
+                                          (_, idx) => idx !== rIdx,
+                                        );
+                                        setDraft({ ...draft, rules: nextRules });
+                                      }}
+                                      className="rounded-[3px] border border-[#ff4136]/40 px-2 py-0.5 text-[11px] text-[#ff4136] hover:bg-[#ff4136]/15"
+                                    >
+                                      {t("ui.modal.rules_remove")}
+                                    </button>
+                                  </div>
+                                  {ruleMeta?.description && (
+                                    <p className="text-[11px] text-[#767676]">
+                                      {ruleMeta.description}
+                                    </p>
+                                  )}
+                                  <DynamicParamsForm
+                                    schema={ruleMeta?.params_schema}
+                                    value={binding.params}
+                                    onChange={(nextParams) => {
+                                      const nextRules = [...(draft.rules ?? [])];
+                                      nextRules[rIdx] = { ...binding, params: nextParams };
+                                      setDraft({ ...draft, rules: nextRules });
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

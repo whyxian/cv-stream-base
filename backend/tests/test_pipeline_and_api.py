@@ -6,35 +6,37 @@ from pathlib import Path
 import numpy as np
 from fastapi.testclient import TestClient
 
-from cv_stream_base.adapters import MockImageAlgorithmAdapter, MockJsonAlgorithmAdapter
 from cv_stream_base.config import AppSettings, LoggingConfig, StorageConfig
 from cv_stream_base.core.ingest import FramePacket
 from cv_stream_base.core.logging import ErrorCode
 from cv_stream_base.core.pipeline import FrameRenderer
 from cv_stream_base.core.publish import VideoPublisher
+from cv_stream_base.inference import MockImageDetector, MockJsonDetector
 from cv_stream_base.main import create_app
 from cv_stream_base.mock_rtsp import SyntheticRtspFeeder, VideoFileRtspFeeder
 
 
-def test_dual_mode_adapters_and_renderer() -> None:
+def test_dual_mode_inference_clients_and_renderer() -> None:
     frame = np.zeros((360, 640, 3), dtype=np.uint8)
     packet = FramePacket(image=frame, stream_id="cam_01", frame_id=60, capture_ts=1.0)
     renderer = FrameRenderer(show_hud=True)
 
-    # 模式 A：JSON 检测结果 -> FrameRenderer 自动绘制检测框与中文标签
-    json_adapter = MockJsonAlgorithmAdapter({"alert_every_frames": 60})
-    json_res = json_adapter.process(packet)
+    # 模式 A：JSON 检测结果 -> 推理器只输出原始框（不直接发业务告警），由 FrameRenderer 自动绘制框与标签
+    json_client = MockJsonDetector({"alert_every_frames": 60, "alert_burst_frames": 3})
+    json_res = json_client.process(packet)
     assert len(json_res.detections) == 1
-    assert len(json_res.alerts) == 1
+    assert json_res.detections[0].is_alert is True
+    assert json_res.alerts == []
     out_json = renderer.render(packet, json_res, stream_name="1号工位")
     assert out_json.shape == frame.shape
     assert out_json.sum() > 0
 
-    # 模式 B：算法直接返回已标注图像 -> 直接透传
-    img_adapter = MockImageAlgorithmAdapter({"defect_interval_frames": 60})
-    img_res = img_adapter.process(packet)
+    # 模式 B：推理服务直接返回已标注图像并通过 extra.has_defect 透传信号
+    img_client = MockImageDetector({"defect_interval_frames": 60})
+    img_res = img_client.process(packet)
     assert img_res.rendered_image is not None
-    assert len(img_res.alerts) == 1
+    assert img_res.extra["has_defect"] is True
+    assert img_res.alerts == []
     out_img = renderer.render(packet, img_res, stream_name="2号工位")
     assert out_img.shape == frame.shape
 

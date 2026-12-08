@@ -79,9 +79,18 @@ streams:
     publish_height: 720
     publish_bitrate: "2M"
     publish_encoder: "auto"
-    adapter: "mock_json"
-    adapter_params:
+    inference: "mock_json"
+    inference_params:
       alert_every_frames: 60
+      alert_burst_frames: 5
+    rules:
+      - rule: "consecutive_alert"
+        enabled: true
+        params:
+          min_consecutive_frames: 3
+          window_size: 5
+          min_hits_in_window: 3
+          cooldown_sec: 10.0
 
   - stream_id: "cam_02"
     name: "2号工位-表面缺陷检测"
@@ -104,6 +113,24 @@ streams:
     publish_height: 720
     publish_bitrate: "2M"
     publish_encoder: "auto"
-    adapter: "mock_image"
-    adapter_params:
+    inference: "mock_image"
+    inference_params:
       defect_interval_frames: 45
+    rules:
+      - rule: "defect_flag"
+        enabled: true
+        params:
+          cooldown_sec: 5.0
+
+# 跨摄像头联合判定规则（由全局 RuleCoordinator 对齐多路推理快照并执行联合逻辑判定）
+multi_stream_rules:
+  - rule_id: "co_alert_01"
+    name: "双工位联动异常复核"
+    rule: "multi_cam_co_alert"
+    stream_ids:
+      - "cam_01"
+      - "cam_02"
+    enabled: true
+    params:
+      sync_window_sec: 3.0
+      cooldown_sec: 15.0

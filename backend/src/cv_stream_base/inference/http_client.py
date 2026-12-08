@@ -7,16 +7,16 @@ import httpx
 import numpy as np
 
 from cv_stream_base.core.ingest import FramePacket
-from cv_stream_base.core.pipeline import AlgoAlert, AlgoResult, Detection
+from cv_stream_base.core.pipeline.models import AlgoAlert, AlgoResult, Detection
 
 
-class HttpAlgorithmAdapter:
+class HttpInferenceClient:
     """
-    生产级通用 HTTP 算法适配器模板，同时支持两种返回模式：
-      - `response_mode="json"`：期望算法返回 JSON `{"detections": [...], "alerts": [...]}`
-      - `response_mode="image"`：期望算法响应体直接返回 JPEG/PNG 图像二进制数据
+    生产级通用 HTTP 推理客户端，同时支持两种外部模型返回模式：
+      - `response_mode="json"`：期望推理服务返回 JSON `{"detections": [...], "alerts": [...], "extra": {...}}`
+      - `response_mode="image"`：期望推理服务直接返回已标注的 JPEG/PNG 图像二进制数据
 
-    内部使用 httpx.Client 持久化连接池 + 高速 JPEG 编码传图，大幅降低网络传输延迟。
+    内部使用 httpx.Client 持久化连接池 + 高速 JPEG 编码传图，降低高频抽帧时的网络开销。
     """
 
     def __init__(
@@ -53,12 +53,12 @@ class HttpAlgorithmAdapter:
         )
         resp.raise_for_status()
 
-        # 3) 按返回模式解析结果：image 模式直接解码算法渲染图；json 模式提取检测框与告警交由脚手架绘制
+        # 3) 按返回模式解析结果：image 模式直接解码标注图；json 模式提取原始检测框与透传字段交由规则层判定
         if self._response_mode == "image":
             arr = np.frombuffer(resp.content, dtype=np.uint8)
             decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             if decoded is None:
-                raise ValueError("Algorithm returned invalid image bytes")
+                raise ValueError("Inference service returned invalid image bytes")
             return AlgoResult(rendered_image=decoded)
 
         payload = resp.json()
@@ -78,9 +78,11 @@ class HttpAlgorithmAdapter:
         for item in payload.get("alerts", []):
             alerts.append(
                 AlgoAlert(
-                    message=str(item["message"]),
+                    message=str(item.get("message", "")),
                     level=item.get("level", "WARNING"),
                     detail=item.get("detail", {}),
+                    message_key=item.get("message_key"),
+                    message_params=item.get("message_params") or {},
                 )
             )
 
