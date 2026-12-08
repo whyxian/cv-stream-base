@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 本地离线 pre-commit 门禁：按本次暂存改动目录智能增量检查（不依赖联网或第三方 Hook 框架）
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+if [ -z "$STAGED_FILES" ]; then
+  exit 0
+fi
+
+if echo "$STAGED_FILES" | grep -q '^backend/'; then
+  echo "==> [pre-commit] Checking backend (ruff + format + pyright)..."
+  (
+    cd backend
+    .venv/bin/ruff check src tests
+    .venv/bin/ruff format --check src tests
+    .venv/bin/pyright
+  )
+fi
+
+if echo "$STAGED_FILES" | grep -q '^frontend/'; then
+  echo "==> [pre-commit] Checking frontend (biome + tsc)..."
+  (
+    cd frontend
+    pnpm lint
+    pnpm typecheck
+  )
+fi

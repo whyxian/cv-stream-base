@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 本地离线 pre-push 门禁：推送到任意远端（公司内网 GitLab / 私有仓库等）前执行全栈检查
+echo "==> [pre-push] Running full-stack make check..."
+make check

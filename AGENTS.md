@@ -18,9 +18,15 @@
 3. **三层模式兼容契约**：驱动 `output_mode`（`json` / `image`）与规则 `supported_modes` 在后端元信息、前端过滤提示、后端保存校验三层强制对齐。
 4. **中英双语同步**：前后端均采用三段式 Key（`ui.*` / `api.*` / `log.*`），`zh-CN` 与 `en-US` 键集合及占位符必须完全一致。
 
-## 提交前统一门禁
+## 提交前统一门禁（纯本地离线）
 
-在仓库根目录执行一条命令验证全栈质量（与 GitHub Actions CI 完全一致）：
+首次克隆仓库后执行一次启用本地 Git Hook 自动拦截（`pre-commit` 按目录增量静态检查，`pre-push` 全栈检查）：
+
+```bash
+make install-hooks
+```
+
+日常手动执行全栈校验：
 
 ```bash
 make check
