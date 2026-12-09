@@ -5,9 +5,26 @@ from typing import Any
 
 import cv2
 
-from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import FramePacket
 from cv_stream_base.core.pipeline.models import AlgoResult, Detection
+from cv_stream_base.inference.base import DisplaySpec
+
+# 示例 JSON 检测客户端内聚多语言展示字典：打开本文件即可一目了然看到该算法的全部类别与状态翻译
+MOCK_JSON_DISPLAY_MAP: dict[str, DisplaySpec] = {
+    # 标准字段 1：目标类别（Detection.label）
+    "person": DisplaySpec(
+        labels={"zh-CN": "人员", "en-US": "Person"},
+    ),
+    # 标准字段 2：目标状态（Detection.state）
+    "helmet_missing": DisplaySpec(
+        labels={"zh-CN": "未戴安全帽", "en-US": "Helmet Missing"},
+        color="#ff4136",
+    ),
+    "normal_operation": DisplaySpec(
+        labels={"zh-CN": "规范作业", "en-US": "Normal Operation"},
+        color="#3d8b68",
+    ),
+}
 
 
 class MockJsonDetector:
@@ -32,19 +49,21 @@ class MockJsonDetector:
         x1, y1 = max(8, cx - bw // 2), max(40, cy - bh // 2)
         x2, y2 = min(w - 8, x1 + bw), min(h - 8, y1 + bh)
 
-        # 2) 按周期输出连续若干帧 is_alert=True 检测框，供下游单流/跨流规则引擎执行连续帧判定
+        # 2) 按周期输出连续若干帧 is_alert=True 检测框（纯机器码，展示翻译由 Proxy 按 MOCK_JSON_DISPLAY_MAP 统一完成）
         offset = packet.frame_id % self._alert_every
         is_alert = packet.frame_id > 0 and offset < self._alert_burst
+        state = "helmet_missing" if is_alert else "normal_operation"
         det = Detection(
             bbox=(x1, y1, x2, y2),
-            label=t("api.overlay.helmet_missing") if is_alert else t("api.overlay.normal_operation"),
+            label="person",
+            state=state,
             score=0.94 if is_alert else 0.91,
             is_alert=is_alert,
         )
 
         return AlgoResult(
             detections=[det],
-            extra={"has_alert": is_alert, "label": det.label, "score": det.score},
+            extra={"has_alert": is_alert, "label": det.label, "state": state, "score": det.score},
         )
 
     def close(self) -> None:

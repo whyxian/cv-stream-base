@@ -63,7 +63,8 @@ class ConsecutiveAlertRule:
     def _find_matching_detection(self, detections: list[Detection]) -> Detection | None:
         for det in detections:
             if self._target_label:
-                if det.label == self._target_label:
+                # 同时兼容按原始目标类别 det.label 或原始目标状态 det.state 匹配（如 "helmet_missing"）
+                if det.label == self._target_label or det.state == self._target_label:
                     return det
             elif det.is_alert:
                 return det
@@ -76,12 +77,12 @@ class ConsecutiveAlertRule:
             return []
 
         assert matched is not None
-        # 2) 命中防抖阈值且不在冷却期：生成结构化 message_key 告警（支持前端一键切语言）
+        # 2) 命中防抖阈值且不在冷却期：生成结构化 message_key 告警（告警文案使用已翻译的 display_text）
         return [
             AlgoAlert(
                 message_key="log.biz.rule_consecutive_alert",
                 message_params={
-                    "label": matched.label,
+                    "label": matched.display_text,
                     "frames": self._counter.consecutive_hits or self._counter.window_hits,
                     "confidence": f"{matched.score:.0%}",
                 },
@@ -90,7 +91,9 @@ class ConsecutiveAlertRule:
                     "rule": "consecutive_alert",
                     "bbox": matched.bbox,
                     "score": matched.score,
-                    "label": matched.label,
+                    "label": matched.display_text,
+                    "raw_label": matched.label,
+                    "raw_state": matched.state,
                     "consecutive_hits": self._counter.consecutive_hits,
                     "window_hits": self._counter.window_hits,
                 },

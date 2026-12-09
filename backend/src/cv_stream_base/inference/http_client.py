@@ -65,10 +65,12 @@ class HttpInferenceClient:
         detections: list[Detection] = []
         for item in payload.get("detections", []):
             bbox = item["bbox"]
+            raw_state = item.get("state")
             detections.append(
                 Detection(
                     bbox=(int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])),
                     label=str(item.get("label", "object")),
+                    state=str(raw_state) if raw_state is not None and str(raw_state) else None,
                     score=float(item.get("score", 1.0)),
                     is_alert=bool(item.get("is_alert", False)),
                 )

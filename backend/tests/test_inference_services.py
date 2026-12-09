@@ -159,3 +159,144 @@ def test_inference_services_api_persistence_and_reference_guards(tmp_path: Path)
         )
         assert mode_res.status_code == 400
         assert "cam_01" in mode_res.json()["detail"]
+
+
+def test_display_map_translates_label_and_state_across_shared_driver_nodes() -> None:
+    """验证驱动级 DISPLAY_MAP 同时翻译 Detection.label 与 state，支持中英切换，且同驱动 A1/A2 节点天然共享。"""
+    from cv_stream_base.core.i18n import set_default_locale
+    from cv_stream_base.inference import (
+        BUILTIN_INFERENCE_CLIENTS,
+        BUILTIN_INFERENCE_SPECS,
+        InferenceServiceRegistry,
+    )
+    from cv_stream_base.rules.builtin_single import ConsecutiveAlertRule
+    from cv_stream_base.rules.models import FrameInferenceSnapshot
+
+    registry = InferenceServiceRegistry(
+        driver_factories=BUILTIN_INFERENCE_CLIENTS,
+        driver_specs=BUILTIN_INFERENCE_SPECS,
+    )
+    registry.configure(
+        [
+            InferenceServiceConfig(
+                service_id="svc_a1",
+                name="节点 A1",
+                driver="mock_json",
+                enabled=True,
+                params={"alert_every_frames": 10, "alert_burst_frames": 5},
+            ),
+            InferenceServiceConfig(
+                service_id="svc_a2",
+                name="节点 A2",
+                driver="mock_json",
+                enabled=True,
+                params={"alert_every_frames": 10, "alert_burst_frames": 5},
+            ),
+        ]
+    )
+
+    proxy_a1 = registry.get_proxy("svc_a1")
+    proxy_a2 = registry.get_proxy("svc_a2")
+    frame = np.zeros((180, 320, 3), dtype=np.uint8)
+    packet = FramePacket(
+        image=frame,
+        stream_id="cam_01",
+        frame_id=10,
+        capture_ts=1.0,
+    )
+
+    try:
+        # 1) 中文环境下：A1 与 A2 均自动填充 display_label="人员"、display_state="未戴安全帽" 与红色状态框 BGR(54, 65, 255)
+        set_default_locale("zh-CN")
+        res_a1 = proxy_a1.process(packet)
+        res_a2 = proxy_a2.process(packet)
+        for res in (res_a1, res_a2):
+            det = res.detections[0]
+            assert det.label == "person"
+            assert det.state == "helmet_missing"
+            assert det.display_label == "人员"
+            assert det.display_state == "未戴安全帽"
+            assert det.display_text == "人员 · 未戴安全帽"
+            assert det.color == (54, 65, 255)
+
+        # 2) 规则引擎按原始机器码 state="helmet_missing" 匹配，发出告警文案使用翻译后的 display_text
+        rule = ConsecutiveAlertRule(
+            {
+                "min_consecutive_frames": 1,
+                "window_size": 1,
+                "min_hits_in_window": 1,
+                "target_label": "helmet_missing",
+                "cooldown_sec": 0.0,
+            }
+        )
+        alerts = rule.evaluate(
+            FrameInferenceSnapshot(
+                stream_id="cam_01",
+                stream_name="1号工位",
+                frame_id=10,
+                mono_ts=1.0,
+                wall_ts=1.0,
+                result=res_a1,
+            )
+        )
+        assert len(alerts) == 1
+        assert alerts[0].message_params["label"] == "人员 · 未戴安全帽"
+        assert alerts[0].detail["raw_label"] == "person"
+        assert alerts[0].detail["raw_state"] == "helmet_missing"
+
+        # 3) 切换为英文环境后，无需改任何字典即输出英文展示文案
+        set_default_locale("en-US")
+        res_en = proxy_a1.process(packet)
+        assert res_en.detections[0].display_text == "Person · Helmet Missing"
+    finally:
+        set_default_locale("zh-CN")
+        registry.close()
+
+
+def test_frame_renderer_supports_composable_custom_overlay_layers() -> None:
+    """验证 FrameRenderer 图层化架构：默认 BBoxLayer + 自定义 OverlayLayer 可无缝组合绘制。"""
+    from cv_stream_base.core.pipeline.models import AlgoResult, Detection
+    from cv_stream_base.core.pipeline.renderer import BBoxLayer, FrameRenderer, HudLayer
+
+    called: list[str] = []
+
+    class CustomMarkerLayer:
+        def draw(
+            self,
+            canvas: np.ndarray,
+            packet: FramePacket,
+            result: AlgoResult,
+            *,
+            stream_name: str = "",
+        ) -> None:
+            called.append(f"{stream_name}:{packet.frame_id}")
+            canvas[10:20, 10:20] = (0, 255, 255)
+
+    renderer = FrameRenderer(layers=[BBoxLayer(), CustomMarkerLayer(), HudLayer()])
+    frame = np.zeros((180, 320, 3), dtype=np.uint8)
+    packet = FramePacket(
+        image=frame,
+        stream_id="cam_01",
+        frame_id=7,
+        capture_ts=1.0,
+    )
+    result = AlgoResult(
+        detections=[
+            Detection(
+                bbox=(30, 40, 120, 140),
+                label="person",
+                state="helmet_missing",
+                display_label="人员",
+                display_state="未戴安全帽",
+                score=0.95,
+                is_alert=True,
+            )
+        ]
+    )
+
+    out = renderer.render(packet, result, stream_name="1号工位")
+    assert called == ["1号工位:7"]
+    assert out.shape == frame.shape
+    # 验证原始帧未被原地污染
+    assert int(frame.sum()) == 0
+    assert int(out.sum()) > 0

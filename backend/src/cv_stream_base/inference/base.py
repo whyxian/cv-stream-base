@@ -1,14 +1,33 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
-from cv_stream_base.core.i18n import t
+from cv_stream_base.core.i18n import DEFAULT_LOCALE, get_default_locale, normalize_locale, t
 from cv_stream_base.core.ingest.models import FramePacket
 from cv_stream_base.core.pipeline.models import AlgoResult
+
+
+@dataclass(frozen=True, slots=True)
+class DisplaySpec:
+    """单条算法类别/状态码的多语言展示定义（内聚在对应 Client 模块中，一目了然）。"""
+
+    labels: dict[str, str]  # 如 {"zh-CN": "未戴安全帽", "en-US": "Helmet Missing"}
+    color: str | None = None  # 可选十六进制边框颜色（如 "#ff4136"）
+
+    def resolve(self, locale: str | None = None) -> str:
+        """按目标语言解析展示文案；缺省回退全局默认语言 -> zh-CN -> 首条可用文案。"""
+        if not self.labels:
+            return ""
+        target = normalize_locale(locale) if locale else get_default_locale()
+        if target in self.labels:
+            return self.labels[target]
+        if DEFAULT_LOCALE in self.labels:
+            return self.labels[DEFAULT_LOCALE]
+        return next(iter(self.labels.values()))
 
 
 class InferenceClient(Protocol):
@@ -28,7 +47,7 @@ InferenceFactory = Callable[[dict[str, Any]], InferenceClient]
 
 @dataclass(frozen=True)
 class InferenceSpec:
-    """推理客户端元信息：用于前端动态生成参数表单、能力兼容性校验与保存前 Pydantic 强校验。"""
+    """推理客户端元信息：用于前端动态生成参数表单、能力兼容性校验、保存前强校验与驱动级多语言展示映射。"""
 
     name: str
     label_key: str
@@ -36,6 +55,7 @@ class InferenceSpec:
     params_model: type[BaseModel]
     factory: InferenceFactory
     output_mode: Literal["json", "image"] = "json"
+    display_map: dict[str, DisplaySpec] = field(default_factory=dict)
 
     @property
     def label(self) -> str:

@@ -13,10 +13,28 @@ class Detection:
     """JSON 模式算法返回的单条目标检测框信息。"""
 
     bbox: tuple[int, int, int, int]  # 检测框坐标 (x1, y1, x2, y2)
-    label: str
+    label: str  # 标准字段 1：原始目标类别码（如 "person"），供规则引擎稳定匹配
     score: float
     is_alert: bool = False
     color: tuple[int, int, int] | None = None  # 自定义边框颜色（BGR）
+    state: str | None = None  # 标准字段 2：原始目标状态/属性码（如 "helmet_missing"）
+    display_label: str | None = None  # 翻译后的目标类别（由 ManagedInferenceProxy 自动填充）
+    display_state: str | None = None  # 翻译后的目标状态（由 ManagedInferenceProxy 自动填充）
+
+    @property
+    def resolved_label(self) -> str:
+        return self.display_label or self.label
+
+    @property
+    def resolved_state(self) -> str | None:
+        return self.display_state or self.state
+
+    @property
+    def display_text(self) -> str:
+        """用于画框与业务告警的组合展示文案：有状态时拼为 '人员 · 未戴安全帽'，无状态时为 '人员'。"""
+        if self.resolved_state:
+            return f"{self.resolved_label} · {self.resolved_state}"
+        return self.resolved_label
 
 
 @dataclass(slots=True)

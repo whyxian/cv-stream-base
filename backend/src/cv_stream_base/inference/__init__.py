@@ -3,10 +3,23 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from cv_stream_base.core.i18n import i18n_field_extra
-from cv_stream_base.inference.base import InferenceClient, InferenceFactory, InferenceSpec
+from cv_stream_base.inference.base import (
+    DisplaySpec,
+    InferenceClient,
+    InferenceFactory,
+    InferenceSpec,
+)
 from cv_stream_base.inference.http_client import HttpInferenceClient
-from cv_stream_base.inference.mock_client import MockImageDetector, MockJsonDetector
-from cv_stream_base.inference.registry import InferenceServiceRegistry, ManagedInferenceProxy
+from cv_stream_base.inference.mock_client import (
+    MOCK_JSON_DISPLAY_MAP,
+    MockImageDetector,
+    MockJsonDetector,
+)
+from cv_stream_base.inference.registry import (
+    InferenceServiceRegistry,
+    ManagedInferenceProxy,
+    apply_display_map,
+)
 
 
 class MockJsonParams(BaseModel):
@@ -69,6 +82,7 @@ BUILTIN_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         params_model=MockJsonParams,
         factory=lambda params: MockJsonDetector(params),
         output_mode="json",
+        display_map=MOCK_JSON_DISPLAY_MAP,
     ),
     "mock_image": InferenceSpec(
         name="mock_image",
@@ -103,6 +117,8 @@ BUILTIN_INFERENCE_CLIENTS: dict[str, InferenceFactory] = {
 __all__ = [
     "BUILTIN_INFERENCE_CLIENTS",
     "BUILTIN_INFERENCE_SPECS",
+    "MOCK_JSON_DISPLAY_MAP",
+    "DisplaySpec",
     "HttpInferenceClient",
     "HttpInferenceParams",
     "InferenceClient",
@@ -114,4 +130,5 @@ __all__ = [
     "MockImageParams",
     "MockJsonDetector",
     "MockJsonParams",
+    "apply_display_map",
 ]
