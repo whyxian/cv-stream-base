@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from cv_stream_base.core.i18n import i18n_field_extra
-from cv_stream_base.core.pipeline.models import AlgoAlert, Detection
+from cv_stream_base.core.pipeline.models import AlgoAlert, Detection, VoicePayload
 from cv_stream_base.rules.models import FrameInferenceSnapshot
 from cv_stream_base.rules.temporal import SlidingWindowCounter
 
@@ -41,6 +41,10 @@ class ConsecutiveAlertParams(BaseModel):
         le=3600.0,
         json_schema_extra=i18n_field_extra("api.rule.cooldown_title", "api.rule.cooldown_desc"),
     )
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
+    )
 
 
 class ConsecutiveAlertRule:
@@ -53,6 +57,8 @@ class ConsecutiveAlertRule:
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         cfg = ConsecutiveAlertParams.model_validate(params or {})
         self._target_label = cfg.target_label.strip()
+        self._voice_enabled = cfg.voice_enabled
+        self._cooldown_sec = cfg.cooldown_sec
         self._counter = SlidingWindowCounter(
             min_consecutive=cfg.min_consecutive_frames,
             window_size=cfg.window_size,
@@ -77,7 +83,21 @@ class ConsecutiveAlertRule:
             return []
 
         assert matched is not None
-        # 2) 命中防抖阈值且不在冷却期：生成结构化 message_key 告警（告警文案使用已翻译的 display_text）
+        # 2) 命中防抖阈值且不在冷却期：生成结构化 message_key 告警与可选语音播报指令
+        voice = (
+            VoicePayload(
+                text_key="log.voice.rule_consecutive_alert",
+                text_params={
+                    "stream": snapshot.stream_name or snapshot.stream_id,
+                    "label": matched.display_text,
+                },
+                priority="high",
+                dedup_key=f"{snapshot.stream_id}:consecutive:{matched.label}:{matched.state or ''}",
+                cooldown_sec=max(3.0, self._cooldown_sec),
+            )
+            if self._voice_enabled
+            else None
+        )
         return [
             AlgoAlert(
                 message_key="log.biz.rule_consecutive_alert",
@@ -97,6 +117,7 @@ class ConsecutiveAlertRule:
                     "consecutive_hits": self._counter.consecutive_hits,
                     "window_hits": self._counter.window_hits,
                 },
+                voice=voice,
             )
         ]
 
@@ -113,6 +134,10 @@ class DefectFlagParams(BaseModel):
         le=3600.0,
         json_schema_extra=i18n_field_extra("api.rule.cooldown_title", "api.rule.cooldown_desc"),
     )
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
+    )
 
 
 class DefectFlagRule:
@@ -124,6 +149,7 @@ class DefectFlagRule:
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         cfg = DefectFlagParams.model_validate(params or {})
         self._cooldown_sec = cfg.cooldown_sec
+        self._voice_enabled = cfg.voice_enabled
         self._last_trigger_mono = -1e18
 
     def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
@@ -133,6 +159,17 @@ class DefectFlagRule:
         if (snapshot.mono_ts - self._last_trigger_mono) < self._cooldown_sec:
             return []
         self._last_trigger_mono = snapshot.mono_ts
+        voice = (
+            VoicePayload(
+                text_key="log.voice.rule_defect_flag",
+                text_params={"stream": snapshot.stream_name or snapshot.stream_id},
+                priority="normal",
+                dedup_key=f"{snapshot.stream_id}:defect_flag",
+                cooldown_sec=max(3.0, self._cooldown_sec),
+            )
+            if self._voice_enabled
+            else None
+        )
         return [
             AlgoAlert(
                 message_key="log.biz.algo_surface_defect",
@@ -141,6 +178,7 @@ class DefectFlagRule:
                     "rule": "defect_flag",
                     "defect_box": snapshot.result.extra.get("defect_box"),
                 },
+                voice=voice,
             )
         ]
 

@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from cv_stream_base.core.i18n import i18n_field_extra
-from cv_stream_base.core.pipeline.models import AlgoAlert
+from cv_stream_base.core.pipeline.models import AlgoAlert, VoicePayload
 from cv_stream_base.rules.models import FrameInferenceSnapshot
 
 
@@ -23,6 +23,10 @@ class MultiCamCoAlertParams(BaseModel):
         ge=0.0,
         le=3600.0,
         json_schema_extra=i18n_field_extra("api.rule.cooldown_title", "api.rule.cooldown_desc"),
+    )
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
     )
 
 
@@ -44,6 +48,7 @@ class MultiCamCoAlertRule:
         cfg = MultiCamCoAlertParams.model_validate(params or {})
         self._sync_window_sec = cfg.sync_window_sec
         self._cooldown_sec = cfg.cooldown_sec
+        self._voice_enabled = cfg.voice_enabled
         self._last_trigger_mono = -1e18
 
     def evaluate(
@@ -79,6 +84,18 @@ class MultiCamCoAlertRule:
 
         self._last_trigger_mono = now_mono
         stream_names = " + ".join(s.stream_name or s.stream_id for s in participants)
+        voice = (
+            VoicePayload(
+                text_key="log.voice.rule_multi_cam_alert",
+                text_params={"streams": stream_names},
+                priority="urgent",
+                interrupt=True,
+                dedup_key=f"multi_cam:{','.join(sorted(stream_ids))}",
+                cooldown_sec=max(5.0, self._cooldown_sec),
+            )
+            if self._voice_enabled
+            else None
+        )
         return [
             AlgoAlert(
                 message_key="log.biz.rule_multi_cam_alert",
@@ -90,6 +107,7 @@ class MultiCamCoAlertRule:
                     "stream_ids": list(stream_ids),
                     "frame_ids": {s.stream_id: s.frame_id for s in participants},
                 },
+                voice=voice,
             )
         ]
 

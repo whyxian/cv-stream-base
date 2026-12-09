@@ -83,6 +83,21 @@ export function t(key: MessageKey, params?: Record<string, unknown>, locale?: Lo
   return interpolate(template, params);
 }
 
+/** 动态键翻译函数（供后端下发的 voice.text_key 等运行时键查表，未命中安全回退 fallback）。 */
+export function tDynamic(
+  key: string,
+  params?: Record<string, unknown>,
+  fallback = "",
+  locale?: Locale,
+): string {
+  const active = locale ?? getCurrentLocale();
+  const catalog = CATALOGS[active] as Record<string, string>;
+  if (key in catalog) {
+    return interpolate(catalog[key], params);
+  }
+  return fallback || key;
+}
+
 /**
  * 实时/历史业务日志动态翻译桥接函数：
  * 1) 若后端下发了结构化 message_key 且命中前端词条表，则按当前前端语言即时渲染（实现一键切换秒翻历史日志）。

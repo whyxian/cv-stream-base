@@ -201,8 +201,17 @@ class StreamPipeline:
                 if self._rule_coordinator is not None:
                     self._rule_coordinator.publish(snapshot)
 
-                # 4) 将告警按级别路由至现场操作员日志框，并同步归档 WARNING/ERROR 事件到 SQLite
+                # 4) 将告警按级别路由至现场操作员日志框（附带可选语音指令），并同步归档 WARNING/ERROR 事件到 SQLite
                 for alert in all_alerts:
+                    voice_dict = (
+                        alert.voice.to_dict(
+                            fallback_text=(
+                                t(alert.voice.text_key, **alert.voice.text_params) if alert.voice.text_key else ""
+                            )
+                        )
+                        if alert.voice is not None
+                        else None
+                    )
                     entry = None
                     if alert.level == "ERROR":
                         entry = self._log.biz_error(
@@ -212,6 +221,7 @@ class StreamPipeline:
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
+                            voice=voice_dict,
                         )
                     elif alert.level == "WARNING":
                         entry = self._log.biz_warning(
@@ -221,6 +231,7 @@ class StreamPipeline:
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
+                            voice=voice_dict,
                         )
                     else:
                         entry = self._log.biz_info(
@@ -230,6 +241,7 @@ class StreamPipeline:
                             context=alert.detail,
                             frame_id=packet.frame_id,
                             trace_id=trace_id,
+                            voice=voice_dict,
                         )
                     if self._db is not None and alert.level in ("WARNING", "ERROR"):
                         summary = (

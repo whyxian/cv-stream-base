@@ -384,6 +384,7 @@ class LogHub:
         trace_id: str | None = None,
         deduplicate: bool = True,
         source: SourceLocation | None = None,
+        voice: dict[str, Any] | None = None,
     ) -> BizLogEntry | None:
         # 1) 双轨国际化：若提供 message_key 则按后端默认语言渲染兜底文案，同时保留结构化键供前端实时切语言
         code_str = str(code) if code is not None else None
@@ -455,6 +456,7 @@ class LogHub:
             error_code=code_str,
             hint=resolved_hint,
             repeat_count=repeat_count,
+            voice=sanitize_value(voice) if voice else None,
         )
 
         # 4) 写入 L1 内存环形缓冲、跨线程广播至所有 SSE 订阅者，并异步落盘/入库
@@ -913,6 +915,7 @@ class ScopedLogger:
         deduplicate: bool = False,
         frame_id: int | None = None,
         trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
     ) -> BizLogEntry | None:
         return self._hub.emit_biz(
             "INFO",
@@ -927,6 +930,7 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             source=_capture_caller_location(2),
+            voice=voice,
         )
 
     def biz_warning(
@@ -943,6 +947,7 @@ class ScopedLogger:
         deduplicate: bool = True,
         frame_id: int | None = None,
         trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
     ) -> BizLogEntry | None:
         return self._hub.emit_biz(
             "WARNING",
@@ -960,6 +965,7 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             source=_capture_caller_location(2),
+            voice=voice,
         )
 
     def biz_error(
@@ -976,6 +982,7 @@ class ScopedLogger:
         deduplicate: bool = True,
         frame_id: int | None = None,
         trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
     ) -> BizLogEntry | None:
         return self._hub.emit_biz(
             "ERROR",
@@ -993,4 +1000,5 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             source=_capture_caller_location(2),
+            voice=voice,
         )

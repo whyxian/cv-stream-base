@@ -29,11 +29,13 @@ async def stream_biz_logs(
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
-            # 2) 建连补发最近内存缓冲日志，避免前端刷新或重连后日志面板空白
+            # 2) 建连补发最近内存缓冲日志，避免前端刷新或重连后日志面板空白；
+            #    补发条目主动剥离 voice 字段，防止页面刷新时把历史告警一口气播报出来
             if replay > 0:
                 recent = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=replay)
                 for entry in recent:
-                    yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
+                    replay_entry = entry.model_copy(update={"voice": None}) if entry.voice else entry
+                    yield f"id: {replay_entry.id}\nevent: biz_log\ndata: {replay_entry.model_dump_json()}\n\n"
 
             # 3) 持续推送增量日志；每 15 秒发送一次 SSE 注释心跳，防止 Nginx/代理空闲断连
             while True:

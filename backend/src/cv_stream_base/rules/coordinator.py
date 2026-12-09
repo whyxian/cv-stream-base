@@ -115,6 +115,13 @@ class RuleCoordinator:
         alert: AlgoAlert,
     ) -> None:
         detail = {"rule_id": rule_cfg.rule_id, "rule_name": rule_cfg.name, **alert.detail}
+        voice_dict = (
+            alert.voice.to_dict(
+                fallback_text=(t(alert.voice.text_key, **alert.voice.text_params) if alert.voice.text_key else "")
+            )
+            if alert.voice is not None
+            else None
+        )
         entry = None
         if self._log is not None:
             if alert.level == "ERROR":
@@ -124,6 +131,7 @@ class RuleCoordinator:
                     message_params=alert.message_params,
                     context=detail,
                     frame_id=snapshot.frame_id,
+                    voice=voice_dict,
                 )
             elif alert.level == "WARNING":
                 entry = self._log.biz_warning(
@@ -132,6 +140,7 @@ class RuleCoordinator:
                     message_params=alert.message_params,
                     context=detail,
                     frame_id=snapshot.frame_id,
+                    voice=voice_dict,
                 )
             else:
                 entry = self._log.biz_info(
@@ -140,6 +149,7 @@ class RuleCoordinator:
                     message_params=alert.message_params,
                     context=detail,
                     frame_id=snapshot.frame_id,
+                    voice=voice_dict,
                 )
 
         # 跨流联合告警自动归档至 SQLite events 表，便于事后按规则或时间段统计复盘

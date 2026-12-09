@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { buildBizLogSseUrl } from "../sdk/api";
 import type { BizLogEntry } from "../types";
+import { useVoiceStore } from "./useVoiceStore";
 
 export type SseStatus = "disconnected" | "connecting" | "connected";
 
@@ -47,6 +48,9 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
         const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
         if (seenIds.has(entry.id)) return;
         seenIds.add(entry.id);
+        if (entry.voice) {
+          useVoiceStore.getState().handleIncomingLog(entry);
+        }
         set((state) => {
           const next = [...state.entries, entry];
           if (next.length > MAX_IN_MEMORY_LOGS) {

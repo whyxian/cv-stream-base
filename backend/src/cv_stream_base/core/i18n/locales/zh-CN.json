@@ -121,6 +121,12 @@
   "api.rule.multi_cam_co_alert_desc": "跨流规则：所有参与摄像头在同步时间窗内同时出现异常时触发联合告警",
   "api.rule.sync_window_title": "多路时间对齐窗口（秒）",
   "api.rule.sync_window_desc": "各摄像头最新推理帧允许的最大时间差",
+  "api.rule.voice_enabled_title": "启用语音播报",
+  "api.rule.voice_enabled_desc": "触发该规则告警时向客户端下发语音播报指令",
+
+  "log.voice.rule_consecutive_alert": "{stream}，检测到{label}，请及时处理",
+  "log.voice.rule_defect_flag": "{stream}，检测到表面缺陷，请注意排查",
+  "log.voice.rule_multi_cam_alert": "紧急联动告警，{streams} 同时发生异常，请立即核查",
 
   "api.overlay.helmet_missing": "未佩戴安全帽",
   "api.overlay.normal_operation": "正常作业"

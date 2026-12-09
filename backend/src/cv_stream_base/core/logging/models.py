@@ -19,6 +19,7 @@ class BizLogEntry(BaseModel):
     error_code: str | None = None
     hint: str | None = None
     repeat_count: int = 1
+    voice: dict[str, Any] | None = None
 
 
 class Breadcrumb(BaseModel):

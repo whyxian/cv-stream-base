@@ -19,6 +19,7 @@ import {
   StreamConfigWorkspace,
   StreamLogCard,
   StreamWall,
+  VoiceControlButton,
 } from "./components";
 import { Tooltip } from "./components/Tooltip";
 import { useI18n } from "./i18n";
@@ -330,6 +331,8 @@ export function App() {
               </form>
             )}
           </div>
+
+          <VoiceControlButton />
 
           <Tooltip label={t("ui.app.refresh_streams")}>
             <button

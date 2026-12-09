@@ -19,6 +19,21 @@ export const enUS = {
   "ui.app.switch_language": "Switch UI language",
   "ui.app.status_summary": "{running}/{total} RUNNING · {services} SERVICES",
 
+  // --- ui.voice: Top-bar voice announcement control ---
+  "ui.voice.tooltip_on": "Voice alerts enabled (click for settings)",
+  "ui.voice.tooltip_off": "Voice alerts muted (click to enable)",
+  "ui.voice.title": "Live Voice Alerts",
+  "ui.voice.enable_label": "Enable Voice Announcements",
+  "ui.voice.scope_label": "Scope",
+  "ui.voice.scope_all": "All Cameras",
+  "ui.voice.scope_focus": "Focused Only",
+  "ui.voice.volume_label": "Volume",
+  "ui.voice.rate_label": "Speed",
+  "ui.voice.engine_label": "Active Engine",
+  "ui.voice.test_btn": "Test Voice",
+  "ui.voice.stop_btn": "Stop",
+  "ui.voice.test_phrase": "Voice announcement channel ready. Visual stream monitoring active.",
+
   // --- ui.nav: Left tactical navigation rail & workspace headers ---
   "ui.nav.primary_nav": "Primary Navigation",
   "ui.nav.monitor": "Live Monitor",
@@ -255,6 +270,11 @@ export const enUS = {
   "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
   "log.biz.services_updated":
     "Updated and hot-reloaded {count} inference services with zero stream downtime",
+
+  // --- log.voice: Rule engine voice announcement templates ---
+  "log.voice.rule_consecutive_alert": "{stream}, {label} detected, please check",
+  "log.voice.rule_defect_flag": "{stream}, surface defect detected, please inspect",
+  "log.voice.rule_multi_cam_alert": "Urgent joint alert, simultaneous anomaly on {streams}",
 
   // --- log.err: Shared error code troubleshooting hints ---
   "log.err.e_rtsp_001_hint": "Check camera power, Ethernet cable, RTSP URL, and credentials",

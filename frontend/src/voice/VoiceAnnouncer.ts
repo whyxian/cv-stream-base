@@ -1,0 +1,165 @@
+import {
+  AudioUrlProvider,
+  BeepFallbackProvider,
+  ElectronNativeTtsProvider,
+  WebSpeechProvider,
+} from "./providers";
+import type { VoicePriority, VoiceProvider, VoiceProviderId, VoiceSpeakOptions } from "./types";
+
+interface QueueItem {
+  text: string;
+  opts: VoiceSpeakOptions;
+  interrupt: boolean;
+}
+
+const PRIORITY_WEIGHT: Record<VoicePriority, number> = {
+  low: 0,
+  normal: 1,
+  high: 2,
+  urgent: 3,
+};
+
+const MAX_QUEUE_SIZE = 3;
+
+/**
+ * 跨客户端统一语音调度引擎：
+ * 1) 维护最大长度 3 的优先级队列（超出时淘汰最旧低优先级播报，杜绝过期告警堆积）
+ * 2) 支持 urgent / interrupt 立即打断当前播报
+ * 3) 内置 dedup_key + cooldown_sec 客户端防轰炸节流
+ * 4) 策略链自动降级：audio_url -> Web Speech -> Electron 原生 TTS -> Web Audio Beep
+ */
+export class VoiceAnnouncer {
+  private readonly audioUrlProvider = new AudioUrlProvider();
+  private readonly fallbackProviders: VoiceProvider[];
+  private readonly queue: QueueItem[] = [];
+  private readonly lastSpokenAt = new Map<string, number>();
+
+  private speaking = false;
+  private activeProvider: VoiceProvider | null = null;
+  private activePriority: VoicePriority = "low";
+  private onStateChange?: (state: {
+    speakingText: string | null;
+    providerId: VoiceProviderId | null;
+  }) => void;
+
+  constructor(
+    onStateChange?: (state: {
+      speakingText: string | null;
+      providerId: VoiceProviderId | null;
+    }) => void,
+  ) {
+    this.onStateChange = onStateChange;
+    this.fallbackProviders = [
+      new WebSpeechProvider(),
+      new ElectronNativeTtsProvider(),
+      new BeepFallbackProvider(),
+    ];
+  }
+
+  /** 返回当前环境下探测到的首选可用语音驱动 ID */
+  detectPreferredProviderId(): VoiceProviderId {
+    const found = this.fallbackProviders.find((p) => p.isSupported());
+    return found ? found.id : "beep-fallback";
+  }
+
+  enqueue(
+    text: string,
+    opts: VoiceSpeakOptions,
+    meta?: { interrupt?: boolean; dedupKey?: string | null; cooldownSec?: number },
+  ): void {
+    const cleaned = text.trim();
+    if (!cleaned && !opts.audioUrl) return;
+
+    // 1) 客户端防轰炸冷却检查
+    const dedupKey = meta?.dedupKey || cleaned;
+    const cooldownMs = Math.max(0, (meta?.cooldownSec ?? 0) * 1000);
+    if (cooldownMs > 0) {
+      const now = Date.now();
+      const prev = this.lastSpokenAt.get(dedupKey);
+      if (prev !== undefined && now - prev < cooldownMs) {
+        return;
+      }
+      this.lastSpokenAt.set(dedupKey, now);
+    }
+
+    const shouldInterrupt = Boolean(meta?.interrupt || opts.priority === "urgent");
+    const item: QueueItem = { text: cleaned, opts, interrupt: shouldInterrupt };
+
+    // 2) 高优先级打断：仅当新播报优先级 >= 当前播报时打断并插队到队首
+    if (shouldInterrupt) {
+      if (this.speaking && PRIORITY_WEIGHT[opts.priority] >= PRIORITY_WEIGHT[this.activePriority]) {
+        this.activeProvider?.stop();
+      }
+      this.queue.unshift(item);
+    } else {
+      this.queue.push(item);
+    }
+
+    // 3) 队列上限保护：超出 MAX_QUEUE_SIZE 时丢弃最旧的低优先级条目，保持实时性
+    while (this.queue.length > MAX_QUEUE_SIZE) {
+      let dropIdx = 0;
+      for (let i = 1; i < this.queue.length; i++) {
+        if (
+          PRIORITY_WEIGHT[this.queue[i].opts.priority] <
+          PRIORITY_WEIGHT[this.queue[dropIdx].opts.priority]
+        ) {
+          dropIdx = i;
+        }
+      }
+      this.queue.splice(dropIdx, 1);
+    }
+
+    if (!this.speaking) {
+      void this.drain();
+    }
+  }
+
+  stopAll(): void {
+    this.queue.length = 0;
+    this.activeProvider?.stop();
+    this.activeProvider = null;
+    this.speaking = false;
+    this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
+  }
+
+  private async drain(): Promise<void> {
+    if (this.speaking) return;
+    this.speaking = true;
+
+    try {
+      while (this.queue.length > 0) {
+        const next = this.queue.shift();
+        if (!next) continue;
+        this.activePriority = next.opts.priority;
+        await this.speakWithFallback(next);
+      }
+    } finally {
+      this.speaking = false;
+      this.activeProvider = null;
+      this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
+    }
+  }
+
+  private async speakWithFallback(item: QueueItem): Promise<void> {
+    const candidates: VoiceProvider[] = [];
+    if (item.opts.audioUrl && this.audioUrlProvider.isSupported()) {
+      candidates.push(this.audioUrlProvider);
+    }
+    for (const provider of this.fallbackProviders) {
+      if (provider.isSupported()) {
+        candidates.push(provider);
+      }
+    }
+
+    for (const provider of candidates) {
+      this.activeProvider = provider;
+      this.onStateChange?.({ speakingText: item.text, providerId: provider.id });
+      try {
+        await provider.speak(item.text, item.opts);
+        return;
+      } catch {
+        // 当前驱动播放失败（如缺少系统语音包或被限制），自动尝试下一个降级驱动
+      }
+    }
+  }
+}

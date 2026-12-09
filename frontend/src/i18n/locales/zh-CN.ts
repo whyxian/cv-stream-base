@@ -17,6 +17,21 @@ export const zhCN = {
   "ui.app.switch_language": "切换界面语言",
   "ui.app.status_summary": "{running}/{total} 路运行中 · {services} 套推理服务",
 
+  // --- ui.voice: 顶栏语音播报控制 ---
+  "ui.voice.tooltip_on": "语音播报已开启（点击展开设置）",
+  "ui.voice.tooltip_off": "语音播报已静音（点击开启或设置）",
+  "ui.voice.title": "实时语音播报",
+  "ui.voice.enable_label": "启用告警语音播报",
+  "ui.voice.scope_label": "播报范围",
+  "ui.voice.scope_all": "全部摄像头",
+  "ui.voice.scope_focus": "仅当前焦点",
+  "ui.voice.volume_label": "音量",
+  "ui.voice.rate_label": "语速",
+  "ui.voice.engine_label": "当前驱动",
+  "ui.voice.test_btn": "测试播报",
+  "ui.voice.stop_btn": "停止",
+  "ui.voice.test_phrase": "语音播报通道测试正常，视觉流监控运行中",
+
   // --- ui.nav: 左侧战术导航栏与工作区页头 ---
   "ui.nav.primary_nav": "主导航栏",
   "ui.nav.monitor": "实时监控大屏",
@@ -244,6 +259,11 @@ export const zhCN = {
   "log.biz.rule_multi_cam_alert": "跨摄像头联合告警：{streams} 在同步窗口内同时检测到异常",
   "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
   "log.biz.services_updated": "已更新并零中断热加载 {count} 个推理服务",
+
+  // --- log.voice: 规则引擎语音播报双语模板 ---
+  "log.voice.rule_consecutive_alert": "{stream}，检测到{label}，请及时处理",
+  "log.voice.rule_defect_flag": "{stream}，检测到表面缺陷，请注意排查",
+  "log.voice.rule_multi_cam_alert": "紧急联动告警，{streams} 同时发生异常，请立即核查",
 
   // --- log.err: 与后端共享的错误码排查建议 ---
   "log.err.e_rtsp_001_hint": "请检查摄像头供电、网线连接、RTSP地址及账号密码",

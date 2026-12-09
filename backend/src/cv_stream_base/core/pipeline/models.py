@@ -38,14 +38,41 @@ class Detection:
 
 
 @dataclass(slots=True)
+class VoicePayload:
+    """由规则引擎生成的结构化语音播报指令（纯数据协议，与具体客户端播放引擎解耦）。"""
+
+    text: str = ""  # 默认播报文本（第三方客户端可直接读取）
+    text_key: str | None = None  # 可选 i18n 词条键（供双语客户端按当前语言实时翻译播报）
+    text_params: dict[str, Any] = field(default_factory=dict)
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    interrupt: bool = False  # True 时允许打断当前正在播报的低优先级语音
+    dedup_key: str | None = None  # 同类播报去重键（如 "cam_01:helmet_missing"）
+    cooldown_sec: float = 5.0  # 客户端侧建议防轰炸冷却秒数
+    audio_url: str | None = None  # 预留：未来服务端统一 TTS 音频流或预录音频地址
+
+    def to_dict(self, *, fallback_text: str = "") -> dict[str, Any]:
+        return {
+            "text": self.text or fallback_text,
+            "text_key": self.text_key,
+            "text_params": dict(self.text_params),
+            "priority": self.priority,
+            "interrupt": self.interrupt,
+            "dedup_key": self.dedup_key,
+            "cooldown_sec": self.cooldown_sec,
+            "audio_url": self.audio_url,
+        }
+
+
+@dataclass(slots=True)
 class AlgoAlert:
-    """算法触发的业务告警，会自动推送到现场人员的实时日志框。"""
+    """算法或规则触发的业务告警，会自动推送到现场人员的实时日志框并可选触发客户端语音播报。"""
 
     message: str = ""
     level: Literal["INFO", "WARNING", "ERROR"] = "WARNING"
     detail: dict[str, Any] = field(default_factory=dict)
     message_key: str | None = None
     message_params: dict[str, Any] = field(default_factory=dict)
+    voice: VoicePayload | None = None
 
 
 @dataclass(slots=True)

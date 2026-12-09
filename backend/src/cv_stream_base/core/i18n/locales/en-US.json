@@ -121,6 +121,12 @@
   "api.rule.multi_cam_co_alert_desc": "Multi-stream rule: triggers when all participating cameras alert within the sync window",
   "api.rule.sync_window_title": "Cross-Camera Sync Window (sec)",
   "api.rule.sync_window_desc": "Maximum allowed timestamp delta across participating camera snapshots",
+  "api.rule.voice_enabled_title": "Enable Voice Announcement",
+  "api.rule.voice_enabled_desc": "Emit voice announcement payload to clients when this rule triggers",
+
+  "log.voice.rule_consecutive_alert": "{stream}, {label} detected, please check",
+  "log.voice.rule_defect_flag": "{stream}, surface defect detected, please inspect",
+  "log.voice.rule_multi_cam_alert": "Urgent joint alert, simultaneous anomaly on {streams}",
 
   "api.overlay.helmet_missing": "No Helmet",
   "api.overlay.normal_operation": "Normal"

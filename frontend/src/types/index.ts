@@ -1,3 +1,5 @@
+import type { VoicePayload } from "../voice";
+
 /** 视频流生命周期状态（与后端 Pipeline 状态机保持一致） */
 export type StreamState = "IDLE" | "CONNECTING" | "RUNNING" | "RECONNECTING" | "ERROR" | "STOPPED";
 
@@ -161,6 +163,7 @@ export interface BizLogEntry {
   error_code: string | null;
   hint: string | null;
   repeat_count: number;
+  voice?: VoicePayload | null;
 }
 
 /** 监控电视墙支持的分屏布局模式 */
