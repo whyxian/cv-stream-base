@@ -263,7 +263,7 @@ export function App() {
         {/* 右侧工具区：后端连接弹出入口、手动刷新与语言切换 */}
         <div className="flex items-center gap-2">
           {/* 后端服务地址弹出触发按钮 + 悬浮输入/连接面板 */}
-          <div ref={serverPopoverRef} className="relative">
+          <div ref={serverPopoverRef} className="relative inline-flex items-center">
             <button
               type="button"
               onClick={() => {
@@ -272,7 +272,7 @@ export function App() {
                 setServerPopoverOpen((v) => !v);
               }}
               className={clsx(
-                "plt-mono inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-xs transition-colors",
+                "plt-mono inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2.5 text-xs transition-colors",
                 serverPopoverOpen
                   ? "border-white bg-white/10 text-white"
                   : "border-[#aaaaaa]/30 bg-[#141619] text-[#aaaaaa] hover:border-white hover:text-white",
@@ -341,7 +341,7 @@ export function App() {
               disabled={refreshing}
               onClick={() => void handleManualRefresh()}
               className={clsx(
-                "rounded-[4px] border p-1.5 transition-colors",
+                "inline-flex h-7 w-7 items-center justify-center rounded-[4px] border transition-colors",
                 refreshDone
                   ? "border-[#3d8b68] bg-[#2b5945]/25 text-[#3d8b68]"
                   : "border-[#aaaaaa]/30 text-[#aaaaaa] hover:border-white hover:text-white",
@@ -357,12 +357,12 @@ export function App() {
 
           {/* Palantir 紧凑战术语言切换器（中 / EN） */}
           <Tooltip label={t("ui.app.switch_language")}>
-            <div className="plt-mono flex items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]">
+            <div className="plt-mono inline-flex h-7 items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setLocale("zh-CN")}
                 className={clsx(
-                  "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                  "inline-flex h-full items-center rounded-[2px] px-1.5 font-medium transition-colors",
                   locale === "zh-CN"
                     ? "bg-[#2b5945] text-white"
                     : "text-[#aaaaaa] hover:text-white",
@@ -374,7 +374,7 @@ export function App() {
                 type="button"
                 onClick={() => setLocale("en-US")}
                 className={clsx(
-                  "rounded-[2px] px-1.5 py-0.5 font-medium transition-colors",
+                  "inline-flex h-full items-center rounded-[2px] px-1.5 font-medium transition-colors",
                   locale === "en-US"
                     ? "bg-[#2b5945] text-white"
                     : "text-[#aaaaaa] hover:text-white",

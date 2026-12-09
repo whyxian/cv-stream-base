@@ -56,14 +56,14 @@ export function VoiceControlButton() {
   const tooltipText = enabled ? t("ui.voice.tooltip_on") : t("ui.voice.tooltip_off");
 
   return (
-    <div ref={popoverRef} className="relative">
+    <div ref={popoverRef} className="relative inline-flex items-center">
       <Tooltip label={tooltipText}>
         <button
           type="button"
           aria-label={tooltipText}
           onClick={() => setOpen((v) => !v)}
           className={clsx(
-            "relative rounded-[4px] border p-1.5 transition-colors",
+            "relative inline-flex h-7 w-7 items-center justify-center rounded-[4px] border transition-colors",
             open
               ? "border-white bg-white/10 text-white"
               : enabled
