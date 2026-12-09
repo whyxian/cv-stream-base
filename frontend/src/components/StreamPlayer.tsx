@@ -1,9 +1,10 @@
 import clsx from "clsx";
-import { Camera, Maximize2, RefreshCw, RotateCcw, VideoOff } from "lucide-react";
+import { Camera, Maximize2, RefreshCw, RotateCcw, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { type ReactNode, useMemo, useRef } from "react";
 import { useI18n } from "../i18n";
 import { type PlayerStatus, useWhepPlayer } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
+import { useVoiceStore } from "../stores/useVoiceStore";
 import { Tooltip } from "./Tooltip";
 
 export interface StreamPlayerProps {
@@ -55,6 +56,11 @@ export function StreamPlayer({
   const { t } = useI18n();
   const streams = useStreamStore((s) => s.streams);
   const restartBackendStream = useStreamStore((s) => s.restart);
+  const globalVoiceEnabled = useVoiceStore((s) => s.enabled);
+  const isStreamMuted = useVoiceStore((s) =>
+    streamId ? s.mutedStreamIds.includes(streamId) : false,
+  );
+  const toggleStreamMuted = useVoiceStore((s) => s.toggleStreamMuted);
 
   // 1) 从全局流列表中解析当前 streamId 对应的运行态元数据，供拉流地址、FPS/耗时展示与后端重启使用
   const stream = useMemo(
@@ -145,6 +151,37 @@ export function StreamPlayer({
             </span>
           )}
           {headerExtra}
+          {stream && (
+            <Tooltip
+              label={
+                isStreamMuted
+                  ? t("ui.player.voice_unmute")
+                  : globalVoiceEnabled
+                    ? t("ui.player.voice_mute")
+                    : t("ui.player.voice_global_off")
+              }
+            >
+              <button
+                type="button"
+                aria-label={isStreamMuted ? t("ui.player.voice_unmute") : t("ui.player.voice_mute")}
+                onClick={() => toggleStreamMuted(stream.stream_id)}
+                className={clsx(
+                  "rounded-[3px] p-1 transition-colors",
+                  isStreamMuted
+                    ? "bg-[#d4a017]/15 text-[#d4a017] hover:bg-[#d4a017]/25"
+                    : globalVoiceEnabled
+                      ? "text-[#9ad9bc] hover:bg-white/10 hover:text-white"
+                      : "text-[#767676] hover:bg-white/10 hover:text-white",
+                )}
+              >
+                {isStreamMuted || !globalVoiceEnabled ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Tooltip>
+          )}
           <Tooltip label={t("ui.player.screenshot")}>
             <button
               type="button"

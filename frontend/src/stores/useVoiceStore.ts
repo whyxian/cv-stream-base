@@ -11,6 +11,7 @@ interface PersistedVoicePrefs {
   volume: number;
   rate: number;
   scope: VoiceScope;
+  mutedStreamIds: string[];
 }
 
 function loadPrefs(): PersistedVoicePrefs {
@@ -23,12 +24,15 @@ function loadPrefs(): PersistedVoicePrefs {
         volume: typeof parsed.volume === "number" ? Math.max(0, Math.min(1, parsed.volume)) : 0.9,
         rate: typeof parsed.rate === "number" ? Math.max(0.7, Math.min(1.5, parsed.rate)) : 1.05,
         scope: parsed.scope === "focus" ? "focus" : "all",
+        mutedStreamIds: Array.isArray(parsed.mutedStreamIds)
+          ? parsed.mutedStreamIds.filter((id): id is string => typeof id === "string")
+          : [],
       };
     }
   } catch {
     // 忽略 localStorage 不可用场景
   }
-  return { enabled: true, volume: 0.9, rate: 1.05, scope: "all" };
+  return { enabled: true, volume: 0.9, rate: 1.05, scope: "all", mutedStreamIds: [] };
 }
 
 function savePrefs(prefs: PersistedVoicePrefs): void {
@@ -44,6 +48,7 @@ interface VoiceStoreState {
   volume: number;
   rate: number;
   scope: VoiceScope;
+  mutedStreamIds: string[];
   activeProviderId: VoiceProviderId;
   speakingText: string | null;
   setEnabled: (enabled: boolean) => void;
@@ -51,6 +56,7 @@ interface VoiceStoreState {
   setVolume: (volume: number) => void;
   setRate: (rate: number) => void;
   setScope: (scope: VoiceScope) => void;
+  toggleStreamMuted: (streamId: string) => void;
   stopAll: () => void;
   testSpeak: () => void;
   handleIncomingLog: (entry: BizLogEntry) => void;
@@ -82,8 +88,8 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     if (!enabled) {
       getAnnouncer().stopAll();
     }
-    const { volume, rate, scope } = get();
-    savePrefs({ enabled, volume, rate, scope });
+    const { volume, rate, scope, mutedStreamIds } = get();
+    savePrefs({ enabled, volume, rate, scope, mutedStreamIds });
     set({ enabled });
   },
 
@@ -93,22 +99,32 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
   setVolume: (volume) => {
     const clamped = Math.max(0, Math.min(1, volume));
-    const { enabled, rate, scope } = get();
-    savePrefs({ enabled, volume: clamped, rate, scope });
+    const { enabled, rate, scope, mutedStreamIds } = get();
+    savePrefs({ enabled, volume: clamped, rate, scope, mutedStreamIds });
     set({ volume: clamped });
   },
 
   setRate: (rate) => {
     const clamped = Math.max(0.7, Math.min(1.5, rate));
-    const { enabled, volume, scope } = get();
-    savePrefs({ enabled, volume, rate: clamped, scope });
+    const { enabled, volume, scope, mutedStreamIds } = get();
+    savePrefs({ enabled, volume, rate: clamped, scope, mutedStreamIds });
     set({ rate: clamped });
   },
 
   setScope: (scope) => {
-    const { enabled, volume, rate } = get();
-    savePrefs({ enabled, volume, rate, scope });
+    const { enabled, volume, rate, mutedStreamIds } = get();
+    savePrefs({ enabled, volume, rate, scope, mutedStreamIds });
     set({ scope });
+  },
+
+  toggleStreamMuted: (streamId) => {
+    const { enabled, volume, rate, scope, mutedStreamIds } = get();
+    const exists = mutedStreamIds.includes(streamId);
+    const nextMuted = exists
+      ? mutedStreamIds.filter((id) => id !== streamId)
+      : [...mutedStreamIds, streamId];
+    savePrefs({ enabled, volume, rate, scope, mutedStreamIds: nextMuted });
+    set({ mutedStreamIds: nextMuted });
   },
 
   stopAll: () => {
@@ -134,8 +150,13 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     const voice = entry.voice;
     if (!voice) return;
 
-    const { enabled, volume, rate, scope } = get();
+    const { enabled, volume, rate, scope, mutedStreamIds } = get();
     if (!enabled) return;
+
+    // 0) 若该路摄像头已在视频画面右上角单独静音，跳过单路播报
+    if (entry.stream_id && mutedStreamIds.includes(entry.stream_id)) {
+      return;
+    }
 
     // 1) 若设置为“仅播报当前焦点画面”，忽略其他单路流告警（全局跨流告警 stream_id=null 仍播报）
     if (scope === "focus" && entry.stream_id) {
