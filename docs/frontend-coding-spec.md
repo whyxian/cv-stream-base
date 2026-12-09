@@ -35,9 +35,9 @@
 
 1. **严格类型**：
    - 严禁随意使用 `any`（必要时使用 `unknown` + 显式收窄）；所有改动必须通过 `tsc --noEmit`。
-2. **Store 与 SDK 分层**：
+2. **Store、语音驱动与 SDK 分层**：
    - HTTP 请求统一收口在 `src/sdk/api.ts`，禁止在业务组件里散落裸 `fetch`（健康探测等极少数例外除外）。
-   - 全局实时流列表归 `useStreamStore`，全局 SSE 日志流归 `useBizLogStore`，表单草稿归各自工作区局部状态。
+   - 全局实时流列表归 `useStreamStore`，全局 SSE 日志流归 `useBizLogStore`，跨端语音播报偏好与实时播报状态归 `useVoiceStore`（底层队列与 4 级兼容降级链收口在 `src/voice/`），表单草稿归各自工作区局部状态。
 3. **i18n 强类型同步**：
    - 所有用户可见文本与 `aria-label` 必须走 `useI18n().t(...)`；英文词典 `en-US.ts` 必须使用 `satisfies Record<MessageKey, string>` 保证编译期零漏译。
    - 删除页面功能时必须同步清理无用的 `ui.*` 词条。

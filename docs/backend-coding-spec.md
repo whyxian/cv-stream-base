@@ -14,7 +14,13 @@
 3. **推理服务一等实体与零重启热切换**
    - 物理算法节点按 `service_id` 独立注册在 `InferenceServiceRegistry`，**不做跨节点自动故障转移**（保障健康 GPU 节点的实时性）。
    - 摄像头管线通过 `ManagedInferenceProxy` 间接持有服务客户端，更新服务端点/参数时热替换底层实例，不重启 RTSP/FFmpeg。
-4. **依赖声明约束**
+4. **驱动级展示字典内聚与图层化渲染**
+   - 算法类别/状态的多语言映射（`DISPLAY_MAP: dict[str, DisplaySpec]`）属于算法与后端的工程契约，必须就近定义在 `inference/` 驱动旁，**禁止**暴露到 SQLite 配置表、PUT API 或前端配置表单。
+   - `ManagedInferenceProxy` 在推理返回后统一调用 `apply_display_map()` 填充 `Detection.display_label` / `display_state` / `color`；规则按原始 `label` 匹配、按 `display_label` 生成告警。
+   - `FrameRenderer` 采用无状态 `OverlayLayer` 协议组合绘制（默认 `BBoxLayer` + `HudLayer`），新增视觉叠加层（ROI、热力图等）应实现独立 Layer 并注入，禁止把业务绘制逻辑耦合进单一大函数。
+5. **语音播报规则生成与回放剥离**
+   - 客户端语音播报载荷（`VoicePayload`）统一由 `rules/` 在 `AlgoAlert.voice` 中生成，复用既有 SSE 业务日志通道下发；历史回放（`replay`）与日期查询必须剥离 `voice` 字段（详见 [语音播报与后端 TTS 扩展指南](./voice-announcement.md)）。
+6. **依赖声明约束**
    - 无头容器统一使用 `opencv-python-headless`，禁止引入带 GUI 依赖的 `opencv-python`。
 
 ---

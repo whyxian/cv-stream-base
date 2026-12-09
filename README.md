@@ -1,15 +1,21 @@
 # cv-stream-base（视觉流基座）
 
-面向工业视觉项目（YOLO 动作识别、表面缺陷检测等）的**可复用全栈项目脚手架模板**，开箱即用封装了四大核心通用能力：
+面向工业视觉项目（YOLO 动作识别、表面缺陷检测等）的**可复用全栈项目脚手架模板**，开箱即用封装了核心通用能力：
 
 1. **RTSP 视频流拉取与预处理模块（`RtspStream`）**：基于 PyAV（FFmpeg C 绑定），支持链式配置帧率（如 25FPS → 12FPS 按需降帧解码）、分辨率、长宽比模式（`letterbox` / `center_crop` / `stretch` / `keep`）、TCP 传输防花屏、假死超时检测与指数退避自动重连。
 2. **MediaMTX + FFmpeg 视频推流模块（`VideoPublisher`）**：非阻塞“丢旧保新”异步推送，支持硬件编码器自动探测（`h264_nvenc` / `h264_qsv` / `h264_videotoolbox` / `libx264`）、断帧保活与进程崩溃自拉起；前端通过 MediaMTX 原生 WebRTC（WHEP）零插件低延迟观看，支持多人同时看、2~4 路平滑扩展至 10+ 路。
-3. **三层日志体系（`LogHub`）**：
-   - **第一层（现场业务日志 `logs/biz/`）**：中文人话 + 统一错误码 + 排查建议，防刷屏去重、心跳保活、默认保存近 15 天（可按日期查询与下载），并通过 SSE 实时推送给前端日志框（刷新页面自动补发内存缓冲）。
+3. **推理服务池与双模式图层化渲染（`inference/` + `FrameRenderer`）**：
+   - 物理算法服务作为一等实体（`inference_services`）独立持久化与管理，支持 `json` / `image` 双输出模式与 `ManagedInferenceProxy` 零重启热切换。
+   - 驱动级多语言展示映射表（`DISPLAY_MAP`）就近定义在驱动旁，统一将原始 `label` / `state` 翻译为 `display_label` / `display_state` 与框色，再由可组合的 `OverlayLayer`（`BBoxLayer` + `HudLayer`）完成叠加绘制。
+4. **单流 / 跨摄像头后处理规则引擎与语音播报（`rules/` + `voice/`）**：
+   - 推理客户端与后处理规则严格解耦：单流规则支持滑动窗口与连续帧防抖，跨摄像头规则支持多流状态同步与联动告警，并在前后端三层强制校验驱动模式与规则兼容性。
+   - 规则引擎内置 `VoicePayload` 生成能力，复用全局 SSE 业务日志通道下发（历史回放自动剥离），前端提供 `AudioUrl -> Web Speech -> Electron 原生 TTS -> Beep` 四级跨端降级播报。
+5. **三层日志体系（`LogHub`）**：
+   - **第一层（现场业务日志 `logs/biz/`）**：中英双轨人话 + 统一错误码 + 排查建议，防刷屏去重、心跳保活、默认保存近 15 天（可按日期查询与下载），并通过 SSE 实时推送给前端日志框（刷新页面自动补发内存缓冲）。
    - **第二层（开发日志 `logs/dev/`）**：标准轮转 + gzip 压缩，支持 `app.log`（全量总表）、`error.log`（异常专表）、`modules/*.log`（按模块分表），三者均可在 `settings.yaml` 独立开关，默认全开。
    - **第三层（AI 诊断日志 `logs/ai/`）**：高信噪比 NDJSON 事件流，自动关联业务错误码、源码 `file:line`、脱敏后的配置、实时流指标快照、最近状态面包屑（`recent_breadcrumbs`）与完整堆栈；触发异常时自动在 `logs/ai/incidents/` 沉淀单个几 KB 的故障快照 JSON 包，直接喂给 AI 秒定位根因。
-4. **Electron + React 通用前端组件 + Mock RTSP 测试服务**：
-   - 前端提供 4 个可自由组合的通用组件（`StreamPlayer` / `StreamWall` / `BizLogPanel` / `StreamLogCard`），支持单/多宫格视频墙、固定单流日志框、可切换/跟随焦点总日志框、近 15 天历史复盘与导出。
+6. **Electron + React 战术监控台与 Mock RTSP 测试服务**：
+   - 采用 Palantir 暗色战术设计系统，左侧 52px 导航 Rail 无缝切换**实时监控大屏**与 `/01 推理服务池`、`/02 摄像头接入`、`/03 跨摄像头联动` 三栏按比例配置工作台（自带实时 Inspector 与视频预览），并提供可复用的 `StreamPlayer` / `StreamWall` / `BizLogPanel` / `StreamLogCard` 组件。
    - 内置 `cv-mock-rtsp` 工具，支持把现场发来的 `.mp4/.avi/.mkv` 一键转为循环 RTSP 测试流（无视频素材时可自动生成合成流），并支持**断流故障注入**专门验证重连和日志链路。
 
 ---
@@ -33,24 +39,30 @@ cv-stream-base/
 ├── infra/
 │   ├── mediamtx/mediamtx.yml   # 开启 RTSP / WebRTC(WHEP) / HLS
 │   └── mock-rtsp/Dockerfile
-├── backend/                    # Python (uv + FastAPI + PyAV + OpenCV)
-│   ├── config/settings.yaml    # 流配置、推流参数、三层日志开关
+├── backend/                    # Python (uv + FastAPI + PyAV + OpenCV + SQLite)
+│   ├── config/settings.yaml    # 默认基础配置、推流参数、三层日志开关
 │   ├── src/cv_stream_base/
+│   │   ├── config.py           # 统一 Pydantic 配置模型（服务池 / 摄像头 / 规则）
 │   │   ├── core/
-│   │   │   ├── ingest/         # 模块1：RtspStream、图像比例变换
-│   │   │   ├── publish/        # 模块2：VideoPublisher (FFmpeg -> MediaMTX)
-│   │   │   ├── pipeline/       # 双模式管线、中文画框渲染、多流管理器
-│   │   │   └── logging/        # 模块3：三层 LogHub、ErrorCode、自动脱敏
-│   │   ├── adapters/           # 【新项目扩展区】JSON / Image 双模式算法适配器
+│   │   │   ├── ingest/         # 拉流：RtspStream、图像比例变换
+│   │   │   ├── publish/        # 推流：VideoPublisher (FFmpeg -> MediaMTX)
+│   │   │   ├── pipeline/       # 双模式管线、图层化 FrameRenderer、多流管理器
+│   │   │   ├── logging/        # 三层 LogHub、ErrorCode、自动脱敏
+│   │   │   ├── storage/        # SQLite 持久化（服务池 / 摄像头 / 联动规则 / 业务日志）
+│   │   │   └── i18n/           # 后端中英双语词典与语言协商
+│   │   ├── inference/          # 【新项目扩展区】无状态推理驱动、DISPLAY_MAP、服务池注册表与热切换代理
+│   │   ├── rules/              # 【新项目扩展区】单流防抖规则、跨摄像头联动规则与协调器
 │   │   ├── mock_rtsp/          # 视频文件转 RTSP + 合成流 + 断流注入 CLI
-│   │   └── api/                # REST + SSE 业务日志接口
+│   │   └── api/                # REST CRUD + SSE 业务日志与元信息接口
 │   └── tests/
-└── frontend/                   # Electron + Vite + React + TypeScript + Tailwind + Zustand
-    ├── electron/               # Electron 主进程 & preload
+└── frontend/                   # Electron + Vite + React 19 + TypeScript + Tailwind + Zustand
+    ├── electron/               # Electron 主进程 & preload（含系统原生 TTS IPC 桥接）
     └── src/
+        ├── i18n/               # 前端强类型中英双语词典
+        ├── voice/              # 跨端语音播报队列与 4 级兼容降级驱动
         ├── sdk/                # REST 客户端、WebRTC WHEP 播放器 Hook
-        ├── stores/             # 流状态 & 全局单连接 SSE 日志 Store
-        └── components/         # StreamPlayer / StreamWall / BizLogPanel / StreamLogCard
+        ├── stores/             # 流状态 / 全局单连接 SSE 日志 / 语音播报 Store
+        └── components/         # 监控大屏组件 + 三栏配置工作台 + 语音控制浮层
 ```
 
 ---
@@ -169,12 +181,14 @@ while True:
 
 ### 2. 基于本模板接入新算法项目
 
-1. 在 `backend/src/cv_stream_base/adapters/` 下新建适配器，实现 `AlgorithmAdapter` 协议：
-   - **算法返回 JSON 检测框**：返回 `AlgoResult(detections=[...], alerts=[...])`，脚手架内置 `FrameRenderer` 自动画框（支持中文标签缓存渲染）。
-   - **算法直接返回处理后图像**：返回 `AlgoResult(rendered_image=img, alerts=[...])`，直接透传推流。
-   - 如果算法是标准 HTTP 接口，可直接在 `settings.yaml` 中使用内置的 `http_json` 或 `http_image` 适配器并配置 `endpoint`。
-2. 在 `backend/src/cv_stream_base/adapters/__init__.py` 注册你的适配器名称。
-3. 在 `backend/config/settings.yaml` 添加摄像头 RTSP 地址与 `adapter` 名称即可运行。
+1. **注册无状态推理驱动（`backend/src/cv_stream_base/inference/`）**：
+   - 使用 `@register_inference` 注册新驱动，声明 `output_mode`（`"json"` 或 `"image"`）、Pydantic 参数模型 `params_model` 与驱动专属多语言展示字典 `display_map: dict[str, DisplaySpec]`（将算法原始 `label` / `state` 映射为多语言展示文案与画框颜色）。
+   - 若外部算法为标准 HTTP 接口，可直接使用内置的 `http_json` 或 `http_image` 驱动。
+   - **JSON 模式**由 `ManagedInferenceProxy` 自动翻译 `display_label` / `display_state`，并交由内置图层化 `FrameRenderer`（`BBoxLayer` + `HudLayer`，可按需追加自定义 `OverlayLayer`）绘制；**Image 模式**直接透传算法渲染图。
+2. **注册有状态后处理规则（`backend/src/cv_stream_base/rules/`）**：
+   - 使用 `@register_rule` 注册单流规则（`StreamRule`）或跨摄像头联动规则（`MultiStreamRule`），通过 `supported_modes` 声明兼容的输出模式（`json` / `image`），利用 `SlidingWindowCounter` 做时序防抖，并通过 `AlgoAlert(voice=VoicePayload(...))` 产出业务告警与客户端语音播报。
+3. **在界面完成服务注册与热绑定**：
+   - 在前端左侧导航栏 `/01 推理服务池` 注册独立物理算法节点（如 `helmet_gpu_1`），再在 `/02 摄像头接入` 选择该服务与规则链即可零重启热生效（配置持久化于 SQLite `backend/data/cv_stream.db`）。
 
 ### 3. 三层日志使用规范
 
