@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from cv_stream_base.config import InferenceServiceConfig
@@ -73,6 +74,21 @@ class _ManagedService:
     output_mode: Literal["json", "image"]
     client: InferenceClient | None
     display_map: dict[str, DisplaySpec]
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    in_flight: int = 0
+    retired: bool = False
+
+
+def _retire_service(entry: _ManagedService) -> None:
+    """标记旧服务实例为已退役；仅当在途推理数为 0 时立即关闭底层客户端。"""
+    should_close = False
+    with entry.lock:
+        entry.retired = True
+        if entry.in_flight == 0:
+            should_close = True
+    if should_close and entry.client is not None:
+        with contextlib.suppress(Exception):
+            entry.client.close()
 
 
 class ManagedInferenceProxy:
@@ -91,11 +107,11 @@ class ManagedInferenceProxy:
         return self._service_id
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        client, display_map = self._registry.get_runtime(self._service_id)
-        if client is None:
-            raise RuntimeError(f"Inference service unavailable or disabled: {self._service_id}")
-        result = client.process(packet)
-        return apply_display_map(result, display_map)
+        with self._registry.acquire_runtime(self._service_id) as (client, display_map):
+            if client is None:
+                raise RuntimeError(f"Inference service unavailable or disabled: {self._service_id}")
+            result = client.process(packet)
+            return apply_display_map(result, display_map)
 
     def close(self) -> None:
         # 底层连接池由 InferenceServiceRegistry 统一生命周期管理，单路管线关闭时不关闭共享客户端
@@ -117,6 +133,7 @@ class InferenceServiceRegistry:
         self._factories = dict(driver_factories)
         self._specs = dict(driver_specs or {})
         self._lock = threading.RLock()
+        self._configure_lock = threading.Lock()
         self._services: dict[str, _ManagedService] = {}
 
     def validate_configs(
@@ -147,29 +164,52 @@ class InferenceServiceRegistry:
         *,
         locale: str | None = None,
     ) -> list[InferenceServiceConfig]:
-        """原子热重载全部推理服务：先实例化新客户端再切换引用，最后安全关闭被替换的旧客户端。"""
+        """按 service_id 增量热重载推理服务：未变更服务直接复用客户端，退役旧客户端待在途请求归零后关闭。"""
         normalized = self.validate_configs(configs, locale=locale)
-        next_map: dict[str, _ManagedService] = {}
-        for cfg in normalized:
-            spec = self._specs.get(cfg.driver)
-            output_mode: Literal["json", "image"] = spec.output_mode if spec else "json"
-            client = self._factories[cfg.driver](cfg.params) if cfg.enabled else None
-            next_map[cfg.service_id] = _ManagedService(
-                config=cfg,
-                output_mode=output_mode,
-                client=client,
-                display_map=dict(spec.display_map) if spec is not None else {},
-            )
+        with self._configure_lock:
+            with self._lock:
+                current_map = dict(self._services)
 
-        with self._lock:
-            old_services = list(self._services.values())
-            self._services = next_map
+            next_map: dict[str, _ManagedService] = {}
+            retired_entries: list[_ManagedService] = []
 
-        # 替换完成后统一关闭旧连接池，避免热切期间阻塞正在推理的线程
-        for old in old_services:
-            if old.client is not None:
-                with contextlib.suppress(Exception):
-                    old.client.close()
+            # 1) 增量比对：driver/enabled/params 均未变化时直接复用既有客户端连接池
+            for cfg in normalized:
+                old_entry = current_map.get(cfg.service_id)
+                if (
+                    old_entry is not None
+                    and old_entry.config.driver == cfg.driver
+                    and old_entry.config.enabled == cfg.enabled
+                    and old_entry.config.params == cfg.params
+                ):
+                    with self._lock:
+                        old_entry.config = cfg
+                    next_map[cfg.service_id] = old_entry
+                    continue
+
+                spec = self._specs.get(cfg.driver)
+                output_mode: Literal["json", "image"] = spec.output_mode if spec else "json"
+                client = self._factories[cfg.driver](cfg.params) if cfg.enabled else None
+                next_map[cfg.service_id] = _ManagedService(
+                    config=cfg,
+                    output_mode=output_mode,
+                    client=client,
+                    display_map=dict(spec.display_map) if spec is not None else {},
+                )
+                if old_entry is not None:
+                    retired_entries.append(old_entry)
+
+            # 2) 收集本次被移除的服务
+            for sid, old_entry in current_map.items():
+                if sid not in next_map:
+                    retired_entries.append(old_entry)
+
+            with self._lock:
+                self._services = next_map
+
+            # 3) 退役被替换或删除的旧服务（in_flight == 0 时立即关闭，否则由最后退出推理的线程关闭）
+            for old in retired_entries:
+                _retire_service(old)
 
         return normalized
 
@@ -186,6 +226,32 @@ class InferenceServiceRegistry:
     def get_client(self, service_id: str) -> InferenceClient | None:
         client, _ = self.get_runtime(service_id)
         return client
+
+    @contextlib.contextmanager
+    def acquire_runtime(self, service_id: str) -> Iterator[tuple[InferenceClient | None, dict[str, DisplaySpec]]]:
+        """原子获取共享推理客户端并维护在途引用计数，保障热重载期间正在推理的请求不被提前关闭。"""
+        with self._lock:
+            entry = self._services.get(service_id)
+            if entry is None or not entry.config.enabled or entry.client is None:
+                yield None, {}
+                return
+            with entry.lock:
+                if entry.retired:
+                    yield None, {}
+                    return
+                entry.in_flight += 1
+
+        try:
+            yield entry.client, entry.display_map
+        finally:
+            should_close = False
+            with entry.lock:
+                entry.in_flight = max(0, entry.in_flight - 1)
+                if entry.retired and entry.in_flight == 0:
+                    should_close = True
+            if should_close and entry.client is not None:
+                with contextlib.suppress(Exception):
+                    entry.client.close()
 
     def get_runtime(self, service_id: str) -> tuple[InferenceClient | None, dict[str, DisplaySpec]]:
         """原子获取当前服务对应的共享推理客户端与驱动级展示映射字典。"""
@@ -214,6 +280,4 @@ class InferenceServiceRegistry:
             entries = list(self._services.values())
             self._services.clear()
         for entry in entries:
-            if entry.client is not None:
-                with contextlib.suppress(Exception):
-                    entry.client.close()
+            _retire_service(entry)

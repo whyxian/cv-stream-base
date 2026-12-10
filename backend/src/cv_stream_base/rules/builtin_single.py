@@ -79,10 +79,9 @@ class ConsecutiveAlertRule:
     def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
         # 1) 在当前帧检测框中匹配目标告警框，更新时序滑窗与连续帧计数
         matched = self._find_matching_detection(snapshot.result.detections)
-        if not self._counter.record(matched is not None, now_mono=snapshot.mono_ts):
+        if not self._counter.record(matched is not None, now_mono=snapshot.mono_ts) or matched is None:
             return []
 
-        assert matched is not None
         # 2) 命中防抖阈值且不在冷却期：生成结构化 message_key 告警与可选语音播报指令
         voice = (
             VoicePayload(

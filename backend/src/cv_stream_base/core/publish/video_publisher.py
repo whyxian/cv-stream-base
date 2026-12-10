@@ -16,6 +16,7 @@ from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger
 
 _HW_ENCODER_CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_videotoolbox")
 _DETECTED_ENCODER_CACHE: dict[str, str] = {}
+_ENCODER_CACHE_LOCK = threading.Lock()
 
 
 def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
@@ -45,9 +46,12 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     resolved = resolve_ffmpeg_binary(ffmpeg_bin)
     if resolved is None:
         return "libx264"
-    if resolved in _DETECTED_ENCODER_CACHE:
-        return _DETECTED_ENCODER_CACHE[resolved]
+    with _ENCODER_CACHE_LOCK:
+        cached = _DETECTED_ENCODER_CACHE.get(resolved)
+    if cached is not None:
+        return cached
 
+    detected = "libx264"
     try:
         # 2) 查询 FFmpeg 编译支持的编码器列表，按 NVENC -> QSV -> VideoToolbox 优先级筛查
         proc = subprocess.run(
@@ -84,14 +88,15 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
                     check=False,
                 )
                 if test.returncode == 0:
-                    _DETECTED_ENCODER_CACHE[resolved] = enc
-                    return enc
+                    detected = enc
+                    break
     except Exception:
         pass
 
-    # 4) 所有硬编不可用或探测异常时，安全回退到通用软编 libx264 并写入缓存
-    _DETECTED_ENCODER_CACHE[resolved] = "libx264"
-    return "libx264"
+    # 4) 写入缓存并返回结果（所有硬编不可用或探测异常时回退 libx264）
+    with _ENCODER_CACHE_LOCK:
+        _DETECTED_ENCODER_CACHE[resolved] = detected
+    return detected
 
 
 @dataclass
@@ -172,6 +177,8 @@ class VideoPublisher:
         # 运行态与单槽帧缓冲
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
+        self._proc_lock = threading.Lock()
+        self._metrics_lock = threading.Lock()
         self._latest_frame: np.ndarray | None = None
         self._latest_seq: int = 0
         self._last_written_seq: int = 0
@@ -264,10 +271,12 @@ class VideoPublisher:
 
         # 2) 加锁执行单槽覆盖：若上一帧尚未被推流线程取走则记为丢帧，并保证内存连续以便高效 tobytes()
         with self._lock:
-            if self._latest_seq > self._last_written_seq:
-                self._metrics.dropped_frames += 1
+            dropped = self._latest_seq > self._last_written_seq
             self._latest_frame = np.ascontiguousarray(frame)
             self._latest_seq += 1
+        if dropped:
+            with self._metrics_lock:
+                self._metrics.dropped_frames += 1
         return True
 
     def get_play_urls(self) -> dict[str, str]:
@@ -279,7 +288,8 @@ class VideoPublisher:
         }
 
     def get_metrics(self) -> dict[str, Any]:
-        return self._metrics.to_dict()
+        with self._metrics_lock:
+            return self._metrics.to_dict()
 
     # ---- FFmpeg 子进程管理与看门狗 ----
 
@@ -369,8 +379,9 @@ class VideoPublisher:
 
     def _terminate_process(self) -> None:
         """优雅终止 FFmpeg 子进程：先关 stdin 触发正常收尾，超时未退出再 terminate/kill。"""
-        proc = self._proc
-        self._proc = None
+        with self._proc_lock:
+            proc = self._proc
+            self._proc = None
         if proc is None:
             return
         try:
@@ -409,9 +420,14 @@ class VideoPublisher:
         while not self._stop_event.is_set():
             try:
                 proc = self._spawn_process()
-                self._proc = proc
-                self._metrics.running = True
-                self._metrics.last_error = None
+                with self._proc_lock:
+                    self._proc = proc
+                if self._stop_event.is_set():
+                    self._terminate_process()
+                    break
+                with self._metrics_lock:
+                    self._metrics.running = True
+                    self._metrics.last_error = None
                 backoff = 1.0
 
                 win_start = time.monotonic()
@@ -438,22 +454,27 @@ class VideoPublisher:
                             next_tick = time.monotonic()
                             continue
                         frame_to_write = self._get_placeholder()
-                        self._metrics.keepalive_frames += 1
+                        with self._metrics_lock:
+                            self._metrics.keepalive_frames += 1
                     else:
                         frame_to_write = frame
                         if not is_new:
-                            self._metrics.keepalive_frames += 1
+                            with self._metrics_lock:
+                                self._metrics.keepalive_frames += 1
 
                     # 4) 写入 FFmpeg stdin 管道并每秒刷新一次推流 FPS 指标
                     stdin = proc.stdin
-                    assert stdin is not None
+                    if stdin is None:
+                        raise RuntimeError("FFmpeg stdin pipe is unavailable")
                     stdin.write(frame_to_write.tobytes())
-                    self._metrics.pushed_frames += 1
+                    with self._metrics_lock:
+                        self._metrics.pushed_frames += 1
                     win_frames += 1
 
                     now = time.monotonic()
                     if now - win_start >= 1.0:
-                        self._metrics.push_fps = win_frames / (now - win_start)
+                        with self._metrics_lock:
+                            self._metrics.push_fps = win_frames / (now - win_start)
                         win_start = now
                         win_frames = 0
 
@@ -477,14 +498,18 @@ class VideoPublisher:
                 self._stop_event.wait(backoff)
                 backoff = min(15.0, backoff * 2.0)
             finally:
-                self._metrics.running = False
+                with self._metrics_lock:
+                    self._metrics.running = False
                 self._terminate_process()
 
     def _handle_crash(self, code: ErrorCode, exc: Exception, backoff: float) -> None:
-        self._metrics.restart_count += 1
-        self._metrics.last_error = str(exc)
+        with self._metrics_lock:
+            self._metrics.restart_count += 1
+            self._metrics.last_error = str(exc)
+            restart_count = self._metrics.restart_count
+            encoder = self._metrics.encoder
         if self._log:
-            self._log.breadcrumb("ffmpeg_crashed", restart_count=self._metrics.restart_count)
+            self._log.breadcrumb("ffmpeg_crashed", restart_count=restart_count)
             dev_key = (
                 "log.dev.push_pipe_broken" if code == ErrorCode.PUSH_PIPE_BROKEN else "log.dev.push_process_crashed"
             )
@@ -494,7 +519,7 @@ class VideoPublisher:
                 code=code,
                 dev_msg=t(dev_key),
                 context={
-                    "encoder": self._metrics.encoder,
+                    "encoder": encoder,
                     "path": self._path,
                     "stderr_tail": list(self._stderr_tail)[-10:],
                 },

@@ -45,13 +45,12 @@ class RuleCoordinator:
         self._latest: dict[str, FrameInferenceSnapshot] = {}
         self._rules: dict[str, _RegisteredMultiRule] = {}
 
-    def configure(
+    def _build_validated(
         self,
         configs: list[MultiStreamRuleConfig],
         *,
         locale: str | None = None,
-    ) -> list[MultiStreamRuleConfig]:
-        """全量校验并原子热重载跨摄像头规则列表（校验失败不影响当前运行中的规则）。"""
+    ) -> tuple[dict[str, _RegisteredMultiRule], list[MultiStreamRuleConfig]]:
         validated_entries: dict[str, _RegisteredMultiRule] = {}
         validated_configs: list[MultiStreamRuleConfig] = []
 
@@ -68,6 +67,26 @@ class RuleCoordinator:
                 instance=instance,
             )
             validated_configs.append(normalized_cfg)
+        return validated_entries, validated_configs
+
+    def validate_configs(
+        self,
+        configs: list[MultiStreamRuleConfig],
+        *,
+        locale: str | None = None,
+    ) -> list[MultiStreamRuleConfig]:
+        """校验全量跨摄像头联合规则配置（不修改当前运行态，供持久化前预校验）。"""
+        _, validated_configs = self._build_validated(configs, locale=locale)
+        return validated_configs
+
+    def configure(
+        self,
+        configs: list[MultiStreamRuleConfig],
+        *,
+        locale: str | None = None,
+    ) -> list[MultiStreamRuleConfig]:
+        """全量校验并原子热重载跨摄像头规则列表（校验失败不影响当前运行中的规则）。"""
+        validated_entries, validated_configs = self._build_validated(configs, locale=locale)
 
         # 2) 原子切换生效规则表（保留禁用态配置供前端管理展示，但运行期跳过执行）
         with self._lock:
@@ -86,11 +105,11 @@ class RuleCoordinator:
 
     def publish(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
         """接收单路管线的最新推理快照并执行所有关联的跨摄像头联合规则。"""
-        emitted: list[AlgoAlert] = []
+        pending: list[tuple[MultiStreamRuleConfig, AlgoAlert]] = []
         with self._lock:
             self._latest[snapshot.stream_id] = snapshot
             if not self._rules:
-                return emitted
+                return []
 
             for reg in self._rules.values():
                 if reg.instance is None or not reg.config.enabled:
@@ -103,10 +122,13 @@ class RuleCoordinator:
                     stream_ids=reg.config.stream_ids,
                 )
                 for alert in alerts:
-                    emitted.append(alert)
-                    self._dispatch_alert(reg.config, snapshot, alert)
+                    pending.append((reg.config, alert))
 
-        return emitted
+        # 释放锁后再派发日志与异步事件入库，避免持锁阻塞其他流上报
+        for rule_cfg, alert in pending:
+            self._dispatch_alert(rule_cfg, snapshot, alert)
+
+        return [alert for _, alert in pending]
 
     def _dispatch_alert(
         self,
@@ -152,17 +174,27 @@ class RuleCoordinator:
                     voice=voice_dict,
                 )
 
-        # 跨流联合告警自动归档至 SQLite events 表，便于事后按规则或时间段统计复盘
-        if self._db is not None and alert.level in ("WARNING", "ERROR"):
+        # 跨流联合告警优先通过 LogHub 异步队列归档至 SQLite events 表，兼容未升级 LogHub 时回退同步写库
+        if alert.level in ("WARNING", "ERROR"):
             summary = (
                 entry.message
                 if entry is not None
                 else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
             )
-            self._db.insert_event(
-                stream_id=snapshot.stream_id,
-                event_type=f"multi_rule:{rule_cfg.rule}",
-                level=alert.level,
-                summary=summary,
-                detail=detail,
-            )
+            record_fn = getattr(self._log_hub, "record_event", None) if self._log_hub is not None else None
+            if callable(record_fn):
+                record_fn(
+                    stream_id=snapshot.stream_id,
+                    event_type=f"multi_rule:{rule_cfg.rule}",
+                    level=alert.level,
+                    summary=summary,
+                    detail=detail,
+                )
+            elif self._db is not None:
+                self._db.insert_event(
+                    stream_id=snapshot.stream_id,
+                    event_type=f"multi_rule:{rule_cfg.rule}",
+                    level=alert.level,
+                    summary=summary,
+                    detail=detail,
+                )

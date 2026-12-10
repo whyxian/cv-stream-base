@@ -60,6 +60,7 @@ class RtspStream:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._slot_cond = threading.Condition()
+        self._metrics_lock = threading.Lock()
         self._latest_packet: FramePacket | None = None
         self._last_consumed_id: int = 0
         self._metrics = IngestMetrics(stream_id=self.stream_id)
@@ -117,7 +118,8 @@ class RtspStream:
         if self._thread is not None and self._thread.is_alive():
             return self
         self._stop_event.clear()
-        self._metrics.state = StreamState.CONNECTING
+        with self._metrics_lock:
+            self._metrics.state = StreamState.CONNECTING
         thread = threading.Thread(
             target=self._run_loop,
             name=f"rtsp-ingest-{self.stream_id}",
@@ -135,7 +137,8 @@ class RtspStream:
         # 2) 等待后台拉流线程安全退出并刷新状态
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=timeout)
-        self._metrics.state = StreamState.STOPPED
+        with self._metrics_lock:
+            self._metrics.state = StreamState.STOPPED
         if self._log:
             self._log.breadcrumb("stopped")
             self._log.dev_info(t("log.dev.rtsp_stopped"))
@@ -198,7 +201,8 @@ class RtspStream:
         }
 
     def get_metrics(self) -> dict[str, Any]:
-        data = self._metrics.to_dict()
+        with self._metrics_lock:
+            data = self._metrics.to_dict()
         data["config"] = self.get_config_summary()
         return data
 
@@ -225,7 +229,8 @@ class RtspStream:
 
         # 1) 外层重连循环：维护 CONNECTING / RECONNECTING 状态并按指数退避恢复断连
         while not self._stop_event.is_set():
-            self._metrics.state = StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
+            with self._metrics_lock:
+                self._metrics.state = StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
             if self._log:
                 self._log.breadcrumb("connecting", attempt=attempt, url=self.rtsp_url)
                 self._log.dev_info(
@@ -248,8 +253,9 @@ class RtspStream:
                     raise RuntimeError("No video stream found in container")
 
                 video_stream.thread_type = "AUTO"
-                self._metrics.state = StreamState.RUNNING
-                self._metrics.last_error = None
+                with self._metrics_lock:
+                    self._metrics.state = StreamState.RUNNING
+                    self._metrics.last_error = None
 
                 if self._log:
                     self._log.breadcrumb("connected", attempt=attempt)
@@ -282,16 +288,16 @@ class RtspStream:
                         break
 
                     now_mono = time.monotonic()
-                    self._metrics.total_decoded_frames += 1
                     decoded_in_window += 1
-
                     elapsed = now_mono - fps_window_start
-                    if elapsed >= 1.0:
-                        self._metrics.src_fps = decoded_in_window / elapsed
-                        self._metrics.out_fps = emitted_in_window / elapsed
-                        fps_window_start = now_mono
-                        decoded_in_window = 0
-                        emitted_in_window = 0
+                    with self._metrics_lock:
+                        self._metrics.total_decoded_frames += 1
+                        if elapsed >= 1.0:
+                            self._metrics.src_fps = decoded_in_window / elapsed
+                            self._metrics.out_fps = emitted_in_window / elapsed
+                            fps_window_start = now_mono
+                            decoded_in_window = 0
+                            emitted_in_window = 0
 
                     # 4) 懒加载 YUV->BGR 节流：未命中目标 FPS 窗口时直接跳过昂贵的色彩转换与缩放
                     if last_emit_mono > 0 and (now_mono - last_emit_mono) < min_interval:
@@ -312,15 +318,19 @@ class RtspStream:
 
                     last_emit_mono = now_mono
                     emitted_in_window += 1
-                    self._metrics.total_emitted_frames += 1
-                    self._metrics.last_frame_ts = time.time()
+                    now_wall = time.time()
+                    with self._metrics_lock:
+                        self._metrics.total_emitted_frames += 1
+                        self._metrics.last_frame_ts = now_wall
+                        frame_id = self._metrics.total_emitted_frames
+                        src_fps = self._metrics.src_fps
 
                     packet = FramePacket(
                         image=processed,
                         stream_id=self.stream_id,
-                        frame_id=self._metrics.total_emitted_frames,
-                        capture_ts=self._metrics.last_frame_ts,
-                        src_fps=self._metrics.src_fps,
+                        frame_id=frame_id,
+                        capture_ts=now_wall,
+                        src_fps=src_fps,
                         original_size=(orig_w, orig_h),
                     )
                     self._publish_slot(packet)
@@ -337,12 +347,14 @@ class RtspStream:
 
                 # 6) 异常归类与指数退避重连：超出最大重试次数进入 ERROR 态，否则可中断等待
                 attempt += 1
-                self._metrics.reconnect_count += 1
-                self._metrics.last_error = f"{type(exc).__name__}: {exc}"
+                with self._metrics_lock:
+                    self._metrics.reconnect_count += 1
+                    self._metrics.last_error = f"{type(exc).__name__}: {exc}"
                 err_code = self._classify_error(exc)
 
                 if self._max_retries >= 0 and attempt > self._max_retries:
-                    self._metrics.state = StreamState.ERROR
+                    with self._metrics_lock:
+                        self._metrics.state = StreamState.ERROR
                     if self._log:
                         self._log.breadcrumb("retry_exhausted", attempts=attempt - 1)
                         self._log.biz_error(
@@ -359,7 +371,8 @@ class RtspStream:
                     self._retry_max_delay,
                     self._retry_base_delay * (self._retry_backoff ** (attempt - 1)),
                 )
-                self._metrics.state = StreamState.RECONNECTING
+                with self._metrics_lock:
+                    self._metrics.state = StreamState.RECONNECTING
                 if self._log:
                     self._log.breadcrumb(
                         "reconnect_scheduled",
@@ -390,10 +403,12 @@ class RtspStream:
     def _publish_slot(self, packet: FramePacket) -> None:
         """单槽位覆盖写入（丢旧保新）：若上一帧未被消费则计入丢帧，随后唤醒所有等待方。"""
         with self._slot_cond:
-            if self._latest_packet is not None and self._latest_packet.frame_id > self._last_consumed_id:
-                self._metrics.dropped_frames += 1
+            dropped = self._latest_packet is not None and self._latest_packet.frame_id > self._last_consumed_id
             self._latest_packet = packet
             self._slot_cond.notify_all()
+        if dropped:
+            with self._metrics_lock:
+                self._metrics.dropped_frames += 1
 
     @staticmethod
     def _classify_error(exc: Exception) -> ErrorCode:
