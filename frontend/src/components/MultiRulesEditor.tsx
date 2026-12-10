@@ -10,13 +10,18 @@ import { DynamicParamsForm } from "./DynamicParamsForm";
 export interface MultiRulesEditorProps {
   multiRuleMetas: RuleMeta[];
   onJumpToCamera?: (streamId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /**
  * 跨摄像头联动规则可视化配置面板（Palantir Gotham 暗色战术风）：
  * 支持新增/编辑/删除多摄像头联合规则、勾选参与摄像头、Schema 驱动参数表单及 SQLite 实时热重载（不中断视频流）。
  */
-export function MultiRulesEditor({ multiRuleMetas, onJumpToCamera }: MultiRulesEditorProps) {
+export function MultiRulesEditor({
+  multiRuleMetas,
+  onJumpToCamera,
+  onDirtyChange,
+}: MultiRulesEditorProps) {
   const { t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
@@ -27,6 +32,10 @@ export function MultiRulesEditor({ multiRuleMetas, onJumpToCamera }: MultiRulesE
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   // 1) 挂载时从后端加载当前 SQLite 持久化的全部跨摄像头联动规则
   useEffect(() => {
@@ -80,6 +89,15 @@ export function MultiRulesEditor({ multiRuleMetas, onJumpToCamera }: MultiRulesE
 
   const handleRemove = () => {
     if (!currentRule) return;
+    if (
+      !window.confirm(
+        t("ui.modal.confirm_delete_rule", {
+          name: currentRule.name || currentRule.rule_id,
+        }),
+      )
+    ) {
+      return;
+    }
     const next = rules.filter((_, i) => i !== selectedIdx);
     setRules(next);
     setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));
