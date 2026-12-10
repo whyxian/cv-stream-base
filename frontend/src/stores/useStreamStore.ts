@@ -1,41 +1,65 @@
 import { create } from "zustand";
-import { DEFAULT_API_BASE_URL, fetchStreams, restartStream, stopStream } from "../sdk/api";
+import {
+  DEFAULT_API_BASE_URL,
+  fetchStreams,
+  restartStream,
+  setApiClientToken,
+  stopStream,
+} from "../sdk/api";
 import type { StreamSummary } from "../types";
 
 const STORAGE_KEY = "cv_stream_base_api_url";
+const TOKEN_STORAGE_KEY = "cv_stream_base_api_token";
 
-// 优先恢复用户上次保存的后端地址；隐私模式或存储受限时静默回退默认地址
+// 优先恢复用户上次保存的后端地址（允许空字符串表示同源相对路径）；隐私模式或存储受限时静默回退默认地址
 function getInitialApiUrl(): string {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) || DEFAULT_API_BASE_URL;
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return saved !== null ? saved : DEFAULT_API_BASE_URL;
   } catch {
     return DEFAULT_API_BASE_URL;
   }
 }
 
+function getInitialApiToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
 interface StreamStoreState {
   apiBaseUrl: string;
+  apiToken: string;
   streams: StreamSummary[];
   activeStreamId: string | null;
   loading: boolean;
+  initialized: boolean;
   error: string | null;
   setApiBaseUrl: (url: string) => void;
+  setApiToken: (token: string) => void;
   setActiveStreamId: (streamId: string | null) => void;
   refreshStreams: () => Promise<void>;
   restart: (streamId: string) => Promise<void>;
   stop: (streamId: string) => Promise<void>;
 }
 
+const initialToken = getInitialApiToken();
+setApiClientToken(initialToken);
+
 export const useStreamStore = create<StreamStoreState>((set, get) => ({
   apiBaseUrl: getInitialApiUrl(),
+  apiToken: initialToken,
   streams: [],
   activeStreamId: null,
   loading: false,
+  initialized: false,
   error: null,
 
-  // 1) 规范化并持久化后端 API 地址，随后立即刷新流列表以验证连通性
+  // 1) 规范化并持久化后端 API 地址（保留空字符串以支持同源部署），随后立即刷新流列表以验证连通性
   setApiBaseUrl: (url) => {
-    const clean = url.trim().replace(/\/+$/, "") || DEFAULT_API_BASE_URL;
+    const clean = url.trim().replace(/\/+$/, "");
     try {
       window.localStorage.setItem(STORAGE_KEY, clean);
     } catch {
@@ -43,6 +67,17 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
     }
     set({ apiBaseUrl: clean });
     void get().refreshStreams();
+  },
+
+  setApiToken: (token) => {
+    const clean = token.trim();
+    setApiClientToken(clean);
+    try {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, clean);
+    } catch {
+      // 忽略本地存储写入异常
+    }
+    set({ apiToken: clean });
   },
 
   setActiveStreamId: (streamId) => set({ activeStreamId: streamId }),
@@ -58,11 +93,18 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
         activeStreamId && items.some((s) => s.stream_id === activeStreamId)
           ? activeStreamId
           : (items[0]?.stream_id ?? null);
-      set({ streams: items, activeStreamId: nextActive, error: null, loading: false });
+      set({
+        streams: items,
+        activeStreamId: nextActive,
+        error: null,
+        loading: false,
+        initialized: true,
+      });
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : String(err),
         loading: false,
+        initialized: true,
       });
     }
   },

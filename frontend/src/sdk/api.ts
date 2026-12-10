@@ -23,14 +23,32 @@ export const DEFAULT_API_BASE_URL =
       ? ""
       : "http://127.0.0.1:8000";
 
+const API_TOKEN_STORAGE_KEY = "cv_stream_base_api_token";
+let memoryApiToken: string | null = null;
+
+export function setApiClientToken(token: string): void {
+  memoryApiToken = token.trim();
+}
+
+export function getApiToken(): string {
+  if (memoryApiToken !== null) return memoryApiToken;
+  try {
+    return window.localStorage.getItem(API_TOKEN_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function normalizeBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
 }
 
-// 统一构造带 Accept-Language 的请求头，确保后端路由报错与适配器 Schema 自动跟随前端当前语言
+// 统一构造带 Accept-Language 与可选 X-API-Key 的请求头，确保后端路由报错与鉴权自动跟随前端状态
 function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getApiToken();
   return {
     "Accept-Language": getCurrentLocale(),
+    ...(token ? { "X-API-Key": token } : {}),
     ...extra,
   };
 }
@@ -236,33 +254,38 @@ export async function saveMultiStreamRules(
 export async function restartStream(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/restart`,
-    { method: "POST" },
+    { method: "POST", headers: apiHeaders() },
   );
   if (!res.ok) {
-    throw new Error(`Failed to restart stream ${streamId} (${res.status})`);
+    throw new Error(await parseError(res, `Failed to restart stream ${streamId}`));
   }
 }
 
 export async function stopStream(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/stop`,
-    { method: "POST" },
+    { method: "POST", headers: apiHeaders() },
   );
   if (!res.ok) {
-    throw new Error(`Failed to stop stream ${streamId} (${res.status})`);
+    throw new Error(await parseError(res, `Failed to stop stream ${streamId}`));
   }
 }
 
 // --- 业务日志 SSE 实时流与历史复盘查询 ---
 
 export function buildBizLogSseUrl(baseUrl: string, replay = 150): string {
-  return `${normalizeBase(baseUrl)}/api/logs/biz/stream?replay=${replay}`;
+  const qs = new URLSearchParams({ replay: String(replay) });
+  const token = getApiToken();
+  if (token) qs.set("token", token);
+  return `${normalizeBase(baseUrl)}/api/logs/biz/stream?${qs.toString()}`;
 }
 
 export async function fetchBizLogDates(baseUrl: string): Promise<string[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/dates`);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/dates`, {
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(`Failed to fetch biz log dates (${res.status})`);
+    throw new Error(await parseError(res, "Failed to fetch biz log dates"));
   }
   const data = (await res.json()) as { dates: string[] };
   return data.dates ?? [];
@@ -285,14 +308,19 @@ export async function fetchBizLogHistory(
   if (params.keyword) qs.set("keyword", params.keyword);
   if (params.limit) qs.set("limit", String(params.limit));
 
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/history?${qs.toString()}`);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/history?${qs.toString()}`, {
+    headers: apiHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(`Failed to fetch biz log history (${res.status})`);
+    throw new Error(await parseError(res, "Failed to fetch biz log history"));
   }
   const data = (await res.json()) as { items: BizLogEntry[] };
   return data.items ?? [];
 }
 
 export function buildBizLogDownloadUrl(baseUrl: string, date: string): string {
-  return `${normalizeBase(baseUrl)}/api/logs/biz/download?date=${encodeURIComponent(date)}`;
+  const qs = new URLSearchParams({ date });
+  const token = getApiToken();
+  if (token) qs.set("token", token);
+  return `${normalizeBase(baseUrl)}/api/logs/biz/download?${qs.toString()}`;
 }

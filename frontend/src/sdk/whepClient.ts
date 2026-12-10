@@ -18,6 +18,9 @@ function getDesktopBridge(): ElectronWhepBridge | undefined {
   return (window as Window & { cvDesktop?: ElectronWhepBridge }).cvDesktop;
 }
 
+const WHEP_HANDSHAKE_TIMEOUT_MS = 10_000;
+const DISCONNECT_GRACE_MS = 3_000;
+
 /**
  * 轻量级 MediaMTX WebRTC WHEP 播放会话封装。
  * Electron（Chromium）及现代浏览器原生支持，零插件即可实现低延迟播放。
@@ -26,6 +29,8 @@ export class WhepSession {
   private pc: RTCPeerConnection | null = null;
   private resourceUrl: string | null = null;
   private closed = false;
+  private deliveredStream: MediaStream | null = null;
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly whepUrl: string;
   private readonly callbacks: WhepSessionCallbacks;
 
@@ -47,11 +52,12 @@ export class WhepSession {
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.addTransceiver("audio", { direction: "recvonly" });
 
-    // 2) 监听远端媒体轨道与连接状态变化：收到流即进入 playing，断连/失败时交由上层触发退避重连
+    // 2) 监听远端媒体轨道与连接状态变化：按 MediaStream 去重，避免音视频双轨重复触发播放
     pc.ontrack = (event) => {
       if (this.closed) return;
       const [remoteStream] = event.streams;
-      if (remoteStream) {
+      if (remoteStream && this.deliveredStream !== remoteStream) {
+        this.deliveredStream = remoteStream;
         this.callbacks.onStream(remoteStream);
         this.callbacks.onStatus("playing");
       }
@@ -61,8 +67,20 @@ export class WhepSession {
       if (this.closed) return;
       const state = pc.connectionState;
       if (state === "connected") {
+        this.clearDisconnectTimer();
         this.callbacks.onStatus("playing");
-      } else if (state === "disconnected" || state === "failed" || state === "closed") {
+      } else if (state === "disconnected") {
+        // 短暂网络抖动给予 3s 宽限期，若未恢复再触发重连
+        if (this.disconnectTimer === null) {
+          this.disconnectTimer = globalThis.setTimeout(() => {
+            this.disconnectTimer = null;
+            if (!this.closed && this.pc?.connectionState === "disconnected") {
+              this.callbacks.onStatus("reconnecting", "WebRTC state: disconnected");
+            }
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else if (state === "failed" || state === "closed") {
+        this.clearDisconnectTimer();
         this.callbacks.onStatus("reconnecting", `WebRTC state: ${state}`);
       }
     };
@@ -72,12 +90,13 @@ export class WhepSession {
     await pc.setLocalDescription(offer);
     await this.waitForIceGathering(pc, 1500);
 
+    if (this.closed) return;
     const localSdp = pc.localDescription?.sdp;
-    if (!localSdp || this.closed) {
+    if (!localSdp) {
       throw new Error("Failed to gather local SDP offer");
     }
 
-    // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch
+    // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch（带 10s 超时）
     const bridge = getDesktopBridge();
     let answerSdp: string;
     let locationHeader: string | null = null;
@@ -90,30 +109,51 @@ export class WhepSession {
       locationHeader = res.location;
       answerSdp = res.sdp;
     } else {
-      const res = await fetch(this.whepUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/sdp" },
-        body: localSdp,
-      });
-      if (!res.ok) {
-        throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
+      const controller = new AbortController();
+      const timeoutId = globalThis.setTimeout(() => {
+        controller.abort(new Error("WHEP handshake timeout"));
+      }, WHEP_HANDSHAKE_TIMEOUT_MS);
+      try {
+        const res = await fetch(this.whepUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/sdp" },
+          body: localSdp,
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
+        }
+        locationHeader = res.headers.get("Location");
+        answerSdp = await res.text();
+      } finally {
+        globalThis.clearTimeout(timeoutId);
       }
-      locationHeader = res.headers.get("Location");
-      answerSdp = await res.text();
     }
 
-    // 5) 解析 Location 头保存 WHEP 会话资源 URL（供 close 时 DELETE 释放），并写入远端 Answer SDP 完成建连
-    if (locationHeader) {
-      this.resourceUrl = new URL(locationHeader, this.whepUrl).toString();
+    // 5) 解析 Location 头保存 WHEP 会话资源 URL；若握手期间已调用 close()，立即补发 DELETE 释放服务端资源
+    const resolvedResourceUrl = locationHeader
+      ? new URL(locationHeader, this.whepUrl).toString()
+      : null;
+
+    if (this.closed) {
+      if (resolvedResourceUrl) {
+        this.deleteResource(resolvedResourceUrl);
+      }
+      return;
     }
 
-    if (this.closed) return;
+    if (resolvedResourceUrl) {
+      this.resourceUrl = resolvedResourceUrl;
+    }
+
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
   }
 
   close(): void {
-    // 1) 标记已关闭并解绑事件回调，防止异步回调在会话销毁后污染上层状态
+    // 1) 标记已关闭并清理定时器与事件回调，防止异步回调在会话销毁后污染上层状态
     this.closed = true;
+    this.deliveredStream = null;
+    this.clearDisconnectTimer();
     if (this.pc) {
       this.pc.ontrack = null;
       this.pc.onconnectionstatechange = null;
@@ -124,12 +164,23 @@ export class WhepSession {
     if (this.resourceUrl) {
       const target = this.resourceUrl;
       this.resourceUrl = null;
-      const bridge = getDesktopBridge();
-      if (bridge?.whepDelete) {
-        bridge.whepDelete(target).catch(() => {});
-      } else {
-        fetch(target, { method: "DELETE" }).catch(() => {});
-      }
+      this.deleteResource(target);
+    }
+  }
+
+  private clearDisconnectTimer(): void {
+    if (this.disconnectTimer !== null) {
+      globalThis.clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+  }
+
+  private deleteResource(targetUrl: string): void {
+    const bridge = getDesktopBridge();
+    if (bridge?.whepDelete) {
+      bridge.whepDelete(targetUrl).catch(() => {});
+    } else {
+      fetch(targetUrl, { method: "DELETE" }).catch(() => {});
     }
   }
 
