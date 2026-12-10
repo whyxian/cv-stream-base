@@ -14,6 +14,7 @@ rtspTransports: [tcp, udp]
 rtspAddress: :8554
 
 # WebRTC 服务（供 Electron / 现代浏览器通过 WHEP 协议低延迟播放，延迟约 300ms）
+# 注意：Docker 桥接模式下由 docker-compose 通过 MTX_WEBRTCADDITIONALHOSTS 注入宿主机 IP，确保远端 ICE 连通
 webrtc: yes
 webrtcAddress: :8889
 webrtcAllowOrigins: ['*']

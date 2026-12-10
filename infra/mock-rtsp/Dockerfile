@@ -6,9 +6,21 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY backend/pyproject.toml /app/backend/pyproject.toml
-COPY backend/src /app/backend/src
+# 先拷贝依赖清单并安装三方依赖，利用 Docker 层缓存避免源码改动触发全量重装
+COPY backend/pyproject.toml backend/uv.lock /app/backend/
+RUN mkdir -p /app/backend/src/cv_stream_base \
+    && touch /app/backend/src/cv_stream_base/__init__.py \
+    && pip install --no-cache-dir /app/backend
 
-RUN pip install --no-cache-dir /app/backend
+COPY backend/src /app/backend/src
+RUN pip install --no-cache-dir --no-deps /app/backend
+
+# 创建非特权运行用户并授权可写数据/日志目录
+RUN groupadd --system appuser \
+    && useradd --system --gid appuser --home-dir /app --shell /sbin/nologin appuser \
+    && mkdir -p /app/data /app/logs \
+    && chown -R appuser:appuser /app/data /app/logs
+
+USER appuser
 
 CMD ["sh", "-c", "cv-mock-rtsp --dir ${MOCK_VIDEO_DIR:-/mock_videos} --rtsp-base ${MEDIAMTX_RTSP_BASE:-rtsp://mediamtx:8554} --fps ${MOCK_FPS:-25} ${MOCK_SYNTHETIC_IF_EMPTY:+--synthetic-if-empty} --synthetic-count ${MOCK_SYNTHETIC_COUNT:-2}"]

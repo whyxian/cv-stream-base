@@ -10,9 +10,10 @@ check-backend:
 	cd backend && .venv/bin/pytest -v
 
 check-frontend:
-	@echo "==> [Frontend] biome check + tsc --noEmit + vite build"
+	@echo "==> [Frontend] biome check + tsc --noEmit + vitest + vite build"
 	cd frontend && pnpm lint
 	cd frontend && pnpm typecheck
+	cd frontend && pnpm test
 	cd frontend && pnpm build
 
 format:

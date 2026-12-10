@@ -5,6 +5,9 @@ locale: "zh-CN"
 server:
   host: "0.0.0.0"
   port: 8000
+  # 可选接口鉴权令牌（默认留空表示不启用；生产/局域网暴露时建议设置强随机值，或通过环境变量 CV_SERVER_API_TOKEN 注入）
+  # api_token: ""
+  # 安全加固提示：生产环境请将 cors_origins 收窄为明确的前端来源白名单（如 ["https://cv.example.com"]），避免使用通配符 "*"
   cors_origins:
     - "*"
 

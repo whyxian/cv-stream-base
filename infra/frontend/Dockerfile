@@ -1,7 +1,7 @@
 # 前端 Web 容器多阶段构建：Node + pnpm 编译静态资源，Nginx 托管并反代 /api 与 SSE 流
 FROM node:22-slim AS builder
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 
 WORKDIR /app
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
@@ -17,4 +17,11 @@ FROM nginx:1.27-alpine
 COPY infra/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-EXPOSE 80
+# 配置非特权 nginx 用户运行环境与可写目录（PID 重定向至 /tmp/nginx.pid）
+RUN mkdir -p /app/data /app/logs /var/cache/nginx /var/log/nginx /var/run \
+    && chown -R nginx:nginx /app/data /app/logs /var/cache/nginx /var/log/nginx /var/run /usr/share/nginx/html /etc/nginx/conf.d \
+    && sed -i 's|/run/nginx.pid|/tmp/nginx.pid|g' /etc/nginx/nginx.conf
+
+USER nginx
+
+EXPOSE 8080

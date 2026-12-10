@@ -1,17 +1,27 @@
 services:
   # 1. MediaMTX 流媒体网关（负责 RTSP 接收与 WebRTC/HLS 多终端分发）
   mediamtx:
-    image: bluenviron/mediamtx:latest
+    image: bluenviron/mediamtx:v1.11.3
     container_name: cv-mediamtx
     restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      # Docker 桥接模式下注入宿主机可访问 IP，确保局域网客户端收到有效 WebRTC ICE 候选地址
+      - MTX_WEBRTCADDITIONALHOSTS=${PUBLIC_HOST:-127.0.0.1}
     ports:
-      - "8554:8554"     # RTSP 推拉流端口（TCP/UDP）
-      - "8888:8888"     # HLS 播放端口
-      - "8889:8889"     # WebRTC 播放端口（WHEP / WHIP）
-      - "8189:8189/udp" # WebRTC ICE UDP 传输端口
-      - "9997:9997"     # MediaMTX 管理控制 API 端口
+      - "8554:8554"           # RTSP 推拉流端口（TCP/UDP）
+      - "8888:8888"           # HLS 播放端口
+      - "8889:8889"           # WebRTC 播放端口（WHEP / WHIP）
+      - "8189:8189/udp"       # WebRTC ICE UDP 传输端口
+      - "127.0.0.1:9997:9997" # MediaMTX 管理控制 API 端口（仅绑定本机回环地址）
     volumes:
       - ./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    healthcheck:
+      test: ["CMD", "/mediamtx", "--validate-conf", "/mediamtx.yml"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   # 2. Python 后端核心服务（RTSP 拉流 + 算法管线 + FFmpeg 推流 + 三层日志 + SQLite）
   backend:
@@ -20,8 +30,10 @@ services:
       dockerfile: infra/backend/Dockerfile
     container_name: cv-backend
     restart: unless-stopped
+    mem_limit: 2g
     depends_on:
-      - mediamtx
+      mediamtx:
+        condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     environment:
@@ -36,6 +48,12 @@ services:
       - ./backend/config/settings.yaml:/app/config/settings.yaml:ro
       - ./backend/data:/app/data
       - ./backend/logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   # 3. 前端 Web 服务（Nginx 托管，局域网任意浏览器直连；同时支持 Electron 桌面客户端连接）
   frontend:
@@ -44,10 +62,18 @@ services:
       dockerfile: infra/frontend/Dockerfile
     container_name: cv-frontend
     restart: unless-stopped
+    mem_limit: 256m
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
-      - "${WEB_PORT:-5173}:80"
+      - "${WEB_PORT:-5173}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   # 4. 可选 Mock RTSP 测试源（将 mock_videos/ 下的视频循环转为 RTSP 流，加 --profile mock 启用）
   mock-rtsp:
@@ -56,8 +82,10 @@ services:
       dockerfile: infra/mock-rtsp/Dockerfile
     container_name: cv-mock-rtsp
     profiles: ["mock"]
+    mem_limit: 512m
     depends_on:
-      - mediamtx
+      mediamtx:
+        condition: service_healthy
     environment:
       - MEDIAMTX_RTSP_BASE=rtsp://mediamtx:8554
       - MOCK_VIDEO_DIR=/mock_videos
