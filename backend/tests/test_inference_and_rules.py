@@ -130,10 +130,10 @@ def test_rule_coordinator_cross_camera_sync_and_event_persistence(tmp_path: Path
     assert emitted[0].message_key == "log.biz.rule_multi_cam_alert"
     assert emitted[0].level == "ERROR"
 
+    hub.flush()
     events = db.query_events(event_type="multi_rule:multi_cam_co_alert")
     assert len(events) == 1
 
-    hub.flush()
     hub.close()
     db.close()
 
