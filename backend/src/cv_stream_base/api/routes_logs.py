@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from cv_stream_base.core.logging import LogHub
+
+if TYPE_CHECKING:
+    from cv_stream_base.core.storage import AppDatabase
 
 router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
 
@@ -29,11 +32,13 @@ async def stream_biz_logs(
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
+            replayed_ids: set[str] = set()
             # 2) 建连补发最近内存缓冲日志，避免前端刷新或重连后日志面板空白；
             #    补发条目主动剥离 voice 字段，防止页面刷新时把历史告警一口气播报出来
             if replay > 0:
                 recent = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=replay)
                 for entry in recent:
+                    replayed_ids.add(entry.id)
                     replay_entry = entry.model_copy(update={"voice": None}) if entry.voice else entry
                     yield f"id: {replay_entry.id}\nevent: biz_log\ndata: {replay_entry.model_dump_json()}\n\n"
 
@@ -47,6 +52,9 @@ async def stream_biz_logs(
                     yield ": keepalive\n\n"
                     continue
 
+                if entry.id in replayed_ids:
+                    replayed_ids.discard(entry.id)
+                    continue
                 if stream_id and entry.stream_id != stream_id:
                     continue
                 yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
@@ -93,14 +101,36 @@ def query_biz_log_history(
     limit: int = Query(default=500, ge=1, le=2000),
 ) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
-    entries = log_hub.query_biz_history(
-        date,
+    try:
+        entries = log_hub.query_biz_history(
+            date,
+            stream_id=stream_id,
+            level=level,
+            keyword=keyword,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"date": date, "items": [e.model_dump() for e in entries]}
+
+
+@router.get("/events")
+def list_biz_events(
+    request: Request,
+    stream_id: str | None = Query(default=None),
+    event_type: str | None = Query(default=None),
+    task_id: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=2000),
+) -> dict[str, Any]:
+    """查询 SQLite 中持久化的业务告警/质检事件。"""
+    db: AppDatabase = request.app.state.db
+    items = db.query_events(
         stream_id=stream_id,
-        level=level,
-        keyword=keyword,
+        event_type=event_type,
+        task_id=task_id,
         limit=limit,
     )
-    return {"date": date, "items": [e.model_dump() for e in entries]}
+    return {"items": items}
 
 
 @router.get("/search")
