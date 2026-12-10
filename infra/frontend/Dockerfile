@@ -1,7 +1,7 @@
 # 前端 Web 容器多阶段构建：Node + pnpm 编译静态资源，Nginx 托管并反代 /api 与 SSE 流
 FROM node:22-slim AS builder
 
-RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+RUN corepack enable && corepack prepare pnpm@12.16.1 --activate
 
 WORKDIR /app
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./

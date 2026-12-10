@@ -1,7 +1,7 @@
 services:
   # 1. MediaMTX 流媒体网关（负责 RTSP 接收与 WebRTC/HLS 多终端分发）
   mediamtx:
-    image: bluenviron/mediamtx:v1.11.3
+    image: bluenviron/mediamtx:1.21.4
     container_name: cv-mediamtx
     restart: unless-stopped
     mem_limit: 512m
