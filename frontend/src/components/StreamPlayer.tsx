@@ -5,7 +5,9 @@ import { useI18n } from "../i18n";
 import { type PlayerStatus, useWhepPlayer } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
 import { useVoiceStore } from "../stores/useVoiceStore";
+import type { RuleStateSnapshot } from "../types";
 import { Tooltip } from "./Tooltip";
+import { RuleStateCompactBar } from "./workflow/RuleStateCompactBar";
 
 export interface StreamPlayerProps {
   /** 要播放的视频流 ID；传 null 或空值时展示未绑定占位态。 */
@@ -24,6 +26,8 @@ export interface StreamPlayerProps {
   headerExtra?: ReactNode;
   /** 画面叠加层插槽（用于放置业务告警角标、计数统计等自定义内容）。 */
   overlay?: ReactNode;
+  /** 点击底部状态机进度条展开按钮时的回调（可选）。 */
+  onExpandRuleState?: (snapshot: RuleStateSnapshot) => void;
   compact?: boolean;
   className?: string;
 }
@@ -50,6 +54,7 @@ export function StreamPlayer({
   onDoubleClick,
   headerExtra,
   overlay,
+  onExpandRuleState,
   compact = false,
   className,
 }: StreamPlayerProps) {
@@ -263,6 +268,12 @@ export function StreamPlayer({
         {/* 业务自定义浮层插槽：pointer-events-none 避免遮挡底层点击聚焦与双击放大交互 */}
         {overlay && <div className="pointer-events-none absolute inset-0">{overlay}</div>}
       </div>
+
+      {/* 底部 28px 后处理状态机紧凑进度条（仅当本流绑定了带状态机的活跃规则时渲染） */}
+      <RuleStateCompactBar
+        streamId={streamId}
+        onExpand={onExpandRuleState ?? (onFocus ? () => onFocus() : undefined)}
+      />
     </div>
   );
 }

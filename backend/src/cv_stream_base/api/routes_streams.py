@@ -82,6 +82,18 @@ def update_inference_services(
     return {"status": "updated", "items": registry.list_services()}
 
 
+@router.get("/rules/states")
+def list_rule_states(
+    request: Request,
+    stream_id: str | None = Query(default=None, description="Optional stream_id filter"),
+) -> dict[str, Any]:
+    """返回当前所有活跃后处理状态机的实时快照（单流与跨摄像头规则统一返回）。"""
+    state_hub = getattr(request.app.state, "rule_state_hub", None)
+    if state_hub is None:
+        return {"items": []}
+    return {"items": state_hub.list_snapshots(stream_id=stream_id)}
+
+
 @router.get("/rules/multi")
 def list_multi_stream_rules(request: Request) -> dict[str, Any]:
     """返回当前全局跨摄像头规则协调器中已配置的联合规则列表。"""

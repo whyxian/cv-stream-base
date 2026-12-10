@@ -22,9 +22,11 @@ import {
   VoiceControlButton,
 } from "./components";
 import { Tooltip } from "./components/Tooltip";
+import { RuleStateGraphPanel } from "./components/workflow/RuleStateGraphPanel";
 import { useI18n } from "./i18n";
 import { fetchStreamsMeta } from "./sdk/api";
 import { useBizLogStore } from "./stores/useBizLogStore";
+import { useRuleStateStore } from "./stores/useRuleStateStore";
 import { useStreamStore } from "./stores/useStreamStore";
 import type { StreamsMeta } from "./types";
 
@@ -86,6 +88,7 @@ export function App() {
     try {
       const m = await fetchStreamsMeta(apiBaseUrl);
       setMeta(m);
+      useRuleStateStore.getState().setMeta(m);
     } catch {
       // 忽略元信息加载错误，主监控视图不受影响
     }
@@ -526,12 +529,15 @@ export function App() {
                   onActiveStreamChange={setActiveStreamId}
                   className="lg:col-span-8"
                 />
-                <BizLogPanel
-                  mode="switchable"
-                  activeStreamId={activeStreamId}
-                  defaultFollowFocus
-                  className="lg:col-span-4"
-                />
+                <div className="flex min-h-0 flex-col gap-3 lg:col-span-4">
+                  <RuleStateGraphPanel activeStreamId={activeStreamId} />
+                  <BizLogPanel
+                    mode="switchable"
+                    activeStreamId={activeStreamId}
+                    defaultFollowFocus
+                    className="min-h-0 flex-1"
+                  />
+                </div>
               </div>
             ) : (
               <div className="grid h-full grid-cols-1 gap-3 overflow-y-auto md:grid-cols-2">

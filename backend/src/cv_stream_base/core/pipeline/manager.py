@@ -19,7 +19,7 @@ from cv_stream_base.core.publish import detect_best_h264_encoder
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
     from cv_stream_base.inference import InferenceServiceRegistry, InferenceSpec
-    from cv_stream_base.rules import RuleCoordinator, RuleSpec
+    from cv_stream_base.rules import RuleCoordinator, RuleSpec, RuleStateHub
 
 InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
 
@@ -56,6 +56,7 @@ class PipelineManager:
         single_rule_specs: dict[str, RuleSpec] | None = None,
         multi_rule_specs: dict[str, RuleSpec] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
+        rule_state_hub: RuleStateHub | None = None,
     ) -> None:
         self._settings = settings
         self._log_hub = log_hub
@@ -65,6 +66,7 @@ class PipelineManager:
         self._single_rule_specs = dict(single_rule_specs or {})
         self._multi_rule_specs = dict(multi_rule_specs or {})
         self._rule_coordinator = rule_coordinator
+        self._rule_state_hub = rule_state_hub
         self._db = db
         self._lock = threading.RLock()
         self._op_lock = threading.RLock()
@@ -215,6 +217,7 @@ class PipelineManager:
             log_hub=self._log_hub,
             rules=rule_instances,
             rule_coordinator=self._rule_coordinator,
+            rule_state_hub=self._rule_state_hub,
             db=self._db,
             heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
         )

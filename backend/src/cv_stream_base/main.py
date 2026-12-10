@@ -26,6 +26,7 @@ from cv_stream_base.rules import (
     BUILTIN_MULTI_RULE_SPECS,
     BUILTIN_SINGLE_RULE_SPECS,
     RuleCoordinator,
+    RuleStateHub,
 )
 
 
@@ -73,10 +74,12 @@ def create_app(
         db.seed_inference_services_if_empty(cfg.inference_services or _builtin_default_services())
         service_registry.configure(db.list_inference_services())
 
+        rule_state_hub = RuleStateHub()
         coordinator = RuleCoordinator(
             multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
             log_hub=log_hub,
             db=db,
+            rule_state_hub=rule_state_hub,
         )
         db.seed_multi_rules_if_empty(cfg.multi_stream_rules)
         coordinator.configure(db.list_multi_rules())
@@ -89,6 +92,7 @@ def create_app(
             single_rule_specs=BUILTIN_SINGLE_RULE_SPECS,
             multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
             rule_coordinator=coordinator,
+            rule_state_hub=rule_state_hub,
         )
 
         app.state.settings = cfg
@@ -96,6 +100,7 @@ def create_app(
         app.state.log_hub = log_hub
         app.state.service_registry = service_registry
         app.state.rule_coordinator = coordinator
+        app.state.rule_state_hub = rule_state_hub
         app.state.pipeline_manager = manager
 
         # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）

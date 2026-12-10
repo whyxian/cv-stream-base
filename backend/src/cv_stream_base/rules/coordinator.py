@@ -14,6 +14,7 @@ from cv_stream_base.rules.models import (
     MultiStreamRuleConfig,
     RuleSpec,
 )
+from cv_stream_base.rules.state_machine import RuleStateHub, RuleStateSnapshot
 
 
 @dataclass
@@ -36,11 +37,13 @@ class RuleCoordinator:
         multi_rule_specs: dict[str, RuleSpec],
         log_hub: LogHub | None = None,
         db: AppDatabase | None = None,
+        rule_state_hub: RuleStateHub | None = None,
     ) -> None:
         self._specs = dict(multi_rule_specs)
         self._log_hub = log_hub
         self._log = log_hub.get_logger("rule_coordinator") if log_hub else None
         self._db = db
+        self._rule_state_hub = rule_state_hub
         self._lock = threading.RLock()
         self._latest: dict[str, FrameInferenceSnapshot] = {}
         self._rules: dict[str, _RegisteredMultiRule] = {}
@@ -91,6 +94,8 @@ class RuleCoordinator:
         # 2) 原子切换生效规则表（保留禁用态配置供前端管理展示，但运行期跳过执行）
         with self._lock:
             self._rules = validated_entries
+        if self._rule_state_hub is not None:
+            self._rule_state_hub.clear_scope("multi")
         return validated_configs
 
     def list_rules(self) -> list[dict[str, Any]]:
@@ -106,6 +111,7 @@ class RuleCoordinator:
     def publish(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
         """接收单路管线的最新推理快照并执行所有关联的跨摄像头联合规则。"""
         pending: list[tuple[MultiStreamRuleConfig, AlgoAlert]] = []
+        pending_states: list[RuleStateSnapshot] = []
         with self._lock:
             self._latest[snapshot.stream_id] = snapshot
             if not self._rules:
@@ -123,8 +129,17 @@ class RuleCoordinator:
                 )
                 for alert in alerts:
                     pending.append((reg.config, alert))
+                if self._rule_state_hub is not None:
+                    get_state_fn = getattr(reg.instance, "get_state_snapshot", None)
+                    if callable(get_state_fn):
+                        rule_state = get_state_fn()
+                        if isinstance(rule_state, RuleStateSnapshot):
+                            pending_states.append(rule_state)
 
-        # 释放锁后再派发日志与异步事件入库，避免持锁阻塞其他流上报
+        # 释放锁后再派发状态机快照、日志与异步事件入库，避免持锁阻塞其他流上报
+        if self._rule_state_hub is not None:
+            for rule_state in pending_states:
+                self._rule_state_hub.publish(rule_state)
         for rule_cfg, alert in pending:
             self._dispatch_alert(rule_cfg, snapshot, alert)
 

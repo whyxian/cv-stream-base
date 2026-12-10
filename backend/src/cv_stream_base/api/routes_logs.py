@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,7 @@ from cv_stream_base.core.logging import LogHub
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
+    from cv_stream_base.rules.state_machine import RuleStateEvent, RuleStateHub
 
 router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
 
@@ -25,16 +27,21 @@ async def stream_biz_logs(
     现场业务日志实时 SSE（Server-Sent Events）推送流。
     前端建立连接时会自动补发最近内存缓存，防止刷新页面后日志框白屏。
     """
-    # 1) 先注册当前事件循环的异步订阅队列，再执行历史补发，避免补发期间漏掉新产生的实时日志
+    # 1) 先注册当前事件循环的日志与状态机订阅队列，再执行历史/快照补发，避免建连期间漏消息
     log_hub: LogHub = request.app.state.log_hub
+    rule_state_hub: RuleStateHub | None = getattr(request.app.state, "rule_state_hub", None)
     loop = asyncio.get_running_loop()
     sub_queue = log_hub.subscribe_biz_logs(loop)
+    state_queue: asyncio.Queue[RuleStateEvent] | None = (
+        rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
+    )
 
     async def event_generator() -> AsyncGenerator[str, None]:
+        log_task: asyncio.Task[Any] | None = None
+        state_task: asyncio.Task[Any] | None = None
         try:
             replayed_ids: set[str] = set()
-            # 2) 建连补发最近内存缓冲日志，避免前端刷新或重连后日志面板空白；
-            #    补发条目主动剥离 voice 字段，防止页面刷新时把历史告警一口气播报出来
+            # 2) 建连补发最近内存缓冲日志（剥离 voice 防止刷新重播）以及当前全量状态机快照
             if replay > 0:
                 recent = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=replay)
                 for entry in recent:
@@ -42,25 +49,61 @@ async def stream_biz_logs(
                     replay_entry = entry.model_copy(update={"voice": None}) if entry.voice else entry
                     yield f"id: {replay_entry.id}\nevent: biz_log\ndata: {replay_entry.model_dump_json()}\n\n"
 
-            # 3) 持续推送增量日志；每 15 秒发送一次 SSE 注释心跳，防止 Nginx/代理空闲断连
+            if rule_state_hub is not None:
+                initial_states = rule_state_hub.list_snapshots(stream_id=stream_id)
+                yield f"event: rule_state_snapshot\ndata: {json.dumps(initial_states, ensure_ascii=False)}\n\n"
+
+            # 3) 多路复用同一条 SSE 长连接：并行监听业务日志与后处理状态机变更，每 15 秒发送保活心跳
             while True:
                 if await request.is_disconnected():
                     break
-                try:
-                    entry = await asyncio.wait_for(sub_queue.get(), timeout=15.0)
-                except TimeoutError:
+                if log_task is None:
+                    log_task = asyncio.create_task(sub_queue.get())
+                wait_tasks: list[asyncio.Task[Any]] = [log_task]
+                if state_queue is not None:
+                    if state_task is None:
+                        state_task = asyncio.create_task(state_queue.get())
+                    wait_tasks.append(state_task)
+
+                done, _ = await asyncio.wait(wait_tasks, timeout=15.0, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
                     yield ": keepalive\n\n"
                     continue
 
-                if entry.id in replayed_ids:
-                    replayed_ids.discard(entry.id)
-                    continue
-                if stream_id and entry.stream_id != stream_id:
-                    continue
-                yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
+                if log_task in done:
+                    entry = log_task.result()
+                    log_task = None
+                    if entry.id in replayed_ids:
+                        replayed_ids.discard(entry.id)
+                    elif not stream_id or entry.stream_id == stream_id:
+                        yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
+
+                if state_task is not None and state_task in done:
+                    state_event: RuleStateEvent = state_task.result()
+                    state_task = None
+                    if state_event.event_type == "rule_state" and isinstance(state_event.payload, dict):
+                        if (
+                            stream_id
+                            and state_event.payload.get("owner_id") != stream_id
+                            and stream_id not in (state_event.payload.get("stream_ids") or [])
+                        ):
+                            continue
+                        yield f"event: rule_state\ndata: {json.dumps(state_event.payload, ensure_ascii=False)}\n\n"
+                    elif state_event.event_type == "rule_state_snapshot":
+                        items = (
+                            rule_state_hub.list_snapshots(stream_id=stream_id)
+                            if rule_state_hub is not None
+                            else state_event.payload
+                        )
+                        yield f"event: rule_state_snapshot\ndata: {json.dumps(items, ensure_ascii=False)}\n\n"
         finally:
-            # 4) 连接断开或异常退出时务必退订，防止残留队列泄漏内存
+            # 4) 连接断开或异常退出时取消挂起任务并退订，防止内存泄漏
+            for task in (log_task, state_task):
+                if task is not None and not task.done():
+                    task.cancel()
             log_hub.unsubscribe_biz_logs(sub_queue)
+            if rule_state_hub is not None and state_queue is not None:
+                rule_state_hub.unsubscribe(state_queue)
 
     # 关闭 Nginx/代理层响应缓冲（X-Accel-Buffering: no），确保每条日志实时送达浏览器
     return StreamingResponse(

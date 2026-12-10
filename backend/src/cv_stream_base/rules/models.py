@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from cv_stream_base.config import MultiStreamRuleConfig, RuleBindingConfig
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.pipeline.models import AlgoResult
+from cv_stream_base.rules.state_machine import StateMachineSpec
 
 
 @dataclass(slots=True)
@@ -42,9 +43,10 @@ class RuleSpec:
     params_model: type[BaseModel]
     factory: Callable[[dict[str, Any]], Any]
     supported_modes: tuple[Literal["json", "image"], ...] = ("json", "image")
+    state_machine: StateMachineSpec | None = None
 
     def localize_meta(self, locale: str | None = None) -> dict[str, Any]:
-        """按请求语言输出本地化规则描述与 JSON Schema。"""
+        """按请求语言输出本地化规则描述、JSON Schema 与可选状态机拓扑。"""
         schema = self.params_model.model_json_schema()
         props = schema.get("properties")
         if isinstance(props, dict):
@@ -64,4 +66,5 @@ class RuleSpec:
             "description": t(self.description_key, locale=locale),
             "supported_modes": list(self.supported_modes),
             "params_schema": schema,
+            "state_machine": self.state_machine.localize(locale) if self.state_machine else None,
         }

@@ -3,6 +3,9 @@ from __future__ import annotations
 from cv_stream_base.rules.base import MultiStreamRule, StreamRule
 from cv_stream_base.rules.builtin_multi import MultiCamCoAlertParams, MultiCamCoAlertRule
 from cv_stream_base.rules.builtin_single import (
+    ACTION_SEQUENCE_STATE_MACHINE,
+    ActionSequenceParams,
+    ActionSequenceRule,
     ConsecutiveAlertParams,
     ConsecutiveAlertRule,
     DefectFlagParams,
@@ -14,6 +17,14 @@ from cv_stream_base.rules.models import (
     MultiStreamRuleConfig,
     RuleBindingConfig,
     RuleSpec,
+)
+from cv_stream_base.rules.state_machine import (
+    RuleStateEvent,
+    RuleStateHub,
+    RuleStateSnapshot,
+    StateMachineSpec,
+    StateNodeSpec,
+    StateTransitionSpec,
 )
 from cv_stream_base.rules.temporal import SlidingWindowCounter
 
@@ -37,6 +48,16 @@ BUILTIN_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
         factory=lambda params: DefectFlagRule(params),
         supported_modes=("image",),
     ),
+    "action_sequence": RuleSpec(
+        name="action_sequence",
+        scope="single",
+        label_key="api.rule.action_sequence_label",
+        description_key="api.rule.action_sequence_desc",
+        params_model=ActionSequenceParams,
+        factory=lambda params: ActionSequenceRule(params),
+        supported_modes=("json",),
+        state_machine=ACTION_SEQUENCE_STATE_MACHINE,
+    ),
 }
 
 # 内置跨摄像头联合规则注册表（挂载在全局 RuleCoordinator 内，对齐多路流推理快照）
@@ -53,8 +74,11 @@ BUILTIN_MULTI_RULE_SPECS: dict[str, RuleSpec] = {
 }
 
 __all__ = [
+    "ACTION_SEQUENCE_STATE_MACHINE",
     "BUILTIN_MULTI_RULE_SPECS",
     "BUILTIN_SINGLE_RULE_SPECS",
+    "ActionSequenceParams",
+    "ActionSequenceRule",
     "ConsecutiveAlertParams",
     "ConsecutiveAlertRule",
     "DefectFlagParams",
@@ -67,6 +91,12 @@ __all__ = [
     "RuleBindingConfig",
     "RuleCoordinator",
     "RuleSpec",
+    "RuleStateEvent",
+    "RuleStateHub",
+    "RuleStateSnapshot",
     "SlidingWindowCounter",
+    "StateMachineSpec",
+    "StateNodeSpec",
+    "StateTransitionSpec",
     "StreamRule",
 ]

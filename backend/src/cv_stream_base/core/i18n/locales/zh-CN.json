@@ -123,10 +123,26 @@
   "api.rule.sync_window_desc": "各摄像头最新推理帧允许的最大时间差",
   "api.rule.voice_enabled_title": "启用语音播报",
   "api.rule.voice_enabled_desc": "触发该规则告警时向客户端下发语音播报指令",
+  "api.rule.action_sequence_label": "动作流状态机（A→E）",
+  "api.rule.action_sequence_desc": "单流动作流程状态机：按 A→B→C→D→E 顺序追踪作业进度，支持超时告警与前端状态图实时渲染",
+  "api.rule.step_labels_title": "各步骤触发标签（逗号分隔）",
+  "api.rule.step_labels_desc": "对应 A~E 五步的算法检测原始标签或状态名，按顺序推进状态机",
+  "api.rule.step_timeout_title": "单步超时阈值（秒）",
+  "api.rule.step_timeout_desc": "在同一步骤停留超过该时间后标红并触发告警",
+  "api.rule.demo_interval_title": "演示自动步进间隔（秒）",
+  "api.rule.demo_interval_desc": "设为 0 仅按检测标签推进；大于 0 时按周期自动步进便于无动作模型时验收界面",
 
+  "api.fsm.step_a": "备料",
+  "api.fsm.step_b": "定位",
+  "api.fsm.step_c": "装配",
+  "api.fsm.step_d": "复检",
+  "api.fsm.step_e": "放行",
+
+  "log.biz.rule_step_timeout": "动作流步骤 {step} 停留已达 {seconds} 秒，超出预期时限",
   "log.voice.rule_consecutive_alert": "{stream}，检测到{label}，请及时处理",
   "log.voice.rule_defect_flag": "{stream}，检测到表面缺陷，请注意排查",
   "log.voice.rule_multi_cam_alert": "紧急联动告警，{streams} 同时发生异常，请立即核查",
+  "log.voice.rule_step_timeout": "{stream}，动作步骤 {step} 超时，请注意核查",
 
   "api.overlay.helmet_missing": "未佩戴安全帽",
   "api.overlay.normal_operation": "正常作业"

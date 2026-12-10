@@ -282,11 +282,27 @@ export const enUS = {
   "log.biz.multi_rules_updated": "Updated and hot-reloaded {count} cross-camera rules",
   "log.biz.services_updated":
     "Updated and hot-reloaded {count} inference services with zero stream downtime",
+  "log.biz.rule_step_timeout": "Action flow step {step} stayed for {seconds}s, exceeding timeout",
+
+  // --- ui.fsm: Post-processing state machine panel & stepper ---
+  "ui.fsm.panel_title": "Rule State Machine",
+  "ui.fsm.tab_focus": "Focused",
+  "ui.fsm.tab_multi": "Cross-Cam",
+  "ui.fsm.switch_rule": "Switch to next state machine rule on this camera",
+  "ui.fsm.branch_badge": "Contains conditional branches or rollback paths",
+  "ui.fsm.expand_graph": "Expand full state machine graph",
+  "ui.fsm.expand_panel": "Expand state machine panel",
+  "ui.fsm.collapse_panel": "Collapse state machine panel",
+  "ui.fsm.status_active": "ACTIVE",
+  "ui.fsm.status_completed": "DONE",
+  "ui.fsm.status_fault": "FAULT",
+  "ui.fsm.cycle_label": "Cycle #{count}",
 
   // --- log.voice: Rule engine voice announcement templates ---
   "log.voice.rule_consecutive_alert": "{stream}, {label} detected, please check",
   "log.voice.rule_defect_flag": "{stream}, surface defect detected, please inspect",
   "log.voice.rule_multi_cam_alert": "Urgent joint alert, simultaneous anomaly on {streams}",
+  "log.voice.rule_step_timeout": "{stream}, action step {step} timed out, please check",
 
   // --- log.err: Shared error code troubleshooting hints ---
   "log.err.e_rtsp_001_hint": "Check camera power, Ethernet cable, RTSP URL, and credentials",

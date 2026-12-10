@@ -2,9 +2,11 @@ import clsx from "clsx";
 import { PanelBottomClose, PanelBottomOpen } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../i18n";
+import { useRuleStateStore } from "../stores/useRuleStateStore";
 import { BizLogPanel } from "./BizLogPanel";
 import { StreamPlayer } from "./StreamPlayer";
 import { Tooltip } from "./Tooltip";
+import { RuleStateSvgGraph } from "./workflow/RuleStateSvgGraph";
 
 export interface StreamLogCardProps {
   streamId: string | null;
@@ -27,9 +29,17 @@ export function StreamLogCard({
   defaultLogCollapsed = false,
   className,
 }: StreamLogCardProps) {
-  // 1) 控制专属日志区的展开/收起状态，兼顾单工位盯屏与多卡同屏时的可视面积
+  // 1) 控制专属日志区与状态机拓扑图的展开/收起状态，兼顾单工位盯屏与多卡同屏时的可视面积
   const { t } = useI18n();
   const [logCollapsed, setLogCollapsed] = useState(defaultLogCollapsed);
+  const [expandedRuleKey, setExpandedRuleKey] = useState<string | null>(null);
+  const statesByKey = useRuleStateStore((s) => s.statesByKey);
+  const meta = useRuleStateStore((s) => s.meta);
+
+  const expandedSnapshot = expandedRuleKey ? statesByKey[expandedRuleKey] : undefined;
+  const expandedSpec = expandedSnapshot
+    ? meta?.single_rules.find((r) => r.name === expandedSnapshot.rule_name)?.state_machine
+    : undefined;
 
   return (
     <div
@@ -44,6 +54,9 @@ export function StreamLogCard({
         streamId={streamId}
         showSelector={showSelector}
         onSelectStream={onSelectStream}
+        onExpandRuleState={(snap) =>
+          setExpandedRuleKey((prev) => (prev === snap.state_key ? null : snap.state_key))
+        }
         className={orientation === "horizontal" ? "flex-[3]" : "aspect-video"}
         headerExtra={
           <Tooltip
@@ -66,6 +79,13 @@ export function StreamLogCard({
           </Tooltip>
         }
       />
+
+      {/* 2.5) 点击底部进度条展开按钮时，在画面与专属日志框之间原地渲染完整 SVG 状态机拓扑 */}
+      {expandedSnapshot && expandedSpec && (
+        <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-2">
+          <RuleStateSvgGraph spec={expandedSpec} snapshot={expandedSnapshot} />
+        </div>
+      )}
 
       {/* 3) 绑定同一 streamId 的 fixed 模式紧凑日志框，与上方/左侧画面形成一对一工位联动 */}
       {!logCollapsed && (

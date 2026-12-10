@@ -270,11 +270,27 @@ export const zhCN = {
   "log.biz.rule_multi_cam_alert": "跨摄像头联合告警：{streams} 在同步窗口内同时检测到异常",
   "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
   "log.biz.services_updated": "已更新并零中断热加载 {count} 个推理服务",
+  "log.biz.rule_step_timeout": "动作流步骤 {step} 停留已达 {seconds} 秒，超出预期时限",
+
+  // --- ui.fsm: 后处理状态机面板与进度条 ---
+  "ui.fsm.panel_title": "后处理状态机",
+  "ui.fsm.tab_focus": "当前焦点",
+  "ui.fsm.tab_multi": "跨摄像头",
+  "ui.fsm.switch_rule": "切换该画面绑定的下一条状态机规则",
+  "ui.fsm.branch_badge": "包含条件分支或异常回退路径",
+  "ui.fsm.expand_graph": "展开完整状态机拓扑图",
+  "ui.fsm.expand_panel": "展开状态机面板",
+  "ui.fsm.collapse_panel": "折叠状态机面板",
+  "ui.fsm.status_active": "执行中",
+  "ui.fsm.status_completed": "已完成",
+  "ui.fsm.status_fault": "步骤异常",
+  "ui.fsm.cycle_label": "第 {count} 轮",
 
   // --- log.voice: 规则引擎语音播报双语模板 ---
   "log.voice.rule_consecutive_alert": "{stream}，检测到{label}，请及时处理",
   "log.voice.rule_defect_flag": "{stream}，检测到表面缺陷，请注意排查",
   "log.voice.rule_multi_cam_alert": "紧急联动告警，{streams} 同时发生异常，请立即核查",
+  "log.voice.rule_step_timeout": "{stream}，动作步骤 {step} 超时，请注意核查",
 
   // --- log.err: 与后端共享的错误码排查建议 ---
   "log.err.e_rtsp_001_hint": "请检查摄像头供电、网线连接、RTSP地址及账号密码",

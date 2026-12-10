@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { buildBizLogSseUrl } from "../sdk/api";
-import type { BizLogEntry } from "../types";
+import type { BizLogEntry, RuleStateSnapshot } from "../types";
+import { useRuleStateStore } from "./useRuleStateStore";
 import { useVoiceStore } from "./useVoiceStore";
 
 export type SseStatus = "disconnected" | "connecting" | "connected";
@@ -45,10 +46,11 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     const isServerSwitch = lastApiBaseUrl !== null && lastApiBaseUrl !== apiBaseUrl;
     lastApiBaseUrl = apiBaseUrl;
 
-    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目
+    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目与状态机快照
     get().disconnect();
     if (isServerSwitch) {
       set({ entries: [] });
+      useRuleStateStore.getState().clear();
     }
 
     const openEventSource = () => {
@@ -86,6 +88,29 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
           });
         } catch {
           // 忽略格式异常的 SSE 消息
+        }
+      });
+
+      // 3.1) 复用同一条 SSE 连接消费后处理状态机全量快照与增量跃迁事件（不污染业务日志框）
+      es.addEventListener("rule_state_snapshot", (evt) => {
+        try {
+          const items = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot[];
+          if (Array.isArray(items)) {
+            useRuleStateStore.getState().replaceAll(items);
+          }
+        } catch {
+          // 忽略格式异常的状态机快照
+        }
+      });
+
+      es.addEventListener("rule_state", (evt) => {
+        try {
+          const snap = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot;
+          if (snap && typeof snap.state_key === "string") {
+            useRuleStateStore.getState().upsert(snap);
+          }
+        } catch {
+          // 忽略格式异常的状态机事件
         }
       });
 

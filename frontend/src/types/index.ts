@@ -112,7 +112,51 @@ export interface InferenceMeta {
   };
 }
 
-/** 后处理规则元信息（单流/跨流通用，声明兼容的推理输出模式） */
+/** 后处理状态机节点元信息（由后端 RuleSpec.state_machine 本地化下发） */
+export interface StateNodeSpec {
+  id: string;
+  label: string;
+  label_key: string;
+  kind: "start" | "normal" | "end" | "error";
+  camera_hint: string | null;
+}
+
+/** 后处理状态机有向边元信息（支持线性 forward、条件分支 branch 与异常回退 rollback） */
+export interface StateTransitionSpec {
+  from_id: string;
+  to_id: string;
+  label: string | null;
+  label_key: string | null;
+  kind: "forward" | "branch" | "rollback";
+}
+
+/** 后处理规则状态机拓扑声明 */
+export interface StateMachineSpec {
+  is_linear: boolean;
+  nodes: StateNodeSpec[];
+  transitions: StateTransitionSpec[];
+}
+
+/** 单条后处理规则的实时状态机运行态快照（单流/跨流通用） */
+export interface RuleStateSnapshot {
+  state_key: string;
+  scope: "single" | "multi";
+  owner_id: string;
+  rule_name: string;
+  rule_label_key: string;
+  stream_ids: string[];
+  current_state: string;
+  visited_states: string[];
+  status: "idle" | "active" | "completed" | "fault";
+  entered_at: number;
+  updated_at: number;
+  cycle_count: number;
+  detail: string;
+  detail_key: string | null;
+  detail_params: Record<string, unknown>;
+}
+
+/** 后处理规则元信息（单流/跨流通用，声明兼容的推理输出模式与可选状态机拓扑） */
 export interface RuleMeta {
   name: string;
   scope: "single" | "multi";
@@ -124,6 +168,7 @@ export interface RuleMeta {
     properties?: Record<string, JsonSchemaProperty>;
     required?: string[];
   };
+  state_machine?: StateMachineSpec | null;
 }
 
 /** 流配置元信息（由 /api/streams/meta 下发，驱动表单下拉选项与默认编码器推荐） */

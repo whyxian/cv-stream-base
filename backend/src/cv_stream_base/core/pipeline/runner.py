@@ -17,11 +17,13 @@ from cv_stream_base.core.pipeline.models import AlgoAlert, AlgorithmAdapter
 from cv_stream_base.core.pipeline.renderer import FrameRenderer
 from cv_stream_base.core.publish import VideoPublisher
 from cv_stream_base.rules.models import FrameInferenceSnapshot
+from cv_stream_base.rules.state_machine import RuleStateSnapshot
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
     from cv_stream_base.rules.base import StreamRule
     from cv_stream_base.rules.coordinator import RuleCoordinator
+    from cv_stream_base.rules.state_machine import RuleStateHub
 
 
 class StreamPipeline:
@@ -40,6 +42,7 @@ class StreamPipeline:
         log_hub: LogHub,
         rules: list[StreamRule] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
+        rule_state_hub: RuleStateHub | None = None,
         db: AppDatabase | None = None,
         heartbeat_interval_sec: float = 30.0,
     ) -> None:
@@ -49,6 +52,7 @@ class StreamPipeline:
         self._inference_client = inference_client
         self._rules: list[StreamRule] = list(rules or [])
         self._rule_coordinator = rule_coordinator
+        self._rule_state_hub = rule_state_hub
         self._db = db
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
@@ -141,6 +145,8 @@ class StreamPipeline:
                 rule.reset()
         if self._rule_coordinator is not None:
             self._rule_coordinator.remove_stream(self.stream_id)
+        if self._rule_state_hub is not None:
+            self._rule_state_hub.clear_owner("single", self.stream_id)
         self._log_hub.unregister_stream(self.stream_id)
         self._log.breadcrumb("pipeline_stopped")
 
@@ -217,6 +223,12 @@ class StreamPipeline:
                 all_alerts: list[AlgoAlert] = list(result.alerts)
                 for rule in self._rules:
                     all_alerts.extend(rule.evaluate(snapshot))
+                    if self._rule_state_hub is not None:
+                        get_state_fn = getattr(rule, "get_state_snapshot", None)
+                        if callable(get_state_fn):
+                            rule_state = get_state_fn()
+                            if isinstance(rule_state, RuleStateSnapshot):
+                                self._rule_state_hub.publish(rule_state)
 
                 if self._rule_coordinator is not None:
                     self._rule_coordinator.publish(snapshot)
