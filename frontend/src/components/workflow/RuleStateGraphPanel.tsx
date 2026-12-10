@@ -74,13 +74,10 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
     return { singleItems: singles, multiItems: multis };
   }, [meta, streams, statesByKey]);
 
-  const totalCount = singleItems.length + multiItems.length;
-
-  // 当前焦点摄像头对应的单流状态机；若焦点摄像头未绑定状态机，则回退展示第一条单流状态机
+  // 严格跟随当前焦点摄像头：若切到未绑定状态机的摄像头，不再回退显示其他摄像头的状态机
   const focusCandidates = useMemo(() => {
-    if (!activeStreamId) return singleItems;
-    const matched = singleItems.filter((item) => item.snapshot.owner_id === activeStreamId);
-    return matched.length > 0 ? matched : singleItems;
+    if (!activeStreamId) return [];
+    return singleItems.filter((item) => item.snapshot.owner_id === activeStreamId);
   }, [activeStreamId, singleItems]);
 
   const effectiveTab =
@@ -88,7 +85,9 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
       ? "multi"
       : focusCandidates.length > 0
         ? "focus"
-        : "multi";
+        : multiItems.length > 0
+          ? "multi"
+          : "focus";
 
   const activeList = effectiveTab === "multi" ? multiItems : focusCandidates;
   const activeItem =
@@ -104,7 +103,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
     return () => window.clearInterval(timer);
   }, [activeStateKey, collapsed]);
 
-  if (totalCount === 0 || !activeItem) {
+  if (!activeItem) {
     return null;
   }
 
@@ -149,7 +148,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {singleItems.length > 0 && multiItems.length > 0 && (
+          {focusCandidates.length > 0 && multiItems.length > 0 && (
             <div className="flex items-center rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5 text-[10px]">
               <button
                 type="button"
