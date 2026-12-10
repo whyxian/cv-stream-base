@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import Header, Query
+import hmac
+
+from fastapi import Header, HTTPException, Query, Request
 
 from cv_stream_base.core.i18n import normalize_locale
 
@@ -15,3 +17,25 @@ def get_locale(
         return normalize_locale(lang)
     # 2) 默认从浏览器/前端 SDK 自动携带的 Accept-Language 请求头中提取语言
     return normalize_locale(accept_language)
+
+
+def verify_api_token(
+    request: Request,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    token: str | None = Query(default=None),
+) -> None:
+    """可选 API 鉴权依赖：仅当 ServerConfig.api_token 非空时启用校验（支持 X-API-Key / Bearer / ?token=）。"""
+    settings = getattr(request.app.state, "settings", None)
+    expected = getattr(getattr(settings, "server", None), "api_token", "") if settings is not None else ""
+    if not expected:
+        return
+
+    candidate = x_api_key
+    if not candidate and authorization and authorization.lower().startswith("bearer "):
+        candidate = authorization[7:].strip()
+    if not candidate and token:
+        candidate = token
+
+    if not candidate or not hmac.compare_digest(candidate, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing API token")

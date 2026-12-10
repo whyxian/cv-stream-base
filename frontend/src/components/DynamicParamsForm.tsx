@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { JsonSchemaProperty } from "../types";
 
@@ -12,6 +12,115 @@ export interface DynamicParamsFormProps {
   onChange: (next: Record<string, unknown>) => void;
 }
 
+interface NumericFieldInputProps {
+  prop: JsonSchemaProperty;
+  current: unknown;
+  onCommit: (num: number) => void;
+}
+
+function formatNumericVal(v: unknown): string {
+  return v !== undefined && v !== null ? String(v) : "";
+}
+
+function NumericFieldInput({ prop, current, onCommit }: NumericFieldInputProps) {
+  const [draft, setDraft] = useState<string>(() => formatNumericVal(current));
+  const lastExternalRef = useRef<string>(formatNumericVal(current));
+
+  useEffect(() => {
+    const nextExternal = formatNumericVal(current);
+    if (nextExternal !== lastExternalRef.current) {
+      lastExternalRef.current = nextExternal;
+      setDraft(nextExternal);
+    }
+  }, [current]);
+
+  return (
+    <input
+      type="number"
+      step={prop.type === "integer" ? 1 : 0.1}
+      min={prop.minimum}
+      max={prop.maximum}
+      value={draft}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setDraft(nextText);
+        if (nextText.trim() === "") return;
+        const num = prop.type === "integer" ? parseInt(nextText, 10) : parseFloat(nextText);
+        if (!Number.isNaN(num)) {
+          lastExternalRef.current = String(num);
+          onCommit(num);
+        }
+      }}
+      onBlur={() => {
+        if (draft.trim() === "") {
+          const fallback = formatNumericVal(current);
+          setDraft(fallback);
+        }
+      }}
+      className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
+    />
+  );
+}
+
+interface JsonFieldTextareaProps {
+  value: unknown;
+  rows: number;
+  errorLabel: string;
+  requireObject?: boolean;
+  onCommit: (parsed: unknown) => void;
+}
+
+function JsonFieldTextarea({
+  value,
+  rows,
+  errorLabel,
+  requireObject = false,
+  onCommit,
+}: JsonFieldTextareaProps) {
+  const serialized = useMemo(() => JSON.stringify(value, null, 2), [value]);
+  const [draft, setDraft] = useState<string>(serialized);
+  const [hasError, setHasError] = useState(false);
+  const lastCommittedRef = useRef<string>(serialized);
+
+  useEffect(() => {
+    if (serialized !== lastCommittedRef.current) {
+      lastCommittedRef.current = serialized;
+      setDraft(serialized);
+      setHasError(false);
+    }
+  }, [serialized]);
+
+  return (
+    <div className="space-y-1">
+      <textarea
+        rows={rows}
+        value={draft}
+        onChange={(e) => {
+          const nextText = e.target.value;
+          setDraft(nextText);
+          try {
+            const parsed: unknown = JSON.parse(nextText);
+            if (
+              requireObject &&
+              (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+            ) {
+              setHasError(true);
+              return;
+            }
+            lastCommittedRef.current = JSON.stringify(parsed, null, 2);
+            setHasError(false);
+            onCommit(parsed);
+          } catch {
+            setHasError(true);
+          }
+        }}
+        className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
+      />
+      {hasError && <p className="text-[11px] text-[#ff4136]">{errorLabel}</p>}
+    </div>
+  );
+}
+
 /**
  * 基于后端 JSON Schema 自动渲染算法适配器专属参数表单（Palantir 战术暗色规范）。
  * 新项目在后端新增 Pydantic 参数类后，前端无需改代码即可自动获得对应输入控件。
@@ -20,30 +129,21 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
   const { t } = useI18n();
   const properties = schema?.properties ?? {};
   const keys = Object.keys(properties);
-  const [rawJsonError, setRawJsonError] = useState(false);
 
-  // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为原始 JSON 编辑器并实时校验语法
+  // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为受控原始 JSON 编辑器并实时校验语法
   if (keys.length === 0) {
     return (
       <div className="space-y-1.5">
         <label className="block text-xs font-medium text-[#aaaaaa]">
           {t("ui.modal.custom_params_json")}
         </label>
-        <textarea
+        <JsonFieldTextarea
+          value={value ?? {}}
           rows={5}
-          defaultValue={JSON.stringify(value ?? {}, null, 2)}
-          onChange={(e) => {
-            try {
-              const parsed = JSON.parse(e.target.value) as Record<string, unknown>;
-              setRawJsonError(false);
-              onChange(parsed);
-            } catch {
-              setRawJsonError(true);
-            }
-          }}
-          className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
+          requireObject
+          errorLabel={t("ui.modal.invalid_json")}
+          onCommit={(parsed) => onChange(parsed as Record<string, unknown>)}
         />
-        {rawJsonError && <p className="text-[11px] text-[#ff4136]">{t("ui.modal.invalid_json")}</p>}
       </div>
     );
   }
@@ -104,49 +204,31 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
-        // 2.3) 数值型 -> 数字输入（integer 步长 1，number 步长 0.1；忽略 NaN 避免用户清空输入框时写入非法值）
+        // 2.3) 数值型 -> 受控数字输入（支持清空后重新输入）
         if (prop.type === "integer" || prop.type === "number") {
           return (
             <div key={key} className="space-y-1">
               <label className="block text-xs font-medium text-white">{label}</label>
-              <input
-                type="number"
-                step={prop.type === "integer" ? 1 : 0.1}
-                min={prop.minimum}
-                max={prop.maximum}
-                value={current !== undefined && current !== null ? Number(current) : ""}
-                onChange={(e) => {
-                  const num =
-                    prop.type === "integer"
-                      ? parseInt(e.target.value, 10)
-                      : parseFloat(e.target.value);
-                  if (!Number.isNaN(num)) {
-                    updateField(key, num);
-                  }
-                }}
-                className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
+              <NumericFieldInput
+                prop={prop}
+                current={current}
+                onCommit={(num) => updateField(key, num)}
               />
               {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>
           );
         }
 
-        // 2.4) 数组/对象型 -> JSON 文本框，仅在失焦（onBlur）时解析提交，避免编辑中途括号未闭合时中断输入
+        // 2.4) 数组/对象型 -> 受控 JSON 文本框，实体切换时同步并展示行内语法错误
         if (prop.type === "array" || prop.type === "object") {
           return (
             <div key={key} className="space-y-1">
               <label className="block text-xs font-medium text-white">{label}（JSON）</label>
-              <textarea
+              <JsonFieldTextarea
+                value={current ?? (prop.type === "array" ? [] : {})}
                 rows={3}
-                defaultValue={JSON.stringify(current ?? (prop.type === "array" ? [] : {}), null, 2)}
-                onBlur={(e) => {
-                  try {
-                    updateField(key, JSON.parse(e.target.value));
-                  } catch {
-                    // 失焦时若 JSON 不合法则保持原值
-                  }
-                }}
-                className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2 text-xs text-white outline-none focus:border-white"
+                errorLabel={t("ui.modal.invalid_json")}
+                onCommit={(parsed) => updateField(key, parsed)}
               />
               {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>

@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class BizLogConfig(BaseModel):
@@ -95,34 +96,49 @@ class InferenceServiceConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+def validate_rtsp_url(value: str) -> str:
+    """校验拉流地址仅允许 rtsp:// 或 rtsps:// 协议且包含有效主机，防止 SSRF 与本地文件读取。"""
+    cleaned = value.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("rtsp", "rtsps") or not parsed.netloc:
+        raise ValueError("rtsp_url must use rtsp:// or rtsps:// with a valid host")
+    return cleaned
+
+
 class StreamItemConfig(BaseModel):
     """单路摄像头的拉流、算法适配器与推流全量配置。"""
 
-    stream_id: str
+    stream_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     name: str
     rtsp_url: str
     enabled: bool = True
-    target_fps: float = 12.0
-    width: int | None = 1280
-    height: int | None = 720
+    target_fps: float = Field(default=12.0, gt=0.0, le=120.0)
+    width: int | None = Field(default=1280, gt=0, le=7680)
+    height: int | None = Field(default=720, gt=0, le=4320)
     aspect_mode: Literal["keep", "stretch", "letterbox", "center_crop"] = "letterbox"
     transport: Literal["tcp", "udp"] = "tcp"
-    read_timeout_sec: float = 5.0
+    read_timeout_sec: float = Field(default=5.0, gt=0.0, le=120.0)
     reconnect: ReconnectConfig = Field(default_factory=ReconnectConfig)
     publish_enabled: bool = True
-    publish_fps: float = 12.0
-    publish_width: int = 1280
-    publish_height: int = 720
-    publish_bitrate: str = "2M"
-    publish_encoder: str = "auto"
+    publish_fps: float = Field(default=12.0, gt=0.0, le=120.0)
+    publish_width: int = Field(default=1280, gt=0, le=7680)
+    publish_height: int = Field(default=720, gt=0, le=4320)
+    publish_bitrate: str = Field(default="2M", pattern=r"^\d+[kKmM]?$")
+    publish_encoder: Literal["auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"] = "auto"
     inference_service_id: str = "svc_mock_json"
     rules: list[RuleBindingConfig] = Field(default_factory=list)
+
+    @field_validator("rtsp_url")
+    @classmethod
+    def _check_rtsp_scheme(cls, value: str) -> str:
+        return validate_rtsp_url(value)
 
 
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
+    api_token: str = ""
 
 
 class AppSettings(BaseModel):
@@ -182,6 +198,8 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
         settings.storage.db_path = v
     if v := os.getenv("CV_LOG_ROOT_DIR"):
         settings.logging.root_dir = v
+    if v := os.getenv("CV_API_TOKEN"):
+        settings.server.api_token = v
     if v := os.getenv("CV_LOCALE"):
         from cv_stream_base.core.i18n import normalize_locale
 

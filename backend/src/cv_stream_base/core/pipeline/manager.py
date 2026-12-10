@@ -38,6 +38,10 @@ def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> st
     return incoming_url
 
 
+class StreamAlreadyExistsError(ValueError):
+    """新增摄像头时 stream_id 已存在。"""
+
+
 class PipelineManager:
     """所有摄像头处理管线的统一注册表、持久化配置与生命周期管理器。"""
 
@@ -63,6 +67,7 @@ class PipelineManager:
         self._rule_coordinator = rule_coordinator
         self._db = db
         self._lock = threading.RLock()
+        self._op_lock = threading.RLock()
         self._configs: dict[str, StreamItemConfig] = {}
         self._pipelines: dict[str, StreamPipeline] = {}
 
@@ -177,60 +182,79 @@ class PipelineManager:
 
         return item.model_copy(update={"rules": validated_rules})
 
-    def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
-        with self._lock:
-            # 1) 若同名管线已在运行，先彻底停止以避免重复拉流与推流通道冲突
-            if item.stream_id in self._pipelines:
-                self.stop_stream(item.stream_id)
-
-            # 2) 通过 InferenceServiceRegistry 获取轻量热切代理，并实例化单流后处理规则链
-            if self._service_registry.get_service(item.inference_service_id) is None:
-                msg = t("api.service.not_found", service_id=item.inference_service_id)
-                self._log.biz_error(
-                    message_key="log.biz.pipeline_inference_missing",
-                    message_params={"name": item.name, "inference": item.inference_service_id},
-                    code=ErrorCode.PIPE_INIT_ERROR,
-                    dev_msg=t("log.dev.manager_inference_missing"),
-                    context={
-                        "stream_id": item.stream_id,
-                        "inference_service_id": item.inference_service_id,
-                    },
-                )
-                raise KeyError(msg)
-
-            inference_proxy = self._service_registry.get_proxy(item.inference_service_id)
-            rule_instances = []
-            for binding in item.rules:
-                if not binding.enabled:
-                    continue
-                rule_spec = self._single_rule_specs.get(binding.rule)
-                if rule_spec is not None:
-                    rule_instances.append(rule_spec.factory(binding.params))
-
-            pipeline = StreamPipeline(
-                item,
-                inference_client=inference_proxy,
-                mediamtx=self._settings.mediamtx,
-                ffmpeg_bin=self._settings.ffmpeg_bin,
-                log_hub=self._log_hub,
-                rules=rule_instances,
-                rule_coordinator=self._rule_coordinator,
-                db=self._db,
-                heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
+    def _build_and_start_pipeline(self, item: StreamItemConfig) -> StreamPipeline:
+        """构造并启动单路管线（调用方应已确保旧管线已停止，且不在 self._lock 内执行阻塞操作）。"""
+        if self._service_registry.get_service(item.inference_service_id) is None:
+            msg = t("api.service.not_found", service_id=item.inference_service_id)
+            self._log.biz_error(
+                message_key="log.biz.pipeline_inference_missing",
+                message_params={"name": item.name, "inference": item.inference_service_id},
+                code=ErrorCode.PIPE_INIT_ERROR,
+                dev_msg=t("log.dev.manager_inference_missing"),
+                context={
+                    "stream_id": item.stream_id,
+                    "inference_service_id": item.inference_service_id,
+                },
             )
+            raise KeyError(msg)
+
+        inference_proxy = self._service_registry.get_proxy(item.inference_service_id)
+        rule_instances = []
+        for binding in item.rules:
+            if not binding.enabled:
+                continue
+            rule_spec = self._single_rule_specs.get(binding.rule)
+            if rule_spec is not None:
+                rule_instances.append(rule_spec.factory(binding.params))
+
+        pipeline = StreamPipeline(
+            item,
+            inference_client=inference_proxy,
+            mediamtx=self._settings.mediamtx,
+            ffmpeg_bin=self._settings.ffmpeg_bin,
+            log_hub=self._log_hub,
+            rules=rule_instances,
+            rule_coordinator=self._rule_coordinator,
+            db=self._db,
+            heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
+        )
+        with self._lock:
             self._configs[item.stream_id] = item
             self._pipelines[item.stream_id] = pipeline
-            pipeline.start()
-            return pipeline
+        pipeline.start()
+        return pipeline
+
+    def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
+        with self._op_lock:
+            # 1) 若同名管线已在运行，先在锁外彻底停止以避免重复拉流与死锁
+            with self._lock:
+                old_pipeline = self._pipelines.pop(item.stream_id, None)
+            if old_pipeline is not None:
+                old_pipeline.stop()
+
+            # 2) 通过 InferenceServiceRegistry 获取轻量热切代理，并实例化单流后处理规则链
+            return self._build_and_start_pipeline(item)
+
+    def create_stream(self, item: StreamItemConfig, *, locale: str | None = None) -> dict[str, Any]:
+        """原子校验 stream_id 唯一性并创建热启动单路摄像头，消除并发 TOCTOU 竞态。"""
+        with self._op_lock:
+            with self._lock:
+                if item.stream_id in self._configs:
+                    raise StreamAlreadyExistsError(
+                        t("api.stream.already_exists", locale=locale, stream_id=item.stream_id)
+                    )
+            return self.upsert_stream(item, locale=locale)
 
     def upsert_stream(self, item: StreamItemConfig, *, locale: str | None = None) -> dict[str, Any]:
         """
         新增或热更新单路摄像头全量配置（支持失败自动回滚与密码保留）。
         """
-        with self._lock:
+        with self._op_lock:
             # 1) 快照旧配置与运行态，供后续热启动或写库失败时回滚
-            old_cfg = self._configs.get(item.stream_id)
-            was_running = item.stream_id in self._pipelines and self._pipelines[item.stream_id].is_running()
+            with self._lock:
+                old_cfg = self._configs.get(item.stream_id)
+                old_pipeline = self._pipelines.get(item.stream_id)
+                was_running = old_pipeline is not None and old_pipeline.is_running()
 
             # 2) 还原未改动的脱敏密码（***），并对推理参数与规则链执行 Pydantic 强校验
             resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
@@ -239,26 +263,37 @@ class PipelineManager:
                 locale=locale,
             )
 
-            # 3) 停止并移除旧管线，按新配置热启动并持久化到 SQLite
-            if item.stream_id in self._pipelines:
-                self.stop_stream(item.stream_id)
-                self._pipelines.pop(item.stream_id, None)
+            # 3) 在 self._lock 外停止并移除旧管线，避免持锁 join 阻塞读接口
+            with self._lock:
+                popped_old = self._pipelines.pop(item.stream_id, None)
+            if popped_old is not None:
+                popped_old.stop()
 
             try:
-                self._configs[candidate.stream_id] = candidate
                 if candidate.enabled:
-                    self.add_and_start(candidate)
+                    self._build_and_start_pipeline(candidate)
+                else:
+                    with self._lock:
+                        self._configs[candidate.stream_id] = candidate
                 if self._db is not None:
                     self._db.upsert_stream(candidate)
             except Exception:
-                # 4) 热更新失败自动回滚：恢复旧配置，若旧管线原先在运行则尝试重新拉起
+                # 4) 热更新失败自动回滚：先停掉并清理本次新建的僵尸管线，再按旧状态恢复
+                with self._lock:
+                    zombie = self._pipelines.pop(candidate.stream_id, None)
+                if zombie is not None:
+                    with contextlib.suppress(Exception):
+                        zombie.stop()
+
                 if old_cfg is not None:
-                    self._configs[old_cfg.stream_id] = old_cfg
+                    with self._lock:
+                        self._configs[old_cfg.stream_id] = old_cfg
                     if old_cfg.enabled and was_running:
                         with contextlib.suppress(Exception):
-                            self.add_and_start(old_cfg)
+                            self._build_and_start_pipeline(old_cfg)
                 else:
-                    self._configs.pop(candidate.stream_id, None)
+                    with self._lock:
+                        self._configs.pop(candidate.stream_id, None)
                 raise
 
             # 5) 记录业务审计日志并返回最新摘要
@@ -272,12 +307,14 @@ class PipelineManager:
                     "rtsp_url": candidate.rtsp_url,
                 },
             )
-            return self._serialize_summary(candidate.stream_id)
+            with self._lock:
+                return self._serialize_summary(candidate.stream_id)
 
     def delete_stream(self, stream_id: str) -> bool:
-        with self._lock:
-            cfg = self._configs.pop(stream_id, None)
-            pipeline = self._pipelines.pop(stream_id, None)
+        with self._op_lock:
+            with self._lock:
+                cfg = self._configs.pop(stream_id, None)
+                pipeline = self._pipelines.pop(stream_id, None)
             if pipeline is not None:
                 pipeline.stop()
             deleted_db = self._db.delete_stream(stream_id) if self._db is not None else False
@@ -293,14 +330,15 @@ class PipelineManager:
     def stop_stream(self, stream_id: str) -> bool:
         with self._lock:
             pipeline = self._pipelines.get(stream_id)
-            if pipeline is None:
-                return False
-            pipeline.stop()
-            return True
+        if pipeline is None:
+            return False
+        pipeline.stop()
+        return True
 
     def restart_stream(self, stream_id: str) -> bool:
-        with self._lock:
-            cfg = self._configs.get(stream_id)
+        with self._op_lock:
+            with self._lock:
+                cfg = self._configs.get(stream_id)
             if cfg is None:
                 return False
             self.add_and_start(cfg)
@@ -308,11 +346,13 @@ class PipelineManager:
 
     def stop_all(self) -> None:
         with self._lock:
-            for stream_id in list(self._pipelines.keys()):
-                self.stop_stream(stream_id)
+            pipelines = list(self._pipelines.values())
+        for pipeline in pipelines:
+            pipeline.stop()
 
     def get_pipeline(self, stream_id: str) -> StreamPipeline | None:
-        return self._pipelines.get(stream_id)
+        with self._lock:
+            return self._pipelines.get(stream_id)
 
     def get_stream_config(
         self,
@@ -320,7 +360,8 @@ class PipelineManager:
         *,
         sanitize_password: bool = True,
     ) -> StreamItemConfig | None:
-        cfg = self._configs.get(stream_id)
+        with self._lock:
+            cfg = self._configs.get(stream_id)
         if cfg is None:
             return None
         if sanitize_password:
@@ -344,11 +385,13 @@ class PipelineManager:
         *,
         replace: bool = False,
     ) -> dict[str, Any]:
-        with self._lock:
+        with self._op_lock:
             # 1) 覆盖导入模式：先删除不在导入清单中的既有摄像头配置与管线
             if replace:
                 incoming_ids = {item.stream_id for item in items}
-                for existing_id in list(self._configs.keys()):
+                with self._lock:
+                    existing_ids = list(self._configs.keys())
+                for existing_id in existing_ids:
                     if existing_id not in incoming_ids:
                         self.delete_stream(existing_id)
 

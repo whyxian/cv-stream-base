@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -29,8 +30,10 @@ class AppDatabase:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        # 使用单连接 + 可重入锁：FastAPI 路由线程与日志后台写线程共享同一 SQLite 连接
+        # 使用单写者连接 + 线程本地只读连接（WAL 并发读），写操作通过可重入锁串行化
         self._lock = threading.RLock()
+        self._local = threading.local()
+        self._read_conns: list[sqlite3.Connection] = []
         self._conn = sqlite3.connect(
             str(self.db_path),
             check_same_thread=False,
@@ -38,6 +41,24 @@ class AppDatabase:
         )
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
+
+    def _get_read_conn(self) -> sqlite3.Connection:
+        """获取当前线程专属的只读 WAL 连接，支持多读与单写并发不互相阻塞。"""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn
+        conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            timeout=10.0,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000;")
+        conn.execute("PRAGMA query_only=ON;")
+        with self._lock:
+            self._read_conns.append(conn)
+        self._local.conn = conn
+        return conn
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -106,6 +127,9 @@ class AppDatabase:
             if "message_params" not in existing_cols:
                 cur.execute("ALTER TABLE biz_logs ADD COLUMN message_params TEXT")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)")
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream_ts ON biz_logs (date_str, stream_id, ts DESC)"
+            )
             cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)")
 
             cur.execute(
@@ -159,16 +183,18 @@ class AppDatabase:
         return StreamItemConfig.model_validate(data)
 
     def list_streams(self) -> list[StreamItemConfig]:
-        with self._lock:
-            rows = self._conn.execute("SELECT config_json FROM streams ORDER BY stream_id ASC").fetchall()
+        rows = self._get_read_conn().execute("SELECT config_json FROM streams ORDER BY stream_id ASC").fetchall()
         return [self._parse_stream_config(row["config_json"]) for row in rows]
 
     def get_stream(self, stream_id: str) -> StreamItemConfig | None:
-        with self._lock:
-            row = self._conn.execute(
+        row = (
+            self._get_read_conn()
+            .execute(
                 "SELECT config_json FROM streams WHERE stream_id = ?",
                 (stream_id,),
-            ).fetchone()
+            )
+            .fetchone()
+        )
         if row is None:
             return None
         return self._parse_stream_config(row["config_json"])
@@ -214,8 +240,11 @@ class AppDatabase:
             return len(defaults)
 
     def list_inference_services(self) -> list[InferenceServiceConfig]:
-        with self._lock:
-            rows = self._conn.execute("SELECT config_json FROM inference_services ORDER BY service_id ASC").fetchall()
+        rows = (
+            self._get_read_conn()
+            .execute("SELECT config_json FROM inference_services ORDER BY service_id ASC")
+            .fetchall()
+        )
         return [InferenceServiceConfig.model_validate_json(row["config_json"]) for row in rows]
 
     def replace_inference_services(self, items: list[InferenceServiceConfig]) -> None:
@@ -254,8 +283,9 @@ class AppDatabase:
             return len(defaults)
 
     def list_multi_rules(self) -> list[MultiStreamRuleConfig]:
-        with self._lock:
-            rows = self._conn.execute("SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC").fetchall()
+        rows = (
+            self._get_read_conn().execute("SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC").fetchall()
+        )
         return [MultiStreamRuleConfig.model_validate_json(row["config_json"]) for row in rows]
 
     def replace_multi_rules(self, items: list[MultiStreamRuleConfig]) -> None:
@@ -347,8 +377,7 @@ class AppDatabase:
             LIMIT ?
         """
         params.append(limit)
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+        rows = self._get_read_conn().execute(sql, params).fetchall()
 
         entries: list[BizLogEntry] = []
         for row in reversed(rows):
@@ -432,8 +461,7 @@ class AppDatabase:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?"
         params.append(limit)
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+        rows = self._get_read_conn().execute(sql, params).fetchall()
 
         items: list[dict[str, Any]] = []
         for row in rows:
@@ -443,6 +471,27 @@ class AppDatabase:
             items.append(item)
         return items
 
+    def prune_events_before(self, cutoff_iso: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM events WHERE ts < ?",
+                (cutoff_iso,),
+            )
+            self._conn.commit()
+            return cur.rowcount
+
+    def health_check(self) -> bool:
+        """执行轻量级 SELECT 1 探活，验证数据库连接可用。"""
+        try:
+            row = self._get_read_conn().execute("SELECT 1").fetchone()
+            return row is not None and int(row[0]) == 1
+        except Exception:
+            return False
+
     def close(self) -> None:
         with self._lock:
+            for rconn in self._read_conns:
+                with contextlib.suppress(Exception):
+                    rconn.close()
+            self._read_conns.clear()
             self._conn.close()

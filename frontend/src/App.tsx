@@ -53,18 +53,34 @@ export function App() {
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
 
   // 后端地址弹出面板状态与即时连接反馈
+  const storeToken = useStreamStore((s) => (s as unknown as { apiToken?: string }).apiToken ?? "");
+  const setStoreApiToken = useStreamStore(
+    (s) => (s as unknown as { setApiToken?: (token: string) => void }).setApiToken,
+  );
   const [serverPopoverOpen, setServerPopoverOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
+  const [tokenInput, setTokenInput] = useState(storeToken);
   const [connecting, setConnecting] = useState(false);
   const [connectFeedback, setConnectFeedback] = useState<{
     type: "ok" | "err";
     text: string;
   } | null>(null);
   const serverPopoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverTimerRef = useRef<number | null>(null);
+  const refreshTimerRef = useRef<number | null>(null);
+  const mountedBaseRef = useRef<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   // 手动刷新按钮的旋转与完成打勾反馈
   const [refreshing, setRefreshing] = useState(false);
   const [refreshDone, setRefreshDone] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (popoverTimerRef.current !== null) window.clearTimeout(popoverTimerRef.current);
+      if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
 
   const refreshMeta = useCallback(async () => {
     try {
@@ -76,11 +92,13 @@ export function App() {
   }, [apiBaseUrl]);
 
   // 全局数据生命周期管理：
-  // 1) 首帧立即拉取流列表、元信息并建立全局唯一业务日志 SSE 连接
+  // 1) 首帧立即拉取流列表并建立全局唯一业务日志 SSE 连接（切换 apiBaseUrl 时由 setApiBaseUrl 触发刷新，避免重复请求）
   // 2) 每 3 秒轮询刷新各路 FPS / 运行状态；切换 apiBaseUrl 或卸载时清理定时器并断开 SSE
   useEffect(() => {
-    void refreshStreams();
-    void refreshMeta();
+    if (mountedBaseRef.current === null) {
+      void refreshStreams();
+    }
+    mountedBaseRef.current = apiBaseUrl;
     connectBizLogs(apiBaseUrl);
     const timer = window.setInterval(() => {
       void refreshStreams();
@@ -89,17 +107,31 @@ export function App() {
       window.clearInterval(timer);
       disconnectBizLogs();
     };
-  }, [apiBaseUrl, refreshStreams, refreshMeta, connectBizLogs, disconnectBizLogs]);
+  }, [apiBaseUrl, refreshStreams, connectBizLogs, disconnectBizLogs]);
 
-  // 语言切换时重新拉取本地化元信息 Schema（推理驱动、单/跨流规则文案）
+  // 挂载、切换后端地址或切换语言时拉取本地化元信息 Schema（推理驱动、单/跨流规则文案）
   useEffect(() => {
+    void locale;
     void refreshMeta();
   }, [locale, refreshMeta]);
 
-  // 仅在首次拿到后端流列表时初始化“工位卡片”默认绑定，后续保留用户手动切换的选择
+  // 首次拿到后端流列表时初始化“工位卡片”默认绑定，并在流被删除时自动清理无效 stream_id
   useEffect(() => {
-    if (streams.length === 0) return;
-    setCardStreams((prev) => (prev.length > 0 ? prev : streams.map((s) => s.stream_id)));
+    const validIds = new Set(streams.map((s) => s.stream_id));
+    setCardStreams((prev) => {
+      if (prev.length === 0) {
+        return streams.length > 0 ? streams.map((s) => s.stream_id) : prev;
+      }
+      let changed = false;
+      const next = prev.map((id) => {
+        if (id !== null && !validIds.has(id)) {
+          changed = true;
+          return null;
+        }
+        return id;
+      });
+      return changed ? next : prev;
+    });
   }, [streams]);
 
   // 点击弹出层外部或按 Esc 自动收起后端服务地址弹框
@@ -121,27 +153,39 @@ export function App() {
     };
   }, [serverPopoverOpen]);
 
-  // 提交后端地址并立即探测 /api/health，给出明确的成功/失败反馈
+  // 提交后端地址与可选 API Token，并立即探测 /api/health，给出明确的成功/失败反馈
   const handleSaveApiUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = urlInput.trim().replace(/\/+$/, "");
+    const cleanToken = tokenInput.trim();
     setConnecting(true);
     setConnectFeedback(null);
     try {
-      const res = await fetch(`${cleaned}/api/health`);
+      const headers: Record<string, string> = {};
+      if (cleanToken) {
+        headers["X-API-Key"] = cleanToken;
+      }
+      const res = await fetch(`${cleaned}/api/health`, { headers });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as { version?: string };
+      const sameUrl = cleaned === apiBaseUrl;
+      setStoreApiToken?.(cleanToken);
       setApiBaseUrl(cleaned);
-      connectBizLogs(cleaned);
-      await refreshStreams();
+      if (sameUrl) {
+        connectBizLogs(cleaned);
+        void refreshStreams();
+        void refreshMeta();
+      }
       setConnectFeedback({
         type: "ok",
         text: t("ui.app.connected_ok", { version: data.version ?? "ok" }),
       });
-      window.setTimeout(() => {
+      if (popoverTimerRef.current !== null) window.clearTimeout(popoverTimerRef.current);
+      popoverTimerRef.current = window.setTimeout(() => {
         setServerPopoverOpen(false);
+        popoverTimerRef.current = null;
       }, 900);
     } catch (err) {
       setConnectFeedback({
@@ -163,10 +207,25 @@ export function App() {
     try {
       await Promise.all([refreshStreams(), refreshMeta()]);
       setRefreshDone(true);
-      window.setTimeout(() => setRefreshDone(false), 1200);
+      if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = window.setTimeout(() => {
+        setRefreshDone(false);
+        refreshTimerRef.current = null;
+      }, 1200);
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const switchView = (nextView: AppNavView, beforeSwitch?: () => void) => {
+    if (nextView !== activeView && hasUnsavedChanges) {
+      if (!window.confirm(t("ui.app.confirm_unsaved_switch"))) {
+        return;
+      }
+    }
+    setHasUnsavedChanges(false);
+    beforeSwitch?.();
+    setActiveView(nextView);
   };
 
   const serverDisplayLabel = apiBaseUrl
@@ -268,6 +327,7 @@ export function App() {
               type="button"
               onClick={() => {
                 setUrlInput(apiBaseUrl);
+                setTokenInput(storeToken);
                 setConnectFeedback(null);
                 setServerPopoverOpen((v) => !v);
               }}
@@ -315,6 +375,18 @@ export function App() {
                     {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
                     {connecting ? t("ui.app.connecting") : t("ui.app.connect")}
                   </button>
+                </div>
+                <div className="mt-2">
+                  <label className="mb-1 block text-[11px] text-[#aaaaaa]">
+                    {t("ui.app.api_token_label")}
+                  </label>
+                  <input
+                    type="password"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder={t("ui.app.api_token_placeholder")}
+                    className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/35 bg-[#141619] px-2.5 py-1.5 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
+                  />
                 </div>
                 {connectFeedback && (
                   <div
@@ -414,11 +486,12 @@ export function App() {
                     type="button"
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
-                    onClick={() => {
-                      setFocusStreamId(null);
-                      setFocusServiceId(null);
-                      setActiveView(item.id);
-                    }}
+                    onClick={() =>
+                      switchView(item.id, () => {
+                        setFocusStreamId(null);
+                        setFocusServiceId(null);
+                      })
+                    }
                     className={clsx(
                       "relative flex h-9 w-9 items-center justify-center rounded-[3px] border transition-colors",
                       active
@@ -496,14 +569,14 @@ export function App() {
                 driverMetas={meta?.inference_drivers ?? []}
                 singleRuleMetas={meta?.single_rules ?? []}
                 initialServiceId={focusServiceId}
-                onJumpToCamera={(streamId) => {
-                  setFocusStreamId(streamId);
-                  setActiveView("cameras");
-                }}
+                onJumpToCamera={(streamId) =>
+                  switchView("cameras", () => setFocusStreamId(streamId))
+                }
                 onSaved={() => {
                   void refreshMeta();
                   void refreshStreams();
                 }}
+                onDirtyChange={setHasUnsavedChanges}
               />
             </div>
           )}
@@ -512,10 +585,10 @@ export function App() {
             <StreamConfigWorkspace
               meta={meta}
               initialStreamId={focusStreamId}
-              onJumpToService={(serviceId) => {
-                setFocusServiceId(serviceId);
-                setActiveView("services");
-              }}
+              onJumpToService={(serviceId) =>
+                switchView("services", () => setFocusServiceId(serviceId))
+              }
+              onDirtyChange={setHasUnsavedChanges}
             />
           )}
 
@@ -534,10 +607,10 @@ export function App() {
               </div>
               <MultiRulesEditor
                 multiRuleMetas={meta?.multi_rules ?? []}
-                onJumpToCamera={(streamId) => {
-                  setFocusStreamId(streamId);
-                  setActiveView("cameras");
-                }}
+                onJumpToCamera={(streamId) =>
+                  switchView("cameras", () => setFocusStreamId(streamId))
+                }
+                onDirtyChange={setHasUnsavedChanges}
               />
             </div>
           )}

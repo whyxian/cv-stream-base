@@ -32,7 +32,7 @@ export class VoiceAnnouncer {
   private readonly audioUrlProvider = new AudioUrlProvider();
   private readonly fallbackProviders: VoiceProvider[];
   private readonly queue: QueueItem[] = [];
-  private readonly lastSpokenAt = new Map<string, number>();
+  private readonly lastSpokenAt = new Map<string, { at: number; ttlMs: number }>();
 
   private speaking = false;
   private activeProvider: VoiceProvider | null = null;
@@ -70,16 +70,21 @@ export class VoiceAnnouncer {
     const cleaned = text.trim();
     if (!cleaned && !opts.audioUrl) return;
 
-    // 1) 客户端防轰炸冷却检查
+    // 1) 客户端防轰炸冷却检查，并清理已过期的冷却记录防止内存泄漏
     const dedupKey = meta?.dedupKey || cleaned;
     const cooldownMs = Math.max(0, (meta?.cooldownSec ?? 0) * 1000);
+    const now = Date.now();
+    for (const [key, entry] of this.lastSpokenAt) {
+      if (now - entry.at >= entry.ttlMs) {
+        this.lastSpokenAt.delete(key);
+      }
+    }
     if (cooldownMs > 0) {
-      const now = Date.now();
       const prev = this.lastSpokenAt.get(dedupKey);
-      if (prev !== undefined && now - prev < cooldownMs) {
+      if (prev !== undefined && now - prev.at < cooldownMs) {
         return;
       }
-      this.lastSpokenAt.set(dedupKey, now);
+      this.lastSpokenAt.set(dedupKey, { at: now, ttlMs: cooldownMs });
     }
 
     const shouldInterrupt = Boolean(meta?.interrupt || opts.priority === "urgent");

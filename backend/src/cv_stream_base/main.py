@@ -6,8 +6,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 
 from cv_stream_base import __version__
 from cv_stream_base.api import logs_router, streams_router
@@ -127,7 +128,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.server.cors_origins,
-        allow_credentials=True,
+        allow_credentials="*" not in cfg.server.cors_origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -136,8 +137,94 @@ def create_app(
     app.include_router(logs_router)
 
     @app.get("/api/health", tags=["system"])
-    def health() -> dict[str, Any]:
-        return {"status": "ok", "app": cfg.app_name, "version": __version__}
+    def health(request: Request) -> dict[str, Any]:
+        db = getattr(request.app.state, "db", None)
+        log_hub = getattr(request.app.state, "log_hub", None)
+        manager = getattr(request.app.state, "pipeline_manager", None)
+
+        health_fn = getattr(db, "health_check", None) if db is not None else None
+        db_ok = bool(health_fn()) if callable(health_fn) else (db is not None)
+
+        writer_fn = getattr(log_hub, "is_writer_alive", None) if log_hub is not None else None
+        writer_ok = bool(writer_fn()) if callable(writer_fn) else (log_hub is not None)
+
+        streams = manager.list_streams() if manager is not None else []
+        streams_total = len(streams)
+        streams_running = sum(1 for item in streams if item.get("running"))
+
+        return {
+            "status": "ok" if (db_ok and writer_ok) else "degraded",
+            "app": cfg.app_name,
+            "version": __version__,
+            "db_ok": db_ok,
+            "log_writer_alive": writer_ok,
+            "streams_total": streams_total,
+            "streams_running": streams_running,
+        }
+
+    @app.get("/api/metrics", tags=["system"], response_class=PlainTextResponse)
+    def metrics(request: Request) -> PlainTextResponse:
+        db = getattr(request.app.state, "db", None)
+        log_hub = getattr(request.app.state, "log_hub", None)
+        manager = getattr(request.app.state, "pipeline_manager", None)
+
+        health_fn = getattr(db, "health_check", None) if db is not None else None
+        db_ok = 1 if (bool(health_fn()) if callable(health_fn) else (db is not None)) else 0
+
+        writer_fn = getattr(log_hub, "is_writer_alive", None) if log_hub is not None else None
+        writer_ok = 1 if (bool(writer_fn()) if callable(writer_fn) else (log_hub is not None)) else 0
+        dropped_logs = int(getattr(log_hub, "dropped_count", 0) or 0) if log_hub is not None else 0
+
+        streams = manager.list_streams() if manager is not None else []
+        streams_total = len(streams)
+        streams_running = sum(1 for item in streams if item.get("running"))
+
+        lines = [
+            "# HELP cv_db_healthy Whether SQLite database health check passed (1=ok, 0=fail).",
+            "# TYPE cv_db_healthy gauge",
+            f"cv_db_healthy {db_ok}",
+            "# HELP cv_log_writer_alive Whether background LogHub writer thread is alive (1=ok, 0=dead).",
+            "# TYPE cv_log_writer_alive gauge",
+            f"cv_log_writer_alive {writer_ok}",
+            "# HELP cv_log_hub_dropped_total Total log/event records dropped due to full queue.",
+            "# TYPE cv_log_hub_dropped_total counter",
+            f"cv_log_hub_dropped_total {dropped_logs}",
+            "# HELP cv_streams_configured Total configured camera streams.",
+            "# TYPE cv_streams_configured gauge",
+            f"cv_streams_configured {streams_total}",
+            "# HELP cv_streams_running Currently running camera stream pipelines.",
+            "# TYPE cv_streams_running gauge",
+            f"cv_streams_running {streams_running}",
+            "# HELP cv_stream_processed_frames_total Processed frames per stream.",
+            "# TYPE cv_stream_processed_frames_total counter",
+            "# HELP cv_stream_algo_errors_total Algorithm inference errors per stream.",
+            "# TYPE cv_stream_algo_errors_total counter",
+            "# HELP cv_stream_avg_algo_ms Exponential moving average algorithm latency in ms.",
+            "# TYPE cv_stream_avg_algo_ms gauge",
+            "# HELP cv_stream_ingest_dropped_frames_total Ingest dropped frames per stream.",
+            "# TYPE cv_stream_ingest_dropped_frames_total counter",
+        ]
+
+        for item in streams:
+            sid = str(item.get("stream_id", "")).replace("\\", "\\\\").replace('"', '\\"')
+            pipeline = manager.get_pipeline(str(item.get("stream_id", ""))) if manager is not None else None
+            if pipeline is not None:
+                pm = pipeline.get_metrics()
+                processed = int(pm.get("processed_frames", 0))
+                algo_errors = int(pm.get("algo_errors", 0))
+                avg_algo_ms = float(pm.get("avg_algo_ms", 0.0))
+                ingest_dropped = int((pm.get("ingest") or {}).get("dropped_frames", 0))
+            else:
+                processed = int(item.get("processed_frames", 0))
+                algo_errors = 0
+                avg_algo_ms = float(item.get("avg_algo_ms", 0.0))
+                ingest_dropped = 0
+            lines.append(f'cv_stream_processed_frames_total{{stream_id="{sid}"}} {processed}')
+            lines.append(f'cv_stream_algo_errors_total{{stream_id="{sid}"}} {algo_errors}')
+            lines.append(f'cv_stream_avg_algo_ms{{stream_id="{sid}"}} {avg_algo_ms:.2f}')
+            lines.append(f'cv_stream_ingest_dropped_frames_total{{stream_id="{sid}"}} {ingest_dropped}')
+
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
 
     return app
 

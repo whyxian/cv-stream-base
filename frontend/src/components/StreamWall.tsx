@@ -60,13 +60,18 @@ export function StreamWall({
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
-  // 1) 后端流列表到达或切到更大宫格时补齐空槽位（只增不剪，切到 1x1 再切回多宫格时保留各槽位绑定）；同时修正越界的 heroSlot
+  // 1) 后端流列表到达或切到更大宫格时补齐空槽位，同时清理已删除的 stream_id；并修正越界的 heroSlot
   useEffect(() => {
+    const validIds = new Set(streams.map((s) => s.stream_id));
     setSlotBindings((prev) => {
       const targetLen = Math.max(prev.length, slotCount);
       return Array.from({ length: targetLen }, (_, idx) => {
         if (idx < prev.length && prev[idx] !== undefined) {
-          return prev[idx];
+          const existing = prev[idx];
+          if (existing !== null && !validIds.has(existing)) {
+            return null;
+          }
+          return existing;
         }
         return streams[idx]?.stream_id ?? null;
       });
@@ -162,7 +167,7 @@ export function StreamWall({
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [heroSlot, layout, maximizedSlot]);
+  }, [heroSlot]);
 
   // FLIP 第 1 步（First）：在触发会改变网格排布的状态更新前，快照记录每个槽位当前的屏幕坐标与尺寸
   const snapshotRects = () => {

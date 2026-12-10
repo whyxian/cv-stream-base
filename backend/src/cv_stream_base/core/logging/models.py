@@ -63,3 +63,4 @@ class AiLogEvent(BaseModel):
     metrics_snapshot: dict[str, Any] = Field(default_factory=dict)
     recent_breadcrumbs: list[Breadcrumb] = Field(default_factory=list)
     exception: ExceptionDetail | None = None
+    is_system_fault: bool = False

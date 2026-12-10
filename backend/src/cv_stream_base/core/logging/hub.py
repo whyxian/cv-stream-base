@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
+import sys
 import threading
 import time
 import traceback
@@ -42,6 +44,14 @@ _LEVEL_MAP = {
     "ERROR": logging.ERROR,
     "CRITICAL": logging.CRITICAL,
 }
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_date_str(date_str: str) -> None:
+    if not _DATE_RE.match(date_str):
+        raise ValueError(f"Invalid date format: {date_str!r}, expected YYYY-MM-DD")
+    datetime.strptime(date_str, "%Y-%m-%d")
 
 
 def _now_iso() -> str:
@@ -90,9 +100,18 @@ class _CompressingRotatingFileHandler(RotatingFileHandler):
     def doRollover(self) -> None:
         # 1) 先由父类完成标准滚动重命名（原日志变为 .1，新建活跃文件）
         super().doRollover()
-        if not self._compress:
+        if not self._compress or self.backupCount <= 0:
             return
-        # 2) 将刚滚动出来的 .1 归档压缩为 .gz 并删除原文件，节省工控机磁盘空间
+        # 2) 按逆序将已有 .{i}.gz 依次顺移为 .{i+1}.gz，并删除超出 backupCount 的最旧归档
+        oldest_gz = f"{self.baseFilename}.{self.backupCount}.gz"
+        if os.path.exists(oldest_gz):
+            os.remove(oldest_gz)
+        for i in range(self.backupCount - 1, 0, -1):
+            src = f"{self.baseFilename}.{i}.gz"
+            dst = f"{self.baseFilename}.{i + 1}.gz"
+            if os.path.exists(src):
+                os.replace(src, dst)
+        # 3) 将刚滚动出来的 .1 归档压缩为 .1.gz 并删除原文件，节省工控机磁盘空间
         first_rotated = f"{self.baseFilename}.1"
         if os.path.exists(first_rotated):
             gz_path = f"{first_rotated}.gz"
@@ -147,11 +166,16 @@ class LogHub:
         )
         self._dev_root_logger = self._setup_dev_root_logger()
         self._module_handlers: dict[str, logging.Handler] = {}
+        self._module_loggers: dict[str, logging.Logger] = {}
 
         # 三层日志统一非阻塞异步落盘队列、当天文件句柄缓存与 Incident 冷却表
         self._daily_handles: dict[Path, TextIO] = {}
         self._daily_handles_day: str = ""
         self._incident_last_written: dict[tuple[str | None, str | None], float] = {}
+        self._last_dedup_prune: float = 0.0
+        self._last_incident_prune: float = 0.0
+        self._dropped_count: int = 0
+        self._last_writer_err_ts: float = 0.0
         self._write_queue: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=4096)
         self._last_cleanup_day: str = ""
         self._stop_event = threading.Event()
@@ -240,6 +264,7 @@ class LogHub:
                     handler.setLevel(_LEVEL_MAP.get(self.config.dev.level, logging.INFO))
                     child.addHandler(handler)
                     self._module_handlers[safe_mod] = handler
+                    self._module_loggers[safe_mod] = child
         return child
 
     # ---- 流注册与上下文采集 ----
@@ -259,6 +284,8 @@ class LogHub:
 
     def unregister_stream(self, stream_id: str) -> None:
         with self._lock:
+            self._stream_names.pop(stream_id, None)
+            self._breadcrumbs.pop(stream_id, None)
             self._metrics_providers.pop(stream_id, None)
 
     def add_breadcrumb(
@@ -318,6 +345,7 @@ class LogHub:
         write_ai: bool | None = None,
         error_code: ErrorCode | str | None = None,
         source: SourceLocation | None = None,
+        is_system_fault: bool = False,
     ) -> None:
         # 1) 快速短路：当日志级别低于阈值且无需写入 AI 层时，直接跳过脱敏与序列化开销
         lvl_name = level.upper()
@@ -364,6 +392,7 @@ class LogHub:
                 context=clean_ctx,
                 exc=exc,
                 source=source,
+                is_system_fault=is_system_fault,
             )
 
     def emit_biz(
@@ -385,6 +414,7 @@ class LogHub:
         deduplicate: bool = True,
         source: SourceLocation | None = None,
         voice: dict[str, Any] | None = None,
+        is_system_fault: bool = False,
     ) -> BizLogEntry | None:
         # 1) 双轨国际化：若提供 message_key 则按后端默认语言渲染兜底文案，同时保留结构化键供前端实时切语言
         code_str = str(code) if code is not None else None
@@ -422,6 +452,7 @@ class LogHub:
                 context=clean_ctx,
                 exc=exc,
                 source=source,
+                is_system_fault=is_system_fault,
             )
 
         if not self.config.biz.enabled:
@@ -433,6 +464,8 @@ class LogHub:
             dedup_key = (stream_id, code_str, clean_biz_msg)
             now_mono = time.monotonic()
             with self._lock:
+                if now_mono - self._last_dedup_prune >= 60.0 or len(self._dedup_state) > 1000:
+                    self._prune_dedup_state_locked(now_mono)
                 prev = self._dedup_state.get(dedup_key)
                 if prev is not None and (now_mono - prev[0]) < self.config.biz.dedup_window_sec:
                     self._dedup_state[dedup_key] = (prev[0], prev[1] + 1)
@@ -466,7 +499,8 @@ class LogHub:
 
         for loop, q in subscribers:
             if not loop.is_closed():
-                loop.call_soon_threadsafe(self._push_to_sse_queue, q, entry)
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._push_to_sse_queue, q, entry)
 
         self._enqueue(("biz", entry))
         return entry
@@ -494,6 +528,7 @@ class LogHub:
         context: dict[str, Any],
         exc: BaseException | None,
         source: SourceLocation | None,
+        is_system_fault: bool = False,
     ) -> None:
         exc_detail: ExceptionDetail | None = None
         if exc is not None:
@@ -519,12 +554,49 @@ class LogHub:
             metrics_snapshot=self._collect_metrics(stream_id),
             recent_breadcrumbs=self.get_breadcrumbs(stream_id),
             exception=exc_detail,
+            is_system_fault=is_system_fault,
         )
         self._enqueue(("ai", event))
 
+    @property
+    def dropped_count(self) -> int:
+        with self._lock:
+            return self._dropped_count
+
+    def is_writer_alive(self) -> bool:
+        return self._writer_thread.is_alive()
+
+    def record_event(
+        self,
+        *,
+        stream_id: str,
+        event_type: str,
+        level: str,
+        summary: str,
+        task_id: str | None = None,
+        image_path: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """异步入队业务告警/质检事件到 SQLite events 表，不阻塞调用线程。"""
+        if self._db is None:
+            return
+        payload = {
+            "stream_id": stream_id,
+            "event_type": event_type,
+            "level": level,
+            "summary": summary,
+            "task_id": task_id,
+            "image_path": image_path,
+            "detail": sanitize_value(detail) if detail is not None else None,
+        }
+        self._enqueue(("event", payload))
+
     def _enqueue(self, item: tuple[str, Any]) -> None:
-        with contextlib.suppress(queue.Full):
+        try:
             self._write_queue.put_nowait(item)
+        except queue.Full:
+            with self._lock:
+                self._dropped_count += 1
 
     # ---- 后台异步落盘线程 ----
 
@@ -595,8 +667,13 @@ class LogHub:
                     self._write_biz_entry(payload, today)
                 elif kind == "ai":
                     self._write_ai_event(payload, today)
-            except Exception:  # pragma: no cover - 永不让后台落盘线程异常崩溃
-                pass
+                elif kind == "event" and self._db is not None:
+                    self._db.insert_event(**payload)
+            except Exception as exc:  # pragma: no cover - 永不让后台落盘线程异常崩溃
+                now_mono = time.monotonic()
+                if now_mono - self._last_writer_err_ts >= 10.0:
+                    self._last_writer_err_ts = now_mono
+                    print(f"[LogHub] writer error ({kind}): {exc!r}", file=sys.stderr)
             finally:
                 self._write_queue.task_done()
 
@@ -631,8 +708,9 @@ class LogHub:
         ai_fh = self._get_daily_handle(self.ai_dir / f"{today}.jsonl", today)
         ai_fh.write(event.model_dump_json() + "\n")
 
-        # 2) 达到严重级别时生成独立 Incident 快照包，并按 (stream_id, error_code/module) 冷却限流防刷盘
-        if self.config.ai.enable_incidents:
+        # 2) 仅在系统级故障（携带 error_code、exception 或显式标记 is_system_fault）且达到严重级别时生成 Incident 快照包
+        has_fault = event.error_code is not None or event.exception is not None or event.is_system_fault
+        if self.config.ai.enable_incidents and has_fault:
             min_lvl = _LEVEL_MAP.get(self.config.ai.incident_min_level, logging.ERROR)
             cur_lvl = _LEVEL_MAP.get(event.level, logging.INFO)
             if cur_lvl >= min_lvl:
@@ -640,10 +718,13 @@ class LogHub:
                 if cooldown > 0:
                     key = (event.stream_id, event.error_code or event.module)
                     now_mono = time.monotonic()
-                    last_ts = self._incident_last_written.get(key)
-                    if last_ts is not None and (now_mono - last_ts) < cooldown:
-                        return
-                    self._incident_last_written[key] = now_mono
+                    with self._lock:
+                        if now_mono - self._last_incident_prune >= 60.0 or len(self._incident_last_written) > 1000:
+                            self._prune_incident_map_locked(now_mono)
+                        last_ts = self._incident_last_written.get(key)
+                        if last_ts is not None and (now_mono - last_ts) < cooldown:
+                            return
+                        self._incident_last_written[key] = now_mono
 
                 self.ai_incidents_dir.mkdir(parents=True, exist_ok=True)
                 ts_compact = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:18]
@@ -655,16 +736,36 @@ class LogHub:
 
     # ---- 过期日志保留策略与自动清理 ----
 
+    def _prune_dedup_state_locked(self, now_mono: float) -> None:
+        window = self.config.biz.dedup_window_sec
+        expired = [k for k, (ts, _) in self._dedup_state.items() if (now_mono - ts) >= window]
+        for k in expired:
+            del self._dedup_state[k]
+        self._last_dedup_prune = now_mono
+
+    def _prune_incident_map_locked(self, now_mono: float) -> None:
+        cooldown = self.config.ai.incident_cooldown_sec
+        expired = [k for k, ts in self._incident_last_written.items() if (now_mono - ts) >= cooldown]
+        for k in expired:
+            del self._incident_last_written[k]
+        self._last_incident_prune = now_mono
+
     def cleanup_expired_logs(self) -> None:
         now = datetime.now()
         biz_cutoff = now - timedelta(days=self.config.biz.retention_days)
         self._prune_dir(self.biz_dir, biz_cutoff)
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
+        if self._db is not None:
+            self._db.prune_events_before(biz_cutoff.astimezone().isoformat(timespec="milliseconds"))
         self._prune_dir(self.ai_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.ai_incidents_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.dev_dir, now - timedelta(days=self.config.dev.retention_days))
         self._prune_dir(self.dev_modules_dir, now - timedelta(days=self.config.dev.retention_days))
+        now_mono = time.monotonic()
+        with self._lock:
+            self._prune_dedup_state_locked(now_mono)
+            self._prune_incident_map_locked(now_mono)
 
     @staticmethod
     def _prune_dir(directory: Path, cutoff: datetime) -> None:
@@ -739,6 +840,7 @@ class LogHub:
         keyword: str | None = None,
         limit: int = 500,
     ) -> list[BizLogEntry]:
+        _validate_date_str(date_str)
         jsonl_path = self.biz_dir / f"{date_str}.jsonl"
         if not jsonl_path.exists():
             return []
@@ -837,11 +939,17 @@ class LogHub:
         self._writer_thread.join(timeout=3.0)
         self._close_daily_handles()
         for handler in list(self._dev_root_logger.handlers):
-            handler.close()
             self._dev_root_logger.removeHandler(handler)
-        for handler in list(self._module_handlers.values()):
-            handler.close()
+            with contextlib.suppress(Exception):
+                handler.close()
+        for mod_key, handler in list(self._module_handlers.items()):
+            child_logger = self._module_loggers.get(mod_key)
+            if child_logger is not None:
+                child_logger.removeHandler(handler)
+            with contextlib.suppress(Exception):
+                handler.close()
         self._module_handlers.clear()
+        self._module_loggers.clear()
 
 
 class ScopedLogger:

@@ -44,28 +44,35 @@ def _needs_unicode_font(text: str) -> bool:
     return any(ord(ch) > 127 for ch in text)
 
 
-def _draw_unicode_labels(
+_UnicodeLabelItem = tuple[int, int, str, tuple[int, int, int], int, bool]
+
+
+def _draw_unicode_batch(
     canvas: np.ndarray,
-    labels: list[tuple[int, int, str, tuple[int, int, int]]],
-    *,
-    font_size: int,
+    labels: list[_UnicodeLabelItem],
 ) -> None:
-    font = _load_cjk_font(font_size)
-    if font is None:
+    if not labels:
         return
-    # 1) 转为 Pillow RGB 画布，批量绘制全部中文标签底框与白色文字，避免逐框反复做 BGR<->RGB 转换
+    # 1) 整帧仅执行一次 BGR->RGB 转换，批量绘制跨图层全部中文标签与底框
     pil_img = Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil_img)
-    for x, y, text, bgr_color in labels:
-        rgb_color = (bgr_color[2], bgr_color[1], bgr_color[0])
-        bbox = draw.textbbox((x, y), text, font=font)
-        draw.rectangle(
-            (bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2),
-            fill=rgb_color,
-        )
+    drawn_any = False
+    for x, y, text, bgr_color, font_size, draw_bg in labels:
+        font = _load_cjk_font(font_size)
+        if font is None:
+            continue
+        drawn_any = True
+        if draw_bg:
+            rgb_color = (bgr_color[2], bgr_color[1], bgr_color[0])
+            bbox = draw.textbbox((x, y), text, font=font)
+            draw.rectangle(
+                (bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2),
+                fill=rgb_color,
+            )
         draw.text((x, y), text, font=font, fill=(255, 255, 255))
-    # 2) 原地写回原 BGR 数组，保持调用方持有的 canvas 引用一致
-    canvas[:] = cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
+    # 2) 仅在实际绘制过标签时原地写回原 BGR 数组，保持调用方持有的 canvas 引用一致
+    if drawn_any:
+        canvas[:] = cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
 
 
 class OverlayLayer(Protocol):
@@ -102,11 +109,12 @@ class BBoxLayer:
         result: AlgoResult,
         *,
         stream_name: str = "",
+        unicode_sink: list[_UnicodeLabelItem] | None = None,
     ) -> None:
         if result.rendered_image is not None or not result.detections:
             return
 
-        unicode_labels: list[tuple[int, int, str, tuple[int, int, int]]] = []
+        unicode_labels: list[_UnicodeLabelItem] = []
 
         # 1) 遍历检测框：矩形框与纯 ASCII 标签走 OpenCV C++ 绘制，含中文标签暂存待批量 Pillow 渲染
         for det in result.detections:
@@ -116,7 +124,7 @@ class BBoxLayer:
 
             text = f"{det.display_text} {det.score:.2f}"
             if _needs_unicode_font(text) and _load_cjk_font(self._font_size) is not None:
-                unicode_labels.append((x1, max(4, y1 - self._font_size - 8), text, color))
+                unicode_labels.append((x1, max(4, y1 - self._font_size - 8), text, color, self._font_size, True))
             else:
                 (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
                 top = max(0, y1 - th - 8)
@@ -132,9 +140,12 @@ class BBoxLayer:
                     cv2.LINE_AA,
                 )
 
-        # 2) 批量绘制全部中文标签
+        # 2) 若传入跨图层批处理队列则入队，否则独立执行单次 Pillow 绘制
         if unicode_labels:
-            _draw_unicode_labels(canvas, unicode_labels, font_size=self._font_size)
+            if unicode_sink is not None:
+                unicode_sink.extend(unicode_labels)
+            else:
+                _draw_unicode_batch(canvas, unicode_labels)
 
 
 class HudLayer:
@@ -150,17 +161,25 @@ class HudLayer:
         result: AlgoResult,
         *,
         stream_name: str = "",
+        unicode_sink: list[_UnicodeLabelItem] | None = None,
     ) -> None:
         text = f"{stream_name or packet.stream_id} | #{packet.frame_id} | algo {result.inference_ms:.1f}ms"
-        # 1) 在画面顶部合成 32px 高的半透明深色底条
-        _, w = canvas.shape[:2]
-        overlay = canvas.copy()
-        cv2.rectangle(overlay, (0, 0), (w, 32), (16, 20, 28), -1)
-        cv2.addWeighted(overlay, 0.65, canvas, 0.35, 0, canvas)
+        # 1) 仅对顶部 bar_h 区域 ROI 执行半透明混合，避免整帧拷贝带来的内存带宽开销
+        h, w = canvas.shape[:2]
+        bar_h = min(32, h)
+        if bar_h > 0:
+            roi = canvas[:bar_h, :]
+            overlay = roi.copy()
+            cv2.rectangle(overlay, (0, 0), (w, bar_h), (16, 20, 28), -1)
+            cv2.addWeighted(overlay, 0.65, roi, 0.35, 0, roi)
 
-        # 2) 含中文时走 Pillow 渲染，纯 ASCII 走 OpenCV 快速渲染
+        # 2) 含中文时走 Pillow 渲染（支持跨图层合批），纯 ASCII 走 OpenCV 快速渲染
         if _needs_unicode_font(text) and _load_cjk_font(self._font_size) is not None:
-            _draw_unicode_labels(canvas, [(10, 6, text, (16, 20, 28))], font_size=self._font_size)
+            item: _UnicodeLabelItem = (10, 6, text, (16, 20, 28), self._font_size, False)
+            if unicode_sink is not None:
+                unicode_sink.append(item)
+            else:
+                _draw_unicode_batch(canvas, [item])
         else:
             cv2.putText(
                 canvas,
@@ -197,7 +216,13 @@ class FrameRenderer:
     def render(self, packet: FramePacket, result: AlgoResult, *, stream_name: str = "") -> np.ndarray:
         # 1) 图片模式拷贝算法已标注画面，JSON 模式拷贝原始帧，避免原地污染共享帧缓冲
         canvas = result.rendered_image.copy() if result.rendered_image is not None else packet.image.copy()
-        # 2) 依次执行各叠加图层
+        # 2) 依次执行各叠加图层，并收集内置图层的中文标签统一做单次 BGR<->PIL 往返绘制
+        unicode_batch: list[_UnicodeLabelItem] = []
         for layer in self._layers:
-            layer.draw(canvas, packet, result, stream_name=stream_name)
+            if isinstance(layer, (BBoxLayer, HudLayer)):
+                layer.draw(canvas, packet, result, stream_name=stream_name, unicode_sink=unicode_batch)
+            else:
+                layer.draw(canvas, packet, result, stream_name=stream_name)
+        if unicode_batch:
+            _draw_unicode_batch(canvas, unicode_batch)
         return canvas

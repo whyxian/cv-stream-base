@@ -1,0 +1,188 @@
+import clsx from "clsx";
+import { Plus } from "lucide-react";
+import { useI18n } from "../../i18n";
+import type { InferenceMeta, RuleMeta, StreamItemConfig, StreamsMeta } from "../../types";
+import { DynamicParamsForm } from "../DynamicParamsForm";
+
+export interface RulesTabProps {
+  draft: StreamItemConfig;
+  meta: StreamsMeta | null;
+  currentDriverMeta?: InferenceMeta;
+  currentOutputMode?: "json" | "image";
+  compatibleSingleRules: RuleMeta[];
+  onChange: (next: StreamItemConfig) => void;
+}
+
+/**
+ * Tab 4: 绑定推理服务实例与单流后处理规则链（自动按服务 output_mode 过滤防呆）。
+ */
+export function RulesTab({
+  draft,
+  meta,
+  currentDriverMeta,
+  currentOutputMode,
+  compatibleSingleRules,
+  onChange,
+}: RulesTabProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <label className="block font-medium text-[var(--plt-silver)]">
+          {t("ui.modal.inference_label")}
+        </label>
+        <select
+          value={draft.inference_service_id}
+          onChange={(e) =>
+            onChange({
+              ...draft,
+              inference_service_id: e.target.value,
+            })
+          }
+          className="w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+        >
+          {(meta?.inference_services ?? []).map((svc) => (
+            <option key={svc.service_id} value={svc.service_id}>
+              {svc.name} ({svc.service_id} · {(svc.output_mode ?? "json").toUpperCase()})
+            </option>
+          ))}
+        </select>
+        <p className="text-[11px] text-[var(--plt-graphite)]">
+          {currentDriverMeta?.description ? `${currentDriverMeta.description} · ` : ""}
+          {t("ui.modal.inference_service_hint")}
+        </p>
+      </div>
+
+      {/* 单流后处理规则链配置区 */}
+      <div className="rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)]/70 p-4">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-[var(--plt-ink-on-dark)]">
+              {t("ui.modal.rules_section_title")}
+            </span>
+            {currentOutputMode && (
+              <span className="plt-mono rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-1.5 py-0 text-[10px] text-[var(--plt-silver)] uppercase">
+                {currentOutputMode}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={compatibleSingleRules.length === 0}
+            onClick={() => {
+              const firstRule = compatibleSingleRules[0]?.name;
+              if (!firstRule) return;
+              onChange({
+                ...draft,
+                rules: [...(draft.rules ?? []), { rule: firstRule, enabled: true, params: {} }],
+              });
+            }}
+            className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--plt-hairline-strong)] px-2 py-1 text-[11px] font-medium text-[var(--plt-ink-on-dark)] hover:border-white hover:bg-white/10 disabled:opacity-40"
+          >
+            <Plus className="h-3 w-3" />
+            {t("ui.modal.rules_add")}
+          </button>
+        </div>
+
+        {(draft.rules ?? []).length === 0 ? (
+          <p className="py-2 text-[11px] text-[var(--plt-graphite)]">{t("ui.modal.rules_empty")}</p>
+        ) : (
+          <div className="space-y-3">
+            {(draft.rules ?? []).map((binding, rIdx) => {
+              const ruleMeta = meta?.single_rules.find((r) => r.name === binding.rule);
+              const isIncompatible = Boolean(
+                currentOutputMode &&
+                  ruleMeta &&
+                  !ruleMeta.supported_modes.includes(currentOutputMode),
+              );
+              const dropdownRules =
+                isIncompatible && ruleMeta
+                  ? [ruleMeta, ...compatibleSingleRules]
+                  : compatibleSingleRules;
+              return (
+                <div
+                  key={`${binding.rule}-${rIdx}`}
+                  className={clsx(
+                    "space-y-2.5 rounded-[2px] border bg-[var(--plt-surface)] p-3",
+                    isIncompatible
+                      ? "border-[var(--plt-error)]/70"
+                      : "border-[var(--plt-hairline)]",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={binding.rule}
+                      onChange={(e) => {
+                        const nextRules = [...(draft.rules ?? [])];
+                        nextRules[rIdx] = {
+                          ...binding,
+                          rule: e.target.value,
+                          params: {},
+                        };
+                        onChange({ ...draft, rules: nextRules });
+                      }}
+                      className="min-w-[180px] flex-1 rounded-[3px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-2.5 py-1 text-xs text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+                    >
+                      {dropdownRules.map((rm) => (
+                        <option key={rm.name} value={rm.name}>
+                          {rm.label} ({rm.name})
+                        </option>
+                      ))}
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--plt-silver)]">
+                      <input
+                        type="checkbox"
+                        checked={binding.enabled}
+                        onChange={(e) => {
+                          const nextRules = [...(draft.rules ?? [])];
+                          nextRules[rIdx] = {
+                            ...binding,
+                            enabled: e.target.checked,
+                          };
+                          onChange({ ...draft, rules: nextRules });
+                        }}
+                        className="h-3.5 w-3.5 accent-[var(--plt-accent)]"
+                      />
+                      {t("ui.modal.rules_enabled")}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextRules = (draft.rules ?? []).filter((_, idx) => idx !== rIdx);
+                        onChange({ ...draft, rules: nextRules });
+                      }}
+                      className="rounded-[3px] border border-[var(--plt-error)]/40 px-2 py-0.5 text-[11px] text-[var(--plt-error)] hover:bg-[var(--plt-error)]/15"
+                    >
+                      {t("ui.modal.rules_remove")}
+                    </button>
+                  </div>
+                  {isIncompatible && ruleMeta && currentOutputMode && (
+                    <div className="rounded-[2px] border border-[var(--plt-error)]/50 bg-[var(--plt-error)]/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
+                      {t("ui.modal.rules_incompatible", {
+                        mode: currentOutputMode,
+                        supported: ruleMeta.supported_modes.join(" / "),
+                      })}
+                    </div>
+                  )}
+                  {ruleMeta?.description && (
+                    <p className="text-[11px] text-[var(--plt-graphite)]">{ruleMeta.description}</p>
+                  )}
+                  <DynamicParamsForm
+                    schema={ruleMeta?.params_schema}
+                    value={binding.params}
+                    onChange={(nextParams) => {
+                      const nextRules = [...(draft.rules ?? [])];
+                      nextRules[rIdx] = { ...binding, params: nextParams };
+                      onChange({ ...draft, rules: nextRules });
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

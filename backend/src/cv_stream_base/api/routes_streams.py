@@ -3,11 +3,17 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from cv_stream_base.api.deps import get_locale
-from cv_stream_base.config import InferenceServiceConfig, MultiStreamRuleConfig, StreamItemConfig
+from cv_stream_base.api.deps import get_locale, verify_api_token
+from cv_stream_base.config import (
+    InferenceServiceConfig,
+    MultiStreamRuleConfig,
+    StreamItemConfig,
+    validate_rtsp_url,
+)
 from cv_stream_base.core.i18n import t
+from cv_stream_base.core.pipeline.manager import StreamAlreadyExistsError
 
 router = APIRouter(prefix="/api/streams", tags=["streams"])
 
@@ -16,6 +22,11 @@ class RtspProbeRequest(BaseModel):
     rtsp_url: str
     transport: Literal["tcp", "udp"] = "tcp"
     timeout_sec: float = Field(default=3.0, ge=0.5, le=15.0)
+
+    @field_validator("rtsp_url")
+    @classmethod
+    def _check_rtsp_scheme(cls, value: str) -> str:
+        return validate_rtsp_url(value)
 
 
 class StreamImportRequest(BaseModel):
@@ -46,7 +57,7 @@ def list_inference_services(request: Request) -> dict[str, Any]:
     return {"items": registry.list_services()}
 
 
-@router.put("/services")
+@router.put("/services", dependencies=[Depends(verify_api_token)])
 def update_inference_services(
     payload: InferenceServicesUpdateRequest,
     request: Request,
@@ -59,9 +70,9 @@ def update_inference_services(
     log_hub = request.app.state.log_hub
     try:
         validated = manager.validate_services_update(payload.items, locale=locale)
-        registry.configure(validated, locale=locale)
         db.replace_inference_services(validated)
-    except Exception as exc:
+        registry.configure(validated, locale=locale)
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     log_hub.get_logger("inference_registry").biz_info(
@@ -78,7 +89,7 @@ def list_multi_stream_rules(request: Request) -> dict[str, Any]:
     return {"items": coordinator.list_rules()}
 
 
-@router.put("/rules/multi")
+@router.put("/rules/multi", dependencies=[Depends(verify_api_token)])
 def update_multi_stream_rules(
     payload: MultiRulesUpdateRequest,
     request: Request,
@@ -89,9 +100,10 @@ def update_multi_stream_rules(
     db = request.app.state.db
     log_hub = request.app.state.log_hub
     try:
-        validated = coordinator.configure(payload.items, locale=locale)
+        validated = coordinator.validate_configs(payload.items, locale=locale)
         db.replace_multi_rules(validated)
-    except Exception as exc:
+        coordinator.configure(validated, locale=locale)
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     log_hub.get_logger("rule_coordinator").biz_info(
@@ -101,7 +113,7 @@ def update_multi_stream_rules(
     return {"status": "updated", "items": coordinator.list_rules()}
 
 
-@router.post("/probe")
+@router.post("/probe", dependencies=[Depends(verify_api_token)])
 def probe_rtsp_stream(
     payload: RtspProbeRequest,
     request: Request,
@@ -117,23 +129,23 @@ def probe_rtsp_stream(
     )
 
 
-@router.get("/export")
+@router.get("/export", dependencies=[Depends(verify_api_token)])
 def export_streams(
     request: Request,
-    sanitize_password: bool = Query(default=False, description="Mask RTSP credentials in exported URLs"),
+    sanitize_password: bool = Query(default=True, description="Mask RTSP credentials in exported URLs"),
 ) -> dict[str, Any]:
-    """导出全部摄像头全量配置（JSON）。"""
+    """导出全部摄像头全量配置（JSON，默认对 RTSP 密码脱敏）。"""
     manager = request.app.state.pipeline_manager
     return {"items": manager.export_streams(sanitize_password=sanitize_password)}
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(verify_api_token)])
 def import_streams(payload: StreamImportRequest, request: Request) -> dict[str, Any]:
     """批量导入多路摄像头配置并热生效。"""
     manager = request.app.state.pipeline_manager
     try:
         return manager.import_streams(payload.items, replace=payload.replace)
-    except Exception as exc:
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -143,7 +155,7 @@ def list_streams(request: Request) -> dict[str, Any]:
     return {"items": manager.list_streams()}
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(verify_api_token)])
 def create_stream(
     payload: StreamItemConfig,
     request: Request,
@@ -151,21 +163,16 @@ def create_stream(
 ) -> dict[str, Any]:
     """新增一路摄像头配置并热启动。"""
     manager = request.app.state.pipeline_manager
-    # 1) 新增接口显式校验唯一性，冲突返回 409，避免误覆盖已有摄像头配置
-    if manager.get_stream_config(payload.stream_id) is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=t("api.stream.already_exists", locale=locale, stream_id=payload.stream_id),
-        )
-    # 2) 校验并持久化配置，同时热启动对应视频管线
     try:
-        item = manager.upsert_stream(payload, locale=locale)
+        item = manager.create_stream(payload, locale=locale)
         return {"status": "created", "item": item}
-    except Exception as exc:
+    except StreamAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/{stream_id}/config")
+@router.get("/{stream_id}/config", dependencies=[Depends(verify_api_token)])
 def get_stream_config(
     stream_id: str,
     request: Request,
@@ -182,7 +189,7 @@ def get_stream_config(
     return cfg.model_dump()
 
 
-@router.put("/{stream_id}")
+@router.put("/{stream_id}", dependencies=[Depends(verify_api_token)])
 def update_stream(
     stream_id: str,
     payload: StreamItemConfig,
@@ -196,11 +203,11 @@ def update_stream(
     try:
         item = manager.upsert_stream(fixed, locale=locale)
         return {"status": "updated", "item": item}
-    except Exception as exc:
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.delete("/{stream_id}")
+@router.delete("/{stream_id}", dependencies=[Depends(verify_api_token)])
 def delete_stream(
     stream_id: str,
     request: Request,
@@ -235,7 +242,7 @@ def get_stream_detail(
     }
 
 
-@router.post("/{stream_id}/restart")
+@router.post("/{stream_id}/restart", dependencies=[Depends(verify_api_token)])
 def restart_stream(
     stream_id: str,
     request: Request,
@@ -250,7 +257,7 @@ def restart_stream(
     return {"status": "restarted", "stream_id": stream_id}
 
 
-@router.post("/{stream_id}/stop")
+@router.post("/{stream_id}/stop", dependencies=[Depends(verify_api_token)])
 def stop_stream(
     stream_id: str,
     request: Request,

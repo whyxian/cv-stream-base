@@ -13,6 +13,7 @@ export interface InferenceServicesEditorProps {
   initialServiceId?: string | null;
   onJumpToCamera?: (streamId: string) => void;
   onSaved?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /**
@@ -26,6 +27,7 @@ export function InferenceServicesEditor({
   initialServiceId,
   onJumpToCamera,
   onSaved,
+  onDirtyChange,
 }: InferenceServicesEditorProps) {
   const { t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
@@ -37,6 +39,10 @@ export function InferenceServicesEditor({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   // 1) 挂载时从后端加载当前 SQLite 持久化的全部推理服务实例
   useEffect(() => {
@@ -60,7 +66,7 @@ export function InferenceServicesEditor({
         setLoading(false);
       }
     })();
-  }, [apiBaseUrl]);
+  }, [apiBaseUrl, initialServiceId]);
 
   const currentService = services[selectedIdx] ?? null;
   const currentDriverMeta = currentService
@@ -97,6 +103,15 @@ export function InferenceServicesEditor({
 
   const handleRemove = () => {
     if (!currentService) return;
+    if (
+      !window.confirm(
+        t("ui.modal.confirm_delete_service", {
+          name: currentService.name || currentService.service_id,
+        }),
+      )
+    ) {
+      return;
+    }
     const next = services.filter((_, i) => i !== selectedIdx);
     setServices(next);
     setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));

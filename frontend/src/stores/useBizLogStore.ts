@@ -16,9 +16,19 @@ interface BizLogStoreState {
   clear: (streamId?: string) => void;
 }
 
-// 全局仅维护一条 SSE 长连接与内存去重集，放在 Store 外部避免非视图状态变更触发 React 重渲染
+// 全局仅维护一条 SSE 长连接、重连定时器与内存去重集，放在 Store 外部避免非视图状态变更触发 React 重渲染
 let activeEventSource: EventSource | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+let lastApiBaseUrl: string | null = null;
 const seenIds = new Set<string>();
+
+function clearReconnectTimer(): void {
+  if (reconnectTimer !== null) {
+    globalThis.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
 
 export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
   entries: [],
@@ -31,50 +41,86 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     if (activeEventSource && get().connectedUrl === url) {
       return;
     }
-    // 2) 切换后端地址前先关闭旧连接，再建立新 EventSource（建连时由后端补发最近 150 条）
+
+    const isServerSwitch = lastApiBaseUrl !== null && lastApiBaseUrl !== apiBaseUrl;
+    lastApiBaseUrl = apiBaseUrl;
+
+    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目
     get().disconnect();
+    if (isServerSwitch) {
+      set({ entries: [] });
+    }
 
-    set({ sseStatus: "connecting", connectedUrl: url });
-    const es = new EventSource(url);
-    activeEventSource = es;
-
-    es.onopen = () => {
-      set({ sseStatus: "connected" });
-    };
-
-    // 3) 消费 biz_log 事件：按 entry.id 内存去重，超出上限时按 FIFO 淘汰旧日志并同步清理 seenIds 防内存泄漏
-    es.addEventListener("biz_log", (evt) => {
-      try {
-        const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
-        if (seenIds.has(entry.id)) return;
-        seenIds.add(entry.id);
-        if (entry.voice) {
-          useVoiceStore.getState().handleIncomingLog(entry);
-        }
-        set((state) => {
-          const next = [...state.entries, entry];
-          if (next.length > MAX_IN_MEMORY_LOGS) {
-            const removed = next.splice(0, next.length - MAX_IN_MEMORY_LOGS);
-            for (const item of removed) seenIds.delete(item.id);
-          }
-          return { entries: next };
-        });
-      } catch {
-        // 忽略格式异常的 SSE 消息
+    const openEventSource = () => {
+      if (activeEventSource) {
+        activeEventSource.close();
+        activeEventSource = null;
       }
-    });
 
-    // 4) 断连后由浏览器原生 EventSource 自动重连，这里仅将状态切回 connecting 供 UI 展示
-    es.onerror = () => {
-      set({ sseStatus: "connecting" });
+      set({ sseStatus: "connecting", connectedUrl: url });
+      const es = new EventSource(url);
+      activeEventSource = es;
+
+      es.onopen = () => {
+        if (activeEventSource !== es) return;
+        reconnectAttempt = 0;
+        set({ sseStatus: "connected" });
+      };
+
+      // 3) 消费 biz_log 事件：按 entry.id 内存去重，超出上限时按 FIFO 淘汰旧日志并同步清理 seenIds 防内存泄漏
+      es.addEventListener("biz_log", (evt) => {
+        try {
+          const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
+          if (seenIds.has(entry.id)) return;
+          seenIds.add(entry.id);
+          if (entry.voice) {
+            useVoiceStore.getState().handleIncomingLog(entry);
+          }
+          set((state) => {
+            const next = [...state.entries, entry];
+            if (next.length > MAX_IN_MEMORY_LOGS) {
+              const removed = next.splice(0, next.length - MAX_IN_MEMORY_LOGS);
+              for (const item of removed) seenIds.delete(item.id);
+            }
+            return { entries: next };
+          });
+        } catch {
+          // 忽略格式异常的 SSE 消息
+        }
+      });
+
+      // 4) 断连处理：浏览器自动重试时保持 connecting；若进入 CLOSED 状态则主动指数退避重建连接
+      es.onerror = () => {
+        if (activeEventSource !== es) return;
+        set({ sseStatus: "connecting" });
+        if (es.readyState === EventSource.CLOSED) {
+          es.close();
+          activeEventSource = null;
+          if (reconnectTimer === null) {
+            const delayMs = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
+            reconnectAttempt += 1;
+            reconnectTimer = globalThis.setTimeout(() => {
+              reconnectTimer = null;
+              if (get().connectedUrl === url) {
+                openEventSource();
+              }
+            }, delayMs);
+          }
+        }
+      };
     };
+
+    openEventSource();
   },
 
   disconnect: () => {
+    clearReconnectTimer();
+    reconnectAttempt = 0;
     if (activeEventSource) {
       activeEventSource.close();
       activeEventSource = null;
     }
+    seenIds.clear();
     set({ sseStatus: "disconnected", connectedUrl: null });
   },
 

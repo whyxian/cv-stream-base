@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 import time
 import uuid
 from typing import TYPE_CHECKING, Any
+
+import httpx
 
 from cv_stream_base.config import MediaMtxConfig, StreamItemConfig
 from cv_stream_base.core.i18n import t
@@ -91,6 +94,7 @@ class StreamPipeline:
 
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._metrics_lock = threading.Lock()
         self._processed_frames = 0
         self._algo_errors = 0
         self._avg_algo_ms = 0.0
@@ -147,17 +151,32 @@ class StreamPipeline:
         return self.publisher.get_play_urls() if self.publisher else {}
 
     def get_metrics(self) -> dict[str, Any]:
+        with self._metrics_lock:
+            processed = self._processed_frames
+            algo_errors = self._algo_errors
+            avg_algo_ms = self._avg_algo_ms
         return {
             "stream_id": self.stream_id,
             "name": self.name,
             "inference_service_id": self.config.inference_service_id,
             "running": self.is_running(),
-            "processed_frames": self._processed_frames,
-            "algo_errors": self._algo_errors,
-            "avg_algo_ms": round(self._avg_algo_ms, 2),
+            "processed_frames": processed,
+            "algo_errors": algo_errors,
+            "avg_algo_ms": round(avg_algo_ms, 2),
             "ingest": self.ingest.get_metrics(),
             "publish": self.publisher.get_metrics() if self.publisher else None,
         }
+
+    @staticmethod
+    def _classify_algo_error(exc: Exception) -> ErrorCode:
+        """将推理/解析异常细分为超时、HTTP 状态异常、响应格式异常与运行时兜底错误码。"""
+        if isinstance(exc, httpx.TimeoutException):
+            return ErrorCode.ALGO_TIMEOUT
+        if isinstance(exc, httpx.HTTPStatusError):
+            return ErrorCode.ALGO_HTTP_ERROR
+        if isinstance(exc, (json.JSONDecodeError, ValueError, KeyError)):
+            return ErrorCode.ALGO_INVALID_RESPONSE
+        return ErrorCode.ALGO_RUNTIME_ERROR
 
     def _run_loop(self) -> None:
         last_heartbeat = time.monotonic()
@@ -179,11 +198,12 @@ class StreamPipeline:
                 if result.inference_ms <= 0:
                     result.inference_ms = elapsed_ms
 
-                self._processed_frames += 1
+                with self._metrics_lock:
+                    self._processed_frames += 1
+                    self._avg_algo_ms = (
+                        elapsed_ms if self._avg_algo_ms == 0.0 else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
+                    )
                 frames_since_heartbeat += 1
-                self._avg_algo_ms = (
-                    elapsed_ms if self._avg_algo_ms == 0.0 else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
-                )
 
                 # 3) 构建单帧推理快照：依次执行本路单流后处理规则链，并同步上报跨摄像头协调器
                 snapshot = FrameInferenceSnapshot(
@@ -243,19 +263,29 @@ class StreamPipeline:
                             trace_id=trace_id,
                             voice=voice_dict,
                         )
-                    if self._db is not None and alert.level in ("WARNING", "ERROR"):
+                    if alert.level in ("WARNING", "ERROR"):
                         summary = (
                             entry.message
                             if entry is not None
                             else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
                         )
-                        self._db.insert_event(
-                            stream_id=self.stream_id,
-                            event_type=str(alert.detail.get("rule", "stream_alert")),
-                            level=alert.level,
-                            summary=summary,
-                            detail=alert.detail,
-                        )
+                        record_fn = getattr(self._log_hub, "record_event", None)
+                        if callable(record_fn):
+                            record_fn(
+                                stream_id=self.stream_id,
+                                event_type=str(alert.detail.get("rule", "stream_alert")),
+                                level=alert.level,
+                                summary=summary,
+                                detail=alert.detail,
+                            )
+                        elif self._db is not None:
+                            self._db.insert_event(
+                                stream_id=self.stream_id,
+                                event_type=str(alert.detail.get("rule", "stream_alert")),
+                                level=alert.level,
+                                summary=summary,
+                                detail=alert.detail,
+                            )
 
                 # 5) 渲染检测框与 HUD 状态条，并以非阻塞单槽方式喂给推流器
                 rendered = self._renderer.render(packet, result, stream_name=self.name)
@@ -263,13 +293,17 @@ class StreamPipeline:
                     self.publisher.push(rendered)
 
             except Exception as exc:
-                # 6) 推理/规则异常隔离与降级：记录错误但不中断管线，透传原始画面保障现场监控不黑屏
-                self._algo_errors += 1
-                self._log.breadcrumb("algo_error", frame_id=packet.frame_id, error=type(exc).__name__)
+                # 6) 推理/规则异常隔离与降级：记录细分错误码但不中断管线，透传原始画面保障现场监控不黑屏
+                with self._metrics_lock:
+                    self._algo_errors += 1
+                err_code = self._classify_algo_error(exc)
+                self._log.breadcrumb(
+                    "algo_error", frame_id=packet.frame_id, error=type(exc).__name__, code=err_code.value
+                )
                 self._log.biz_error(
                     message_key="log.biz.pipeline_algo_error",
                     message_params={"name": self.name},
-                    code=ErrorCode.ALGO_RUNTIME_ERROR,
+                    code=err_code,
                     dev_msg=t("log.dev.pipeline_algo_error"),
                     context={"inference_service_id": self.config.inference_service_id, "frame_id": packet.frame_id},
                     exc=exc,
@@ -279,20 +313,22 @@ class StreamPipeline:
                 if self.publisher:
                     self.publisher.push(packet.image)
 
-            # 6) 定时发送业务心跳摘要，让现场人员确认管线健康且不刷屏
+            # 7) 定时发送业务心跳摘要，让现场人员确认管线健康且不刷屏
             now = time.monotonic()
             if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
+                with self._metrics_lock:
+                    avg_ms = self._avg_algo_ms
                 self._log.biz_info(
                     message_key="log.biz.pipeline_heartbeat",
                     message_params={
                         "name": self.name,
                         "window_sec": int(now - last_heartbeat),
                         "frames": frames_since_heartbeat,
-                        "avg_ms": f"{self._avg_algo_ms:.0f}",
+                        "avg_ms": f"{avg_ms:.0f}",
                     },
                     context={
                         "frames_interval": frames_since_heartbeat,
-                        "avg_algo_ms": round(self._avg_algo_ms, 2),
+                        "avg_algo_ms": round(avg_ms, 2),
                     },
                 )
                 last_heartbeat = now

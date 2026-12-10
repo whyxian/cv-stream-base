@@ -3,8 +3,8 @@ import type { VoiceProvider, VoiceSpeakOptions } from "./types";
 interface ElectronTtsBridge {
   speak?: (
     text: string,
-    opts?: { rate?: number; volume?: number },
-  ) => Promise<{ ok: boolean; error?: string }>;
+    opts?: { rate?: number; volume?: number; locale?: string },
+  ) => Promise<{ ok: boolean; interrupted?: boolean; error?: string }>;
   stopSpeak?: () => Promise<{ ok: boolean }>;
 }
 
@@ -19,6 +19,7 @@ function getDesktopTtsBridge(): ElectronTtsBridge | undefined {
 export class AudioUrlProvider implements VoiceProvider {
   readonly id = "audio-url" as const;
   private activeAudio: HTMLAudioElement | null = null;
+  private activeStop: (() => void) | null = null;
 
   isSupported(): boolean {
     return typeof Audio !== "undefined";
@@ -35,20 +36,36 @@ export class AudioUrlProvider implements VoiceProvider {
       audio.volume = Math.max(0, Math.min(1, opts.volume));
       audio.playbackRate = Math.max(0.5, Math.min(2.0, opts.rate));
       this.activeAudio = audio;
+
+      let settled = false;
       const cleanup = () => {
-        if (this.activeAudio === audio) this.activeAudio = null;
+        audio.onended = null;
+        audio.onerror = null;
+        if (this.activeAudio === audio) {
+          this.activeAudio = null;
+          this.activeStop = null;
+        }
       };
-      audio.onended = () => {
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
         cleanup();
-        resolve();
+        cb();
+      };
+
+      // 主动打断时必须 resolve 当前 Promise，避免 VoiceAnnouncer.drain() 永久挂起死锁
+      this.activeStop = () => {
+        finish(resolve);
+      };
+
+      audio.onended = () => {
+        finish(resolve);
       };
       audio.onerror = () => {
-        cleanup();
-        reject(new Error(`Failed to play audio_url: ${url}`));
+        finish(() => reject(new Error(`Failed to play audio_url: ${url}`)));
       };
       void audio.play().catch((err) => {
-        cleanup();
-        reject(err);
+        finish(() => reject(err));
       });
     });
   }
@@ -57,8 +74,8 @@ export class AudioUrlProvider implements VoiceProvider {
     if (this.activeAudio) {
       this.activeAudio.pause();
       this.activeAudio.currentTime = 0;
-      this.activeAudio = null;
     }
+    this.activeStop?.();
   }
 }
 
@@ -67,6 +84,19 @@ export class AudioUrlProvider implements VoiceProvider {
  */
 export class WebSpeechProvider implements VoiceProvider {
   readonly id = "web-speech" as const;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+
+  constructor() {
+    if (this.isSupported()) {
+      const synth = window.speechSynthesis;
+      this.cachedVoices = synth.getVoices();
+      if (typeof synth.addEventListener === "function") {
+        synth.addEventListener("voiceschanged", () => {
+          this.cachedVoices = synth.getVoices();
+        });
+      }
+    }
+  }
 
   isSupported(): boolean {
     return typeof window !== "undefined" && "speechSynthesis" in window;
@@ -87,7 +117,10 @@ export class WebSpeechProvider implements VoiceProvider {
       utter.volume = Math.max(0, Math.min(1, opts.volume));
 
       // 按当前语言尽量匹配对应语音包（如 zh-CN / en-US）
-      const voices = synth.getVoices();
+      const voices = this.cachedVoices.length > 0 ? this.cachedVoices : synth.getVoices();
+      if (this.cachedVoices.length === 0 && voices.length > 0) {
+        this.cachedVoices = voices;
+      }
       const langPrefix = opts.locale.toLowerCase().slice(0, 2);
       const matched =
         voices.find((v) => v.lang.toLowerCase() === opts.locale.toLowerCase()) ??
@@ -141,7 +174,11 @@ export class ElectronNativeTtsProvider implements VoiceProvider {
     if (!bridge?.speak) {
       throw new Error("Electron native TTS bridge unavailable");
     }
-    const res = await bridge.speak(text, { rate: opts.rate, volume: opts.volume });
+    const res = await bridge.speak(text, {
+      rate: opts.rate,
+      volume: opts.volume,
+      locale: opts.locale,
+    });
     if (!res.ok) {
       throw new Error(res.error || "Electron native TTS failed");
     }

@@ -207,7 +207,11 @@ export function StreamPlayer({
               <button
                 type="button"
                 aria-label={t("ui.player.restart_pipeline")}
-                onClick={() => void restartBackendStream(stream.stream_id)}
+                onClick={() => {
+                  if (window.confirm(t("ui.player.confirm_restart", { name: stream.name }))) {
+                    void restartBackendStream(stream.stream_id);
+                  }
+                }}
                 className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />

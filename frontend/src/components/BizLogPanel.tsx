@@ -92,6 +92,7 @@ export function BizLogPanel({
   const [followFocus, setFollowFocus] = useState<boolean>(defaultFollowFocus);
   const [levelFilter, setLevelFilter] = useState<BizLogLevel | "ALL">("ALL");
   const [keyword, setKeyword] = useState<string>("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState<string>("");
   const [paused, setPaused] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -103,6 +104,22 @@ export function BizLogPanel({
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedKeyword(keyword.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   // 1) 双模式目标流解析：
   //    - fixed 模式：锁定组件绑定的单个 streamId（单流专属日志框）
@@ -132,32 +149,40 @@ export function BizLogPanel({
     });
   }, [entries, effectiveStreamId, levelFilter, keyword, formatBizLog]);
 
-  // 3) 未暂停滚屏时，每次新日志到达自动滚到底部，方便现场值守持续盯屏
+  const lastEntryId = filteredEntries[filteredEntries.length - 1]?.id;
+
+  // 3) 未暂停滚屏时，每次新日志到达（即使达到 500 条上限滚动淘汰旧记录）自动滚到底部，方便现场值守持续盯屏
   useEffect(() => {
-    if (paused || !scrollRef.current) return;
+    if (paused || !scrollRef.current || !lastEntryId) return;
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [filteredEntries.length, paused]);
+  }, [lastEntryId, paused]);
 
   // 4) 历史复盘弹窗两段式加载：
   //    4.1) 打开弹窗时先拉取近 15 天有日志落盘的日期列表，若未选日期则默认选中最新一天
   useEffect(() => {
     if (!historyOpen) return;
+    const controller = new AbortController();
     void (async () => {
       try {
         const available = await fetchBizLogDates(apiBaseUrl);
+        if (controller.signal.aborted) return;
         setDates(available);
-        if (available.length > 0 && !selectedDate) {
-          setSelectedDate(available[0]);
+        if (available.length > 0) {
+          setSelectedDate((cur) => cur || available[0]);
         }
       } catch {
-        setDates([]);
+        if (!controller.signal.aborted) {
+          setDates([]);
+        }
       }
     })();
-  }, [historyOpen, apiBaseUrl, selectedDate]);
+    return () => controller.abort();
+  }, [historyOpen, apiBaseUrl]);
 
-  //    4.2) 日期就绪或当前过滤条件（流/级别/关键词）变化时，复用实时面板的过滤条件查询后端历史日志
+  //    4.2) 日期就绪或当前过滤条件（流/级别/防抖关键词）变化时，复用实时面板的过滤条件查询后端历史日志
   useEffect(() => {
     if (!historyOpen || !selectedDate) return;
+    const controller = new AbortController();
     setHistoryLoading(true);
     void (async () => {
       try {
@@ -165,16 +190,22 @@ export function BizLogPanel({
           date: selectedDate,
           streamId: effectiveStreamId ?? undefined,
           level: levelFilter === "ALL" ? "" : levelFilter,
-          keyword: keyword.trim() || undefined,
+          keyword: debouncedKeyword || undefined,
         });
+        if (controller.signal.aborted) return;
         setHistoryEntries(list);
       } catch {
-        setHistoryEntries([]);
+        if (!controller.signal.aborted) {
+          setHistoryEntries([]);
+        }
       } finally {
-        setHistoryLoading(false);
+        if (!controller.signal.aborted) {
+          setHistoryLoading(false);
+        }
       }
     })();
-  }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, keyword]);
+    return () => controller.abort();
+  }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, debouncedKeyword]);
 
   // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 当前语言翻译后的内容）便于发给 IT 排查，1.5s 后复位图标状态
   const handleCopyError = (entry: BizLogEntry) => {
@@ -182,7 +213,13 @@ export function BizLogPanel({
     const text = `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${localized.message}`;
     void navigator.clipboard?.writeText(text);
     setCopiedId(entry.id);
-    window.setTimeout(() => setCopiedId((cur) => (cur === entry.id ? null : cur)), 1500);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedId((cur) => (cur === entry.id ? null : cur));
+      copyTimerRef.current = null;
+    }, 1500);
   };
 
   return (
