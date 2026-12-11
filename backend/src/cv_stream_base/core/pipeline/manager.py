@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import re
 import threading
 from collections.abc import Callable
@@ -23,18 +24,18 @@ if TYPE_CHECKING:
 
 InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
 
-_MASKED_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)\*\*\*(@.+)$")
-_REAL_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)([^@\s]+)(@.+)$")
+_MASKED_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)\*\*\*@([^/:?#\s]+)(.*)$")
+_REAL_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)(.+)@([^/:?#\s]+)(.*)$")
 
 
 def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> str:
-    """前端编辑流配置时若未修改脱敏密码（仍为 ***），自动保留原 RTSP 密码。"""
+    """前端编辑流配置时若未修改脱敏密码（仍为 ***），自动保留原 RTSP 密码（兼容端口/路径修改与密码含 @）。"""
     if not existing_url:
         return incoming_url
     m_in = _MASKED_CRED_RE.match(incoming_url)
     m_old = _REAL_CRED_RE.match(existing_url)
-    if m_in and m_old and m_in.group(1) == m_old.group(1) and m_in.group(2) == m_old.group(3):
-        return f"{m_old.group(1)}{m_old.group(2)}{m_old.group(3)}"
+    if m_in and m_old and m_in.group(1) == m_old.group(1) and m_in.group(2).lower() == m_old.group(3).lower():
+        return f"{m_in.group(1)}{m_old.group(2)}@{m_in.group(2)}{m_in.group(3)}"
     return incoming_url
 
 
@@ -83,14 +84,24 @@ class PipelineManager:
         else:
             items = list(self._settings.streams)
 
-        # 2) 登记全部流配置并仅拉起 enabled=True 的管线
+        # 2) 登记全部流配置并仅拉起 enabled=True 的管线（单路启动失败不影响其余摄像头）
         for item in items:
             with self._lock:
                 self._configs[item.stream_id] = item
             if not item.enabled:
                 self._log.dev_info(t("log.dev.manager_skip_disabled"), stream_id=item.stream_id)
                 continue
-            self.add_and_start(item)
+            try:
+                self.add_and_start(item)
+            except Exception as exc:
+                self._log.biz_error(
+                    message_key="log.biz.pipeline_algo_error",
+                    message_params={"name": item.name},
+                    code=ErrorCode.PIPE_INIT_ERROR,
+                    dev_msg=f"Failed to start stream {item.stream_id} during start_all",
+                    context={"stream_id": item.stream_id},
+                    exc=exc,
+                )
 
     def validate_services_update(
         self,
@@ -101,53 +112,68 @@ class PipelineManager:
         """
         更新推理服务列表前的引用完整性与模式兼容性保护：
         1) 禁止删除或禁用仍被摄像头引用的推理服务；
-        2) 若修改服务协议导致 output_mode 变化，检查是否与已绑定摄像头的启用规则冲突。
+        2) 若修改服务协议导致 output_mode 变化，检查是否与已绑定摄像头的单流/跨流启用规则冲突。
         """
-        normalized = self._service_registry.validate_configs(new_services, locale=locale)
-        next_by_id = {s.service_id: s for s in normalized}
+        with self._op_lock:
+            normalized = self._service_registry.validate_configs(new_services, locale=locale)
+            next_by_id = {s.service_id: s for s in normalized}
 
-        with self._lock:
-            all_streams = list(self._configs.values())
+            with self._lock:
+                all_streams = list(self._configs.values())
+            active_multi_rules = self._rule_coordinator.list_rules() if self._rule_coordinator is not None else []
 
-        # 1) 检查是否有被摄像头引用的服务被删除或禁用
-        for sid_key in {s.inference_service_id for s in all_streams}:
-            referencing = [s for s in all_streams if s.inference_service_id == sid_key]
-            target = next_by_id.get(sid_key)
-            if target is None or (not target.enabled and any(s.enabled for s in referencing)):
-                names = ", ".join(s.stream_id for s in referencing)
-                raise ValueError(
-                    t(
-                        "api.service.in_use_delete",
-                        locale=locale,
-                        service_id=sid_key,
-                        streams=names,
+            # 1) 检查是否有被摄像头引用的服务被删除或禁用
+            for sid_key in {s.inference_service_id for s in all_streams}:
+                referencing = [s for s in all_streams if s.inference_service_id == sid_key]
+                target = next_by_id.get(sid_key)
+                if target is None or (not target.enabled and any(s.enabled for s in referencing)):
+                    names = ", ".join(s.stream_id for s in referencing)
+                    raise ValueError(
+                        t(
+                            "api.service.in_use_delete",
+                            locale=locale,
+                            service_id=sid_key,
+                            streams=names,
+                        )
                     )
-                )
 
-            # 2) 检查协议变更后的 output_mode 是否与已绑定摄像头的启用规则兼容
-            spec = self._inference_specs.get(target.driver)
-            new_mode = spec.output_mode if spec else "json"
-            conflict_streams: list[str] = []
-            for st in referencing:
-                for binding in st.rules:
-                    if not binding.enabled:
-                        continue
-                    rule_spec = self._single_rule_specs.get(binding.rule)
-                    if rule_spec is not None and new_mode not in rule_spec.supported_modes:
+                # 2) 检查协议变更后的 output_mode 是否与已绑定摄像头的单流/跨流启用规则兼容
+                spec = self._inference_specs.get(target.driver)
+                new_mode = spec.output_mode if spec else "json"
+                conflict_streams: list[str] = []
+                for st in referencing:
+                    has_conflict = False
+                    for binding in st.rules:
+                        if not binding.enabled:
+                            continue
+                        rule_spec = self._single_rule_specs.get(binding.rule)
+                        if rule_spec is not None and new_mode not in rule_spec.supported_modes:
+                            has_conflict = True
+                            break
+                    if not has_conflict:
+                        for mrule in active_multi_rules:
+                            if not mrule.get("enabled", True):
+                                continue
+                            if st.stream_id not in mrule.get("stream_ids", []):
+                                continue
+                            m_spec = self._multi_rule_specs.get(str(mrule.get("rule", "")))
+                            if m_spec is not None and new_mode not in m_spec.supported_modes:
+                                has_conflict = True
+                                break
+                    if has_conflict:
                         conflict_streams.append(st.stream_id)
-                        break
-            if conflict_streams:
-                raise ValueError(
-                    t(
-                        "api.service.mode_conflict",
-                        locale=locale,
-                        service_id=sid_key,
-                        mode=new_mode,
-                        streams=", ".join(conflict_streams),
+                if conflict_streams:
+                    raise ValueError(
+                        t(
+                            "api.service.mode_conflict",
+                            locale=locale,
+                            service_id=sid_key,
+                            mode=new_mode,
+                            streams=", ".join(conflict_streams),
+                        )
                     )
-                )
 
-        return normalized
+            return normalized
 
     def _validate_stream_processing(
         self,
@@ -321,12 +347,12 @@ class PipelineManager:
 
     def delete_stream(self, stream_id: str) -> bool:
         with self._op_lock:
+            deleted_db = self._db.delete_stream(stream_id) if self._db is not None else False
             with self._lock:
                 cfg = self._configs.pop(stream_id, None)
                 pipeline = self._pipelines.pop(stream_id, None)
             if pipeline is not None:
                 pipeline.stop()
-            deleted_db = self._db.delete_stream(stream_id) if self._db is not None else False
             existed = cfg is not None or pipeline is not None or deleted_db
             if existed:
                 name = cfg.name if cfg else stream_id
@@ -337,12 +363,13 @@ class PipelineManager:
             return existed
 
     def stop_stream(self, stream_id: str) -> bool:
-        with self._lock:
-            pipeline = self._pipelines.get(stream_id)
-        if pipeline is None:
-            return False
-        pipeline.stop()
-        return True
+        with self._op_lock:
+            with self._lock:
+                pipeline = self._pipelines.pop(stream_id, None)
+            if pipeline is None:
+                return False
+            pipeline.stop()
+            return True
 
     def restart_stream(self, stream_id: str) -> bool:
         with self._op_lock:
@@ -354,10 +381,13 @@ class PipelineManager:
             return True
 
     def stop_all(self) -> None:
-        with self._lock:
-            pipelines = list(self._pipelines.values())
-        for pipeline in pipelines:
-            pipeline.stop()
+        with self._op_lock:
+            with self._lock:
+                pipelines = list(self._pipelines.values())
+                self._pipelines.clear()
+            for pipeline in pipelines:
+                with contextlib.suppress(Exception):
+                    pipeline.stop()
 
     def get_pipeline(self, stream_id: str) -> StreamPipeline | None:
         with self._lock:
@@ -395,18 +425,27 @@ class PipelineManager:
         replace: bool = False,
     ) -> dict[str, Any]:
         with self._op_lock:
-            # 1) 覆盖导入模式：先删除不在导入清单中的既有摄像头配置与管线
+            # 1) 先校验全部导入项（含密码还原与规则兼容），确保任何校验失败都不会破坏既有数据
+            with self._lock:
+                existing_by_id = dict(self._configs)
+            validated_items: list[StreamItemConfig] = []
+            for item in items:
+                old_cfg = existing_by_id.get(item.stream_id)
+                resolved_url = _preserve_masked_password(item.rtsp_url, old_cfg.rtsp_url if old_cfg else None)
+                validated_items.append(
+                    self._validate_stream_processing(item.model_copy(update={"rtsp_url": resolved_url}))
+                )
+
+            # 2) 覆盖导入模式：先删除不在导入清单中的既有摄像头配置与管线
             if replace:
-                incoming_ids = {item.stream_id for item in items}
-                with self._lock:
-                    existing_ids = list(self._configs.keys())
-                for existing_id in existing_ids:
+                incoming_ids = {item.stream_id for item in validated_items}
+                for existing_id in list(existing_by_id.keys()):
                     if existing_id not in incoming_ids:
                         self.delete_stream(existing_id)
 
-            # 2) 逐路执行参数校验、热更新与持久化
+            # 3) 逐路执行热更新与持久化
             applied: list[str] = []
-            for item in items:
+            for item in validated_items:
                 self.upsert_stream(item)
                 applied.append(item.stream_id)
             return {"imported": len(applied), "stream_ids": applied}
@@ -417,24 +456,34 @@ class PipelineManager:
         *,
         transport: str = "tcp",
         timeout_sec: float = 3.0,
+        stream_id: str | None = None,
         locale: str | None = None,
     ) -> dict[str, Any]:
         """探测 RTSP 地址连通性并尝试解 1 帧，返回分辨率、帧率与编码信息。"""
-        # 1) 构造低延迟、带读超时的探测参数，防止坏地址阻塞接口线程
-        timeout_us = str(int(max(0.5, timeout_sec) * 1_000_000))
+        # 1) 若传入 stream_id 且 URL 密码为脱敏 ***，从已保存配置还原真实密码
+        resolved_url = rtsp_url
+        if stream_id is not None and "***" in rtsp_url:
+            with self._lock:
+                existing_cfg = self._configs.get(stream_id)
+            if existing_cfg is not None:
+                resolved_url = _preserve_masked_password(rtsp_url, existing_cfg.rtsp_url)
+
+        # 2) 构造低延迟、带读超时的探测参数，防止坏地址或极端超时阻塞接口线程
+        clamped_timeout = max(0.5, min(float(timeout_sec), 30.0)) if math.isfinite(timeout_sec) else 3.0
+        timeout_us = str(int(clamped_timeout * 1_000_000))
         options: dict[str, str] = {
             "fflags": "nobuffer",
             "flags": "low_delay",
             "rw_timeout": timeout_us,
         }
-        if rtsp_url.lower().startswith("rtsp://"):
+        if resolved_url.lower().startswith(("rtsp://", "rtsps://")):
             options["rtsp_transport"] = transport
             options["stimeout"] = timeout_us
 
         container = None
         try:
-            # 2) 打开容器定位首个视频轨，并实测解码 1 帧以验证可读性（顺便兜底补全宽高）
-            container = av.open(rtsp_url, options=options, timeout=(timeout_sec, timeout_sec))
+            # 3) 打开容器定位首个视频轨，并实测解码 1 帧以验证可读性（顺便兜底补全宽高）
+            container = av.open(resolved_url, options=options, timeout=(clamped_timeout, clamped_timeout))
             video_stream = container.streams.video[0] if container.streams.video else None
             if video_stream is None:
                 return {"ok": False, "error": t("api.stream.no_video_track", locale=locale)}
@@ -458,8 +507,8 @@ class PipelineManager:
                 "codec": codec,
             }
         except Exception as exc:
-            # 3) 将连接/解码异常转为前端可直接展示的结构化探测失败结果
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            # 3) 将连接/解码异常转为前端可直接展示的结构化探测失败结果（脱敏 URL 凭证）
+            return {"ok": False, "error": sanitize_url(f"{type(exc).__name__}: {exc}")}
         finally:
             if container is not None:
                 with contextlib.suppress(Exception):
@@ -492,8 +541,16 @@ class PipelineManager:
         }
 
     def _serialize_summary(self, stream_id: str) -> dict[str, Any]:
-        cfg = self._configs[stream_id]
-        pipeline = self._pipelines.get(stream_id)
+        with self._lock:
+            cfg = self._configs[stream_id]
+            pipeline = self._pipelines.get(stream_id)
+        return self._serialize_summary_from_snapshot(cfg, pipeline)
+
+    def _serialize_summary_from_snapshot(
+        self,
+        cfg: StreamItemConfig,
+        pipeline: StreamPipeline | None,
+    ) -> dict[str, Any]:
         svc = self._service_registry.get_service(cfg.inference_service_id)
         svc_name = svc.name if svc else cfg.inference_service_id
         if pipeline is not None:
@@ -535,4 +592,5 @@ class PipelineManager:
 
     def list_streams(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [self._serialize_summary(sid) for sid in sorted(self._configs.keys())]
+            snapshots = [(self._configs[sid], self._pipelines.get(sid)) for sid in sorted(self._configs.keys())]
+        return [self._serialize_summary_from_snapshot(cfg, pipeline) for cfg, pipeline in snapshots]

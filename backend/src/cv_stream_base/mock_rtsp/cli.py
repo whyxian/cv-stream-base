@@ -83,11 +83,18 @@ def main() -> None:
         files.extend(discover_video_files(Path(args.dir)))
 
     feeders: list[VideoFileRtspFeeder | SyntheticRtspFeeder] = []
+    used_slugs: set[str] = set()
     for video_file in files:
         if not video_file.exists():
             print(f"[mock-rtsp] Warning: file not found: {video_file}", file=sys.stderr)
             continue
-        slug = sanitize_stream_path(video_file.stem)
+        base_slug = sanitize_stream_path(video_file.stem)
+        slug = base_slug
+        suffix = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}_{suffix}"
+            suffix += 1
+        used_slugs.add(slug)
         url = f"{rtsp_base}/{prefix}/{slug}" if prefix else f"{rtsp_base}/{slug}"
         feeders.append(
             VideoFileRtspFeeder(
@@ -134,11 +141,10 @@ def main() -> None:
     signal.signal(signal.SIGINT, _handle_sig)
     signal.signal(signal.SIGTERM, _handle_sig)
 
-    for feeder in feeders:
-        feeder.start()
-
-    print(f"[mock-rtsp] Running {len(feeders)} mock RTSP stream(s). Press Ctrl+C to stop.", flush=True)
     try:
+        for feeder in feeders:
+            feeder.start()
+        print(f"[mock-rtsp] Running {len(feeders)} mock RTSP stream(s). Press Ctrl+C to stop.", flush=True)
         while not stop_requested:
             time.sleep(0.5)
     finally:

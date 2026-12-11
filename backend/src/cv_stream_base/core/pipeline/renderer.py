@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -21,7 +22,6 @@ _FONT_CANDIDATES = (
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     # Windows 常用中文字体
     "C:/Windows/Fonts/msyh.ttc",
     "C:/Windows/Fonts/simhei.ttf",
@@ -51,28 +51,66 @@ def _draw_unicode_batch(
     canvas: np.ndarray,
     labels: list[_UnicodeLabelItem],
 ) -> None:
-    if not labels:
+    if not labels or canvas.ndim < 2:
         return
-    # 1) 整帧仅执行一次 BGR->RGB 转换，批量绘制跨图层全部中文标签与底框
-    pil_img = Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
-    draw = ImageDraw.Draw(pil_img)
-    drawn_any = False
+    h, w = canvas.shape[:2]
+    if h <= 0 or w <= 0:
+        return
+
+    # 1) 预计算所有待绘制文本的裁剪区间并求最小并集 ROI，保证跨图层仅执行单次 PIL 转换
+    resolved_items: list[
+        tuple[int, int, str, tuple[int, int, int], ImageFont.FreeTypeFont, bool, tuple[int, int, int, int]]
+    ] = []
+    ux1, uy1, ux2, uy2 = w, h, 0, 0
     for x, y, text, bgr_color, font_size, draw_bg in labels:
         font = _load_cjk_font(font_size)
         if font is None:
             continue
-        drawn_any = True
+        left, top, right, bottom = font.getbbox(text)
+        pad_x = 4 if draw_bg else 1
+        pad_y = 2 if draw_bg else 1
+        rx1 = max(0, min(w, int(x + left - pad_x)))
+        ry1 = max(0, min(h, int(y + top - pad_y)))
+        rx2 = max(0, min(w, int(x + right + pad_x + 1)))
+        ry2 = max(0, min(h, int(y + bottom + pad_y + 1)))
+        if rx2 <= rx1 or ry2 <= ry1:
+            continue
+        resolved_items.append((x, y, text, bgr_color, font, draw_bg, (rx1, ry1, rx2, ry2)))
+        ux1 = min(ux1, rx1)
+        uy1 = min(uy1, ry1)
+        ux2 = max(ux2, rx2)
+        uy2 = max(uy2, ry2)
+
+    if not resolved_items or ux2 <= ux1 or uy2 <= uy1:
+        return
+
+    roi = canvas[uy1:uy2, ux1:ux2]
+    if canvas.ndim == 2:
+        pil_roi = Image.fromarray(roi).convert("RGB")
+    elif canvas.shape[2] == 4:
+        pil_roi = Image.fromarray(cv2.cvtColor(roi, cv2.COLOR_BGRA2RGB))
+    else:
+        pil_roi = Image.fromarray(cv2.cvtColor(roi, cv2.COLOR_BGR2RGB))
+
+    draw = ImageDraw.Draw(pil_roi)
+    for x, y, text, bgr_color, font, draw_bg, _bounds in resolved_items:
+        lx, ly = x - ux1, y - uy1
         if draw_bg:
             rgb_color = (bgr_color[2], bgr_color[1], bgr_color[0])
-            bbox = draw.textbbox((x, y), text, font=font)
+            bbox = draw.textbbox((lx, ly), text, font=font)
             draw.rectangle(
                 (bbox[0] - 4, bbox[1] - 2, bbox[2] + 4, bbox[3] + 2),
                 fill=rgb_color,
             )
-        draw.text((x, y), text, font=font, fill=(255, 255, 255))
-    # 2) 仅在实际绘制过标签时原地写回原 BGR 数组，保持调用方持有的 canvas 引用一致
-    if drawn_any:
-        canvas[:] = cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
+        draw.text((lx, ly), text, font=font, fill=(255, 255, 255))
+
+    rgb_out = np.asarray(pil_roi)
+    if canvas.ndim == 2:
+        canvas[uy1:uy2, ux1:ux2] = cv2.cvtColor(rgb_out, cv2.COLOR_RGB2GRAY)
+    elif canvas.shape[2] == 4:
+        canvas[uy1:uy2, ux1:ux2, :3] = cv2.cvtColor(rgb_out, cv2.COLOR_RGB2BGR)
+    else:
+        canvas[uy1:uy2, ux1:ux2] = cv2.cvtColor(rgb_out, cv2.COLOR_RGB2BGR)
 
 
 class OverlayLayer(Protocol):
@@ -114,25 +152,42 @@ class BBoxLayer:
         if result.rendered_image is not None or not result.detections:
             return
 
+        h, w = canvas.shape[:2]
+        if h <= 0 or w <= 0:
+            return
         unicode_labels: list[_UnicodeLabelItem] = []
 
         # 1) 遍历检测框：矩形框与纯 ASCII 标签走 OpenCV C++ 绘制，含中文标签暂存待批量 Pillow 渲染
         for det in result.detections:
-            x1, y1, x2, y2 = det.bbox
+            if len(det.bbox) != 4:
+                continue
+            bx1, by1, bx2, by2 = det.bbox
+            if not all(math.isfinite(float(v)) for v in (bx1, by1, bx2, by2)):
+                continue
+            x1 = max(0, min(w - 1, int(round(bx1))))
+            y1 = max(0, min(h - 1, int(round(by1))))
+            x2 = max(0, min(w - 1, int(round(bx2))))
+            y2 = max(0, min(h - 1, int(round(by2))))
+            if x2 <= x1 or y2 <= y1:
+                continue
+
             color = det.color or ((40, 50, 235) if det.is_alert else (45, 200, 90))
             cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
 
             text = f"{det.display_text} {det.score:.2f}"
             if _needs_unicode_font(text) and _load_cjk_font(self._font_size) is not None:
-                unicode_labels.append((x1, max(4, y1 - self._font_size - 8), text, color, self._font_size, True))
+                lx = max(0, min(w - 1, x1))
+                ly = max(4, min(h - 1, y1 - self._font_size - 8))
+                unicode_labels.append((lx, ly, text, color, self._font_size, True))
             else:
                 (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-                top = max(0, y1 - th - 8)
-                cv2.rectangle(canvas, (x1, top), (x1 + tw + 8, top + th + 8), color, -1)
+                top = max(0, min(h - 1, y1 - th - 8))
+                tx = max(0, min(w - 1, x1))
+                cv2.rectangle(canvas, (tx, top), (min(w - 1, tx + tw + 8), min(h - 1, top + th + 8)), color, -1)
                 cv2.putText(
                     canvas,
                     text,
-                    (x1 + 4, top + th + 4),
+                    (min(w - 1, tx + 4), min(h - 1, top + th + 4)),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.55,
                     (255, 255, 255),
@@ -164,13 +219,18 @@ class HudLayer:
         unicode_sink: list[_UnicodeLabelItem] | None = None,
     ) -> None:
         text = f"{stream_name or packet.stream_id} | #{packet.frame_id} | algo {result.inference_ms:.1f}ms"
-        # 1) 仅对顶部 bar_h 区域 ROI 执行半透明混合，避免整帧拷贝带来的内存带宽开销
+        # 1) 仅对顶部 bar_h 区域 ROI 执行半透明混合，并按字体大小自适应高度，兼容灰度/BGRA 画布
         h, w = canvas.shape[:2]
-        bar_h = min(32, h)
+        if h <= 0 or w <= 0:
+            return
+        bar_h = min(max(24, self._font_size + 16), h)
         if bar_h > 0:
             roi = canvas[:bar_h, :]
             overlay = roi.copy()
-            cv2.rectangle(overlay, (0, 0), (w, bar_h), (16, 20, 28), -1)
+            bg_color: int | tuple[int, ...] = (
+                16 if canvas.ndim == 2 else ((16, 20, 28, 255) if canvas.shape[2] == 4 else (16, 20, 28))
+            )
+            cv2.rectangle(overlay, (0, 0), (w, bar_h), bg_color, -1)
             cv2.addWeighted(overlay, 0.65, roi, 0.35, 0, roi)
 
         # 2) 含中文时走 Pillow 渲染（支持跨图层合批），纯 ASCII 走 OpenCV 快速渲染
@@ -181,13 +241,17 @@ class HudLayer:
             else:
                 _draw_unicode_batch(canvas, [item])
         else:
+            fg_color: int | tuple[int, ...] = (
+                235 if canvas.ndim == 2 else ((230, 238, 248, 255) if canvas.shape[2] == 4 else (230, 238, 248))
+            )
+            text_y = min(h - 4, max(14, (bar_h + self._font_size) // 2 - 2))
             cv2.putText(
                 canvas,
                 text,
-                (10, 22),
+                (10, text_y),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.55,
-                (230, 238, 248),
+                fg_color,
                 1,
                 cv2.LINE_AA,
             )
