@@ -9,21 +9,26 @@ RUN apt-get update \
         fonts-wqy-zenhei \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
 WORKDIR /app
 
-# 先拷贝依赖清单并安装三方依赖，利用 Docker 层缓存避免源码改动触发全量重装
+ENV UV_PROJECT_ENVIRONMENT=/app/backend/.venv \
+    PATH="/app/backend/.venv/bin:$PATH"
+
+# 先拷贝依赖清单并按 uv.lock 锁定版本安装三方依赖，利用 Docker 层缓存避免源码改动触发全量重装
 COPY backend/pyproject.toml backend/uv.lock /app/backend/
-RUN mkdir -p /app/backend/src/cv_stream_base \
-    && touch /app/backend/src/cv_stream_base/__init__.py \
-    && pip install --no-cache-dir /app/backend
+RUN cd /app/backend && uv sync --frozen --no-dev --no-install-project
 
 COPY backend/src /app/backend/src
 COPY backend/config /app/config
-RUN pip install --no-cache-dir --no-deps /app/backend
+RUN cd /app/backend && uv sync --frozen --no-dev --no-editable
 
-# 创建非特权运行用户并授权可写数据/日志目录
-RUN groupadd --system appuser \
-    && useradd --system --gid appuser --home-dir /app --shell /sbin/nologin appuser \
+# 创建非特权运行用户（支持通过构建参数对齐宿主机 UID/GID，避免挂载卷权限冲突）并授权可写数据/日志目录
+ARG APP_UID=1000
+ARG APP_GID=1000
+RUN groupadd --system --gid "${APP_GID}" appuser \
+    && useradd --system --uid "${APP_UID}" --gid appuser --home-dir /app --shell /sbin/nologin appuser \
     && mkdir -p /app/data /app/logs \
     && chown -R appuser:appuser /app/data /app/logs
 

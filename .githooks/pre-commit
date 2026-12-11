@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 本地离线 pre-commit 门禁：按本次暂存改动目录智能增量检查（不依赖联网或第三方 Hook 框架）
-STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMRD)"
 
 if [ -z "$STAGED_FILES" ]; then
   exit 0
@@ -25,4 +25,10 @@ if echo "$STAGED_FILES" | grep -q '^frontend/'; then
     pnpm lint
     pnpm typecheck
   )
+fi
+
+if echo "$STAGED_FILES" | grep -qE '^(docker-compose\.yml|infra/)'; then
+  echo "==> [pre-commit] Checking docker compose config..."
+  docker compose config --quiet
+  docker compose --profile mock config --quiet
 fi

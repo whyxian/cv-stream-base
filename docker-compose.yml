@@ -1,7 +1,7 @@
 services:
   # 1. MediaMTX 流媒体网关（负责 RTSP 接收与 WebRTC/HLS 多终端分发）
   mediamtx:
-    image: bluenviron/mediamtx:1.21.4
+    image: bluenviron/mediamtx:1.21.4-ffmpeg
     container_name: cv-mediamtx
     restart: unless-stopped
     mem_limit: 512m
@@ -17,7 +17,7 @@ services:
     volumes:
       - ./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro
     healthcheck:
-      test: ["CMD", "/mediamtx", "--validate-conf", "/mediamtx.yml"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9997/v3/paths/list"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -28,6 +28,9 @@ services:
     build:
       context: .
       dockerfile: infra/backend/Dockerfile
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
     container_name: cv-backend
     restart: unless-stopped
     mem_limit: 2g
@@ -80,6 +83,9 @@ services:
     build:
       context: .
       dockerfile: infra/mock-rtsp/Dockerfile
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
     container_name: cv-mock-rtsp
     profiles: ["mock"]
     mem_limit: 512m

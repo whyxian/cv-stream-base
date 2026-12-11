@@ -1,4 +1,4 @@
-.PHONY: check check-backend check-frontend format install-hooks
+.PHONY: check check-backend check-frontend check-infra format install-hooks
 
 check: check-backend check-frontend
 
@@ -15,6 +15,12 @@ check-frontend:
 	cd frontend && pnpm typecheck
 	cd frontend && pnpm test
 	cd frontend && pnpm build
+
+check-infra:
+	@echo "==> [Infra] docker compose config + githooks syntax"
+	docker compose config --quiet
+	docker compose --profile mock config --quiet
+	bash -n .githooks/pre-commit .githooks/pre-push
 
 format:
 	cd backend && .venv/bin/ruff format src tests && .venv/bin/ruff check --fix src tests
