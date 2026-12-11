@@ -33,6 +33,29 @@ export interface StreamConfigWorkspaceProps {
 
 type ConfigTab = "ingest" | "reconnect" | "publish" | "inference";
 
+const CONFIG_TAB_STORAGE_KEY = "cv_stream_config_active_tab";
+const VALID_CONFIG_TABS: readonly ConfigTab[] = ["ingest", "reconnect", "publish", "inference"];
+
+function loadSavedConfigTab(): ConfigTab {
+  try {
+    const raw = window.localStorage.getItem(CONFIG_TAB_STORAGE_KEY);
+    if (raw && (VALID_CONFIG_TABS as readonly string[]).includes(raw)) {
+      return raw as ConfigTab;
+    }
+  } catch {
+    // 忽略 localStorage 不可用场景
+  }
+  return "ingest";
+}
+
+function saveConfigTab(tab: ConfigTab): void {
+  try {
+    window.localStorage.setItem(CONFIG_TAB_STORAGE_KEY, tab);
+  } catch {
+    // 忽略持久化异常
+  }
+}
+
 function createDefaultDraft(index: number): StreamItemConfig {
   return {
     stream_id: `cam_${String(index).padStart(2, "0")}`,
@@ -95,7 +118,11 @@ export function StreamConfigWorkspace({
   const [internalMeta, setInternalMeta] = useState<StreamsMeta | null>(null);
   const meta = externalMeta ?? internalMeta;
   const [selectedId, setSelectedId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<ConfigTab>("ingest");
+  const [activeTab, setActiveTabState] = useState<ConfigTab>(loadSavedConfigTab);
+  const setActiveTab = useCallback((tab: ConfigTab) => {
+    setActiveTabState(tab);
+    saveConfigTab(tab);
+  }, []);
   // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
   const [newDraftIds, setNewDraftIds] = useState<string[]>([]);
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
@@ -121,7 +148,7 @@ export function StreamConfigWorkspace({
     setNewDraftIds((prev) => [...prev, key]);
     setDraftsById((prev) => ({ ...prev, [key]: nextDraft }));
     setSelectedId(key);
-    setActiveTab("ingest");
+    setActiveTabState("ingest");
   }, []);
 
   // 1) 未从外部传入 meta 时自行拉取后端元信息（依赖 locale 以支持中英热切换）
@@ -153,7 +180,6 @@ export function StreamConfigWorkspace({
       setSelectedId("");
       setFeedback(null);
       setProbeResult(null);
-      setActiveTab("ingest");
       setNewDraftIds([]);
       setDraftsById({});
       setDirtyIds({});
@@ -197,10 +223,9 @@ export function StreamConfigWorkspace({
     }
   }, [storeInitialized, streams, selectedId, newDraftIds.length, dirtyIds, initialStreamId]);
 
-  // 2) 切换左侧流时重置 Tab 并拉取完整配置（使用递增 reqSeqRef 防止快速切换时的竞态覆盖）
+  // 2) 切换左侧流时保留当前记忆 Tab 并拉取完整配置（使用递增 reqSeqRef 防止快速切换时的竞态覆盖）
   useEffect(() => {
     if (!selectedId) return;
-    setActiveTab("ingest");
     setProbeResult(null);
 
     if (selectedId.startsWith("__new_") || draftsRef.current[selectedId]) {
