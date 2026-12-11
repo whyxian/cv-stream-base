@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { JsonSchemaProperty } from "../types";
 
@@ -10,6 +10,7 @@ export interface DynamicParamsFormProps {
   };
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
+  onValidationChange?: (hasError: boolean) => void;
 }
 
 interface NumericFieldInputProps {
@@ -71,6 +72,7 @@ interface JsonFieldTextareaProps {
   errorLabel: string;
   requireObject?: boolean;
   onCommit: (parsed: unknown) => void;
+  onErrorChange?: (hasError: boolean) => void;
 }
 
 function JsonFieldTextarea({
@@ -80,19 +82,29 @@ function JsonFieldTextarea({
   errorLabel,
   requireObject = false,
   onCommit,
+  onErrorChange,
 }: JsonFieldTextareaProps) {
   const serialized = useMemo(() => JSON.stringify(value, null, 2), [value]);
   const [draft, setDraft] = useState<string>(serialized);
   const [hasError, setHasError] = useState(false);
   const lastCommittedRef = useRef<string>(serialized);
+  const onErrorChangeRef = useRef(onErrorChange);
+  onErrorChangeRef.current = onErrorChange;
 
   useEffect(() => {
     if (serialized !== lastCommittedRef.current) {
       lastCommittedRef.current = serialized;
       setDraft(serialized);
       setHasError(false);
+      onErrorChangeRef.current?.(false);
     }
   }, [serialized]);
+
+  useEffect(() => {
+    return () => {
+      onErrorChangeRef.current?.(false);
+    };
+  }, []);
 
   return (
     <div className="space-y-1">
@@ -110,13 +122,16 @@ function JsonFieldTextarea({
               (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
             ) {
               setHasError(true);
+              onErrorChangeRef.current?.(true);
               return;
             }
             lastCommittedRef.current = JSON.stringify(parsed, null, 2);
             setHasError(false);
+            onErrorChangeRef.current?.(false);
             onCommit(parsed);
           } catch {
             setHasError(true);
+            onErrorChangeRef.current?.(true);
           }
         }}
         className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
@@ -130,12 +145,31 @@ function JsonFieldTextarea({
  * 基于后端 JSON Schema 自动渲染算法适配器专属参数表单（Palantir 战术暗色规范）。
  * 新项目在后端新增 Pydantic 参数类后，前端无需改代码即可自动获得对应输入控件。
  */
-export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsFormProps) {
+export function DynamicParamsForm({
+  schema,
+  value,
+  onChange,
+  onValidationChange,
+}: DynamicParamsFormProps) {
   const { t } = useI18n();
   const baseId = useId();
   const properties = schema?.properties ?? {};
   const requiredSet = new Set(schema?.required ?? []);
   const keys = Object.keys(properties);
+  const [jsonErrors, setJsonErrors] = useState<Record<string, boolean>>({});
+  const onValidationChangeRef = useRef(onValidationChange);
+  onValidationChangeRef.current = onValidationChange;
+
+  const handleFieldError = useCallback((fieldKey: string, hasErr: boolean) => {
+    setJsonErrors((prev) => {
+      if (Boolean(prev[fieldKey]) === hasErr) return prev;
+      return { ...prev, [fieldKey]: hasErr };
+    });
+  }, []);
+
+  useEffect(() => {
+    onValidationChangeRef.current?.(Object.values(jsonErrors).some(Boolean));
+  }, [jsonErrors]);
 
   // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为受控原始 JSON 编辑器并实时校验语法
   if (keys.length === 0) {
@@ -152,6 +186,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           requireObject
           errorLabel={t("ui.modal.invalid_json")}
           onCommit={(parsed) => onChange(parsed as Record<string, unknown>)}
+          onErrorChange={(err) => handleFieldError("__raw__", err)}
         />
       </div>
     );
@@ -264,6 +299,7 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
                 rows={3}
                 errorLabel={t("ui.modal.invalid_json")}
                 onCommit={(parsed) => updateField(key, parsed)}
+                onErrorChange={(err) => handleFieldError(key, err)}
               />
               {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
             </div>

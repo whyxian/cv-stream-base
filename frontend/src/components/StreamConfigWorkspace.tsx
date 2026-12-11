@@ -139,6 +139,8 @@ export function StreamConfigWorkspace({
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
   const [savedConfigsById, setSavedConfigsById] = useState<Record<string, StreamItemConfig>>({});
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
+  const [loadErrorById, setLoadErrorById] = useState<Record<string, string>>({});
+  const [hasRuleJsonError, setHasRuleJsonError] = useState(false);
   const draftsRef = useRef<Record<string, StreamItemConfig>>({});
   draftsRef.current = draftsById;
   const newSeqRef = useRef(0);
@@ -259,6 +261,12 @@ export function StreamConfigWorkspace({
 
     const seq = ++reqSeqRef.current;
     setLoadingConfig(true);
+    setLoadErrorById((prev) => {
+      if (!(selectedId in prev)) return prev;
+      const next = { ...prev };
+      delete next[selectedId];
+      return next;
+    });
     void (async () => {
       try {
         const cfg = await fetchStreamConfig(apiBaseUrl, selectedId);
@@ -267,9 +275,11 @@ export function StreamConfigWorkspace({
         setDraftsById((prev) => (prev[selectedId] ? prev : { ...prev, [selectedId]: cfg }));
       } catch (err) {
         if (reqSeqRef.current !== seq) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setLoadErrorById((prev) => ({ ...prev, [selectedId]: msg }));
         setFeedback({
           type: "err",
-          text: err instanceof Error ? err.message : String(err),
+          text: msg,
         });
       } finally {
         if (reqSeqRef.current === seq) {
@@ -280,8 +290,10 @@ export function StreamConfigWorkspace({
   }, [selectedId, apiBaseUrl]);
 
   const isCreating = selectedId.startsWith("__new_");
+  const loadedDraft = draftsById[selectedId];
+  const loadError = !isCreating && !loadedDraft ? loadErrorById[selectedId] : undefined;
   const draft: StreamItemConfig =
-    draftsById[selectedId] ?? createDefaultDraft(streams.length + newDraftIds.length + 1);
+    loadedDraft ?? createDefaultDraft(streams.length + newDraftIds.length + 1);
   const setDraft = (next: StreamItemConfig) => {
     setDraftsById((prev) => ({ ...prev, [selectedId]: next }));
     if (!selectedId.startsWith("__new_")) {
@@ -316,14 +328,12 @@ export function StreamConfigWorkspace({
     setProbing(true);
     setProbeResult(null);
     try {
-      type ProbePayload = Parameters<typeof probeRtspStream>[1] & { stream_id?: string };
-      const payload: ProbePayload = {
+      const res = await probeRtspStream(apiBaseUrl, {
         rtsp_url: draft.rtsp_url,
         transport: draft.transport,
         timeout_sec: 3.5,
         ...(!isCreating && draft.stream_id ? { stream_id: draft.stream_id } : {}),
-      };
-      const res = await probeRtspStream(apiBaseUrl, payload);
+      });
       setProbeResult(res);
     } catch (err) {
       setProbeResult({
@@ -522,8 +532,10 @@ export function StreamConfigWorkspace({
       const a = document.createElement("a");
       a.href = url;
       a.download = `cv-streams-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
       setFeedback({
         type: "err",
@@ -642,7 +654,7 @@ export function StreamConfigWorkspace({
         {/* 中央 4-Tab 表单区（占 46%） */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--plt-surface)]">
           <div className="border-b border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-6 py-2">
-            <div className="flex w-full items-center gap-1">
+            <div role="tablist" className="flex w-full items-center gap-1">
               {(
                 [
                   { id: "ingest", label: t("ui.modal.tab_ingest") },
@@ -654,6 +666,8 @@ export function StreamConfigWorkspace({
                 <button
                   key={tab.id}
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   className={clsx(
                     "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
@@ -673,6 +687,10 @@ export function StreamConfigWorkspace({
               <div className="flex h-full items-center justify-center text-[var(--plt-silver)]">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 {t("ui.modal.loading_config")}
+              </div>
+            ) : loadError ? (
+              <div className="rounded-[2px] border border-[var(--plt-error)]/45 bg-[var(--plt-error)]/10 px-4 py-3 text-xs text-[var(--plt-error)]">
+                {loadError}
               </div>
             ) : (
               <div className="space-y-4">
@@ -697,6 +715,7 @@ export function StreamConfigWorkspace({
                     currentOutputMode={currentOutputMode}
                     compatibleSingleRules={compatibleSingleRules}
                     onChange={setDraft}
+                    onValidationChange={setHasRuleJsonError}
                   />
                 )}
               </div>
@@ -732,7 +751,13 @@ export function StreamConfigWorkspace({
                 </button>
                 <button
                   type="button"
-                  disabled={saving || !draft.stream_id || !draft.rtsp_url}
+                  disabled={
+                    saving ||
+                    Boolean(loadError) ||
+                    hasRuleJsonError ||
+                    !draft.stream_id ||
+                    !draft.rtsp_url
+                  }
                   onClick={() => void handleSave()}
                   className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[var(--plt-surface)] hover:bg-[#e6e6e6] disabled:opacity-50"
                 >

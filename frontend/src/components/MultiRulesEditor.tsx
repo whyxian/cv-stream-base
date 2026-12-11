@@ -34,6 +34,7 @@ export function MultiRulesEditor({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [hasJsonError, setHasJsonError] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
@@ -179,10 +180,22 @@ export function MultiRulesEditor({
     updateCurrent({ ...currentRule, stream_ids: nextIds });
   };
 
+  const hasInvalidRule = rules.some((r) => !r.rule_id.trim() || r.stream_ids.length < 2);
+
   // 3) 保存全量跨摄像头规则至 SQLite 并热重载全局 RuleCoordinator（零视频中断）
   const handleSave = async () => {
-    setSaving(true);
     setFeedback(null);
+    for (const r of rules) {
+      if (!r.rule_id.trim()) {
+        setFeedback({ type: "err", text: t("ui.modal.multi_rule_id") });
+        return;
+      }
+      if (r.stream_ids.length < 2) {
+        setFeedback({ type: "err", text: t("ui.inspector.multi_need_two") });
+        return;
+      }
+    }
+    setSaving(true);
     try {
       const saved = await saveMultiStreamRules(apiBaseUrl, rules);
       setRules(saved);
@@ -226,7 +239,7 @@ export function MultiRulesEditor({
             const hasConflict = duplicateIndexSet.has(idx);
             return (
               <button
-                key={`${item.rule_id}-${idx}`}
+                key={idx}
                 type="button"
                 onClick={() => setSelectedIdx(idx)}
                 className={clsx(
@@ -298,6 +311,12 @@ export function MultiRulesEditor({
                     className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                   />
                 </div>
+                {currentRule.stream_ids.length < 2 && (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("ui.inspector.multi_need_two")}</span>
+                  </div>
+                )}
               </div>
 
               {/* 多选参与联合判定的摄像头 */}
@@ -332,6 +351,12 @@ export function MultiRulesEditor({
                     );
                   })}
                 </div>
+                {currentRule.stream_ids.length < 2 && (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("ui.inspector.multi_need_two")}</span>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -365,6 +390,7 @@ export function MultiRulesEditor({
                   schema={currentRuleMeta?.params_schema}
                   value={currentRule.params}
                   onChange={(nextParams) => updateCurrent({ ...currentRule, params: nextParams })}
+                  onValidationChange={setHasJsonError}
                 />
               </div>
 
@@ -422,7 +448,7 @@ export function MultiRulesEditor({
               )}
               <button
                 type="button"
-                disabled={saving || duplicateIndexSet.size > 0}
+                disabled={saving || duplicateIndexSet.size > 0 || hasJsonError || hasInvalidRule}
                 onClick={() => void handleSave()}
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
@@ -465,7 +491,7 @@ export function MultiRulesEditor({
                   })}
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="flex items-start gap-2 rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/10 p-2.5 text-[11px] text-[#f5d061]">
+                  <div className="flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2.5 text-[11px] text-[var(--plt-warning)]">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
@@ -501,6 +527,12 @@ export function MultiRulesEditor({
                     );
                   })}
                 </div>
+                {currentRule.stream_ids.length < 2 && (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("ui.inspector.multi_need_two")}</span>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
@@ -524,6 +556,12 @@ export function MultiRulesEditor({
                     </span>
                   </div>
                 </div>
+                {currentRule.stream_ids.length < 2 && (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("ui.inspector.multi_need_two")}</span>
+                  </div>
+                )}
               </div>
 
               <div className="rounded-[2px] border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">

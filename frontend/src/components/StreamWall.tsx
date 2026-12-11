@@ -338,9 +338,7 @@ export function StreamWall({
       {/* 多画面网格区域 */}
       <div className={clsx("relative grid min-h-0 flex-1 gap-2", gridClass)}>
         {visibleSlots.map((boundStreamId, idx) => {
-          if (maximizedSlot !== null && maximizedSlot !== idx) {
-            return null;
-          }
+          const isHidden = maximizedSlot !== null && maximizedSlot !== idx;
 
           let placementClass = "";
           const is1p5 = layout === "1+5" && maximizedSlot === null;
@@ -355,9 +353,10 @@ export function StreamWall({
           }
 
           return (
-            // 关键：以固定槽位索引 idx 作为 key，配合 FLIP 动画确保切焦点/切布局时底层 WebRTC 实例不销毁重建
+            // 关键：以固定槽位索引 idx 作为 key，配合 FLIP 动画与 CSS hidden 确保切焦点/放大时底层 WebRTC 实例不销毁重建
             <div
               key={idx}
+              aria-hidden={isHidden || undefined}
               ref={(node) => {
                 if (node) {
                   cellRefs.current.set(idx, node);
@@ -367,6 +366,7 @@ export function StreamWall({
               }}
               className={clsx(
                 "min-h-0 min-w-0",
+                isHidden && "hidden",
                 is1p5 && !isPrimaryHero && "cursor-pointer",
                 placementClass,
               )}

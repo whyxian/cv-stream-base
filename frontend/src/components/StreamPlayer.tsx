@@ -241,7 +241,7 @@ export function StreamPlayer({
       </div>
 
       {/* 视频画面区域 */}
-      <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-[#0d0f12]">
+      <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-[var(--plt-floor)]">
         {/* muted + playsInline 满足浏览器自动播放策略，确保 WebRTC 流无需手动点击即可直接起播 */}
         <video
           ref={videoRef}

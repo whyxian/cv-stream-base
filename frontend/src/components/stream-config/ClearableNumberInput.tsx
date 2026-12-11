@@ -35,6 +35,12 @@ export function ClearableNumberInput({
     }
   }, [value, focused]);
 
+  const clamp = (n: number): number => {
+    let next = min !== undefined ? Math.max(min, n) : n;
+    if (max !== undefined) next = Math.min(max, next);
+    return next;
+  };
+
   return (
     <input
       id={id}
@@ -51,7 +57,7 @@ export function ClearableNumberInput({
         if (raw.trim() === "") return;
         const parsed = Number(raw);
         if (Number.isFinite(parsed)) {
-          onChangeValue(min !== undefined ? Math.max(min, parsed) : parsed);
+          onChangeValue(clamp(parsed));
         }
       }}
       onBlur={() => {
@@ -59,13 +65,18 @@ export function ClearableNumberInput({
         const trimmed = text.trim();
         const parsed = Number(trimmed);
         if (trimmed === "" || !Number.isFinite(parsed)) {
-          setText(String(fallbackValue));
-          onChangeValue(fallbackValue);
+          const next = clamp(fallbackValue);
+          setText(String(next));
+          if (next !== value) {
+            onChangeValue(next);
+          }
           return;
         }
-        const normalized = min !== undefined ? Math.max(min, parsed) : parsed;
+        const normalized = clamp(parsed);
         setText(String(normalized));
-        onChangeValue(normalized);
+        if (normalized !== value) {
+          onChangeValue(normalized);
+        }
       }}
       className={className}
     />

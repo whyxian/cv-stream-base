@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { Plus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { InferenceMeta, RuleMeta, StreamItemConfig, StreamsMeta } from "../../types";
 import { DynamicParamsForm } from "../DynamicParamsForm";
@@ -12,6 +13,7 @@ export interface RulesTabProps {
   currentOutputMode?: "json" | "image";
   compatibleSingleRules: RuleMeta[];
   onChange: (next: StreamItemConfig) => void;
+  onValidationChange?: (hasError: boolean) => void;
 }
 
 /**
@@ -24,8 +26,29 @@ export function RulesTab({
   currentOutputMode,
   compatibleSingleRules,
   onChange,
+  onValidationChange,
 }: RulesTabProps) {
   const { t } = useI18n();
+  const [ruleErrors, setRuleErrors] = useState<Record<number, boolean>>({});
+  const onValidationChangeRef = useRef(onValidationChange);
+  onValidationChangeRef.current = onValidationChange;
+
+  const handleRuleErrorChange = useCallback((idx: number, hasErr: boolean) => {
+    setRuleErrors((prev) => {
+      if (Boolean(prev[idx]) === hasErr) return prev;
+      return { ...prev, [idx]: hasErr };
+    });
+  }, []);
+
+  useEffect(() => {
+    onValidationChangeRef.current?.(Object.values(ruleErrors).some(Boolean));
+  }, [ruleErrors]);
+
+  useEffect(() => {
+    return () => {
+      onValidationChangeRef.current?.(false);
+    };
+  }, []);
   const existingRules = draft.rules ?? [];
   const usedRuleNames = new Set(existingRules.map((b) => b.rule));
   const availableToAdd = compatibleSingleRules.filter((r) => !usedRuleNames.has(r.name));
@@ -203,6 +226,7 @@ export function RulesTab({
                       nextRules[rIdx] = { ...binding, params: nextParams };
                       onChange({ ...draft, rules: nextRules });
                     }}
+                    onValidationChange={(hasErr) => handleRuleErrorChange(rIdx, hasErr)}
                   />
                 </div>
               );

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "../i18n";
-import { fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
+import { downloadBizLogFile, fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
 import { useBizLogStore } from "../stores/useBizLogStore";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { BizLogEntry, BizLogLevel } from "../types";
@@ -105,6 +105,8 @@ export function BizLogPanel({
   const [downloadingLog, setDownloadingLog] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const historyTitleId = useId();
+  const historyDateId = useId();
+  const historyCloseBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -136,23 +138,27 @@ export function BizLogPanel({
           ? null
           : selectedStream;
 
+  const localizedEntries = useMemo(
+    () => entries.map((entry) => ({ entry, localized: formatBizLog(entry) })),
+    [entries, formatBizLog],
+  );
+
   // 2) 对实时日志池执行组合过滤：流 ID -> 级别 -> 多字段关键词（当前语言翻译正文、排查建议、错误码、流名称）
   const filteredEntries = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return entries.filter((item) => {
-      if (effectiveStreamId && item.stream_id !== effectiveStreamId) return false;
-      if (levelFilter !== "ALL" && item.level !== levelFilter) return false;
+    const kw = debouncedKeyword.toLowerCase();
+    return localizedEntries.filter(({ entry, localized }) => {
+      if (effectiveStreamId && entry.stream_id !== effectiveStreamId) return false;
+      if (levelFilter !== "ALL" && entry.level !== levelFilter) return false;
       if (kw) {
-        const localized = formatBizLog(item);
         const hay =
-          `${localized.message} ${localized.hint ?? ""} ${item.message} ${item.error_code ?? ""} ${item.stream_name ?? ""}`.toLowerCase();
+          `${localized.message} ${localized.hint ?? ""} ${entry.message} ${entry.error_code ?? ""} ${entry.stream_name ?? ""}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [entries, effectiveStreamId, levelFilter, keyword, formatBizLog]);
+  }, [localizedEntries, effectiveStreamId, levelFilter, debouncedKeyword]);
 
-  const lastEntryId = filteredEntries[filteredEntries.length - 1]?.id;
+  const lastEntryId = filteredEntries[filteredEntries.length - 1]?.entry.id;
 
   // 3) 未暂停滚屏时，每次新日志到达（即使达到 500 条上限滚动淘汰旧记录）自动滚到底部，方便现场值守持续盯屏
   useEffect(() => {
@@ -166,13 +172,9 @@ export function BizLogPanel({
     if (!historyOpen) return;
     setDownloadError(null);
     const controller = new AbortController();
-    const fetchDates = fetchBizLogDates as (
-      base: string,
-      signal?: AbortSignal,
-    ) => ReturnType<typeof fetchBizLogDates>;
     void (async () => {
       try {
-        const available = await fetchDates(apiBaseUrl, controller.signal);
+        const available = await fetchBizLogDates(apiBaseUrl, controller.signal);
         if (controller.signal.aborted) return;
         setDates(available);
         if (available.length > 0) {
@@ -189,6 +191,9 @@ export function BizLogPanel({
 
   useEffect(() => {
     if (!historyOpen) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    historyCloseBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -196,22 +201,22 @@ export function BizLogPanel({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+    };
   }, [historyOpen]);
 
   //    4.2) 日期就绪或当前过滤条件（流/级别/防抖关键词）变化时，复用实时面板的过滤条件查询后端历史日志
   useEffect(() => {
     if (!historyOpen || !selectedDate) return;
     const controller = new AbortController();
-    const fetchHistory = fetchBizLogHistory as (
-      base: string,
-      query: Parameters<typeof fetchBizLogHistory>[1],
-      signal?: AbortSignal,
-    ) => ReturnType<typeof fetchBizLogHistory>;
     setHistoryLoading(true);
     void (async () => {
       try {
-        const list = await fetchHistory(
+        const list = await fetchBizLogHistory(
           apiBaseUrl,
           {
             date: selectedDate,
@@ -241,25 +246,7 @@ export function BizLogPanel({
     setDownloadingLog(true);
     setDownloadError(null);
     try {
-      const params = new URLSearchParams({ date: selectedDate, format: "log" });
-      const base = apiBaseUrl.trim().replace(/\/+$/, "");
-      const url = `${base}/api/logs/biz/download?${params.toString()}`;
-      const token = useStreamStore.getState().apiToken.trim();
-      const headers: Record<string, string> = {};
-      if (token) {
-        headers["X-API-Key"] = token;
-      }
-      const res = await fetch(url, { headers });
-      if (!res.ok) {
-        throw new Error(`${t("ui.logs.download_failed")} (HTTP ${res.status})`);
-      }
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = blobUrl;
-      anchor.download = `biz-log-${selectedDate}.log`;
-      anchor.click();
-      URL.revokeObjectURL(blobUrl);
+      await downloadBizLogFile(apiBaseUrl, selectedDate, "log");
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : t("ui.logs.download_failed"));
     } finally {
@@ -442,9 +429,8 @@ export function BizLogPanel({
             {t("ui.logs.empty")}
           </div>
         ) : (
-          filteredEntries.map((entry) => {
+          filteredEntries.map(({ entry, localized }) => {
             const style = LEVEL_STYLES[entry.level];
-            const localized = formatBizLog(entry);
             return (
               <div
                 key={entry.id}
@@ -526,6 +512,7 @@ export function BizLogPanel({
                 </span>
               </div>
               <button
+                ref={historyCloseBtnRef}
                 type="button"
                 aria-label={t("ui.common.close")}
                 onClick={() => setHistoryOpen(false)}
@@ -536,11 +523,11 @@ export function BizLogPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-b border-[#aaaaaa]/20 bg-[#141619] px-4 py-2.5">
-              <label htmlFor="bizlog-history-date" className="text-xs text-[#aaaaaa]">
+              <label htmlFor={historyDateId} className="text-xs text-[#aaaaaa]">
                 {t("ui.logs.select_date")}
               </label>
               <select
-                id="bizlog-history-date"
+                id={historyDateId}
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="plt-mono rounded-[3px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2 py-1 text-xs text-white outline-none focus:border-white"

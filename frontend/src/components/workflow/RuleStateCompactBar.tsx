@@ -69,7 +69,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
 
   return (
     <div
-      className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[#aaaaaa]/20 bg-[#141619] px-2 text-[11px]"
+      className="@container flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[#aaaaaa]/20 bg-[#141619] px-2 text-[11px]"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
@@ -97,7 +97,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
         )}
 
         {/* 常规宽度：完整紧凑胶囊链 */}
-        <div className="hidden min-w-0 flex-1 items-center gap-1 overflow-hidden sm:flex">
+        <div className="hidden min-w-0 flex-1 items-center gap-1 overflow-hidden @sm:flex">
           {spec.nodes.map((node, idx) => {
             const isCurrent = node.id === snapshot.current_state;
             const isFault = isCurrent && snapshot.status === "fault";
@@ -135,7 +135,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
                     />
                   )}
                   <span className="plt-mono">{node.id}</span>
-                  <span className="hidden truncate md:inline">{node.label}</span>
+                  <span className="hidden truncate @md:inline">{node.label}</span>
                 </span>
               </div>
             );
@@ -143,7 +143,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
         </div>
 
         {/* 极窄容器降级态（如 3x3 九宫格）：点阵进度 + 当前步名称 */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 @sm:hidden">
           <div className="flex shrink-0 items-center gap-0.5">
             {spec.nodes.map((node) => {
               const isCurrent = node.id === snapshot.current_state;

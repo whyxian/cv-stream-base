@@ -1,6 +1,9 @@
 import clsx from "clsx";
 import {
   type CSSProperties,
+  cloneElement,
+  isValidElement,
+  type ReactElement,
   type ReactNode,
   useCallback,
   useEffect,
@@ -42,9 +45,6 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
   }, []);
 
   const show = useCallback(() => {
-    if (triggerRef.current?.querySelector("[disabled], [aria-disabled='true']")) {
-      return;
-    }
     setVisible(true);
   }, []);
 
@@ -58,29 +58,10 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
     window.addEventListener("scroll", onViewportChange, true);
     window.addEventListener("resize", onViewportChange);
 
-    // 监听触发元素被动态禁用时立即隐藏提示，避免禁用按钮吞掉 mouseleave 导致悬停气泡残留
-    const triggerEl = triggerRef.current;
-    const observer =
-      triggerEl && typeof MutationObserver !== "undefined"
-        ? new MutationObserver(() => {
-            if (triggerEl.querySelector("[disabled], [aria-disabled='true']")) {
-              hide();
-            }
-          })
-        : null;
-    if (triggerEl && observer) {
-      observer.observe(triggerEl, {
-        attributes: true,
-        subtree: true,
-        attributeFilter: ["disabled", "aria-disabled"],
-      });
-    }
-
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onViewportChange, true);
       window.removeEventListener("resize", onViewportChange);
-      observer?.disconnect();
     };
   }, [visible, hide]);
 
@@ -145,17 +126,26 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
     ? { position: "fixed", left: coords.left, top: coords.top, zIndex: 9999 }
     : { position: "fixed", left: -9999, top: -9999, zIndex: 9999, visibility: "hidden" };
 
+  const canCloneChild = isValidElement<{ "aria-describedby"?: string }>(children);
+  const triggerChild = canCloneChild
+    ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, {
+        "aria-describedby": visible
+          ? [children.props["aria-describedby"], tooltipId].filter(Boolean).join(" ")
+          : children.props["aria-describedby"],
+      })
+    : children;
+
   return (
     <span
       ref={triggerRef}
-      aria-describedby={visible ? tooltipId : undefined}
+      aria-describedby={!canCloneChild && visible ? tooltipId : undefined}
       className="inline-flex"
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}
       onBlur={hide}
     >
-      {children}
+      {triggerChild}
       {visible &&
         typeof document !== "undefined" &&
         createPortal(
