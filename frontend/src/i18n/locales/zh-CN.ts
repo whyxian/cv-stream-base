@@ -219,6 +219,9 @@ export const zhCN = {
   "ui.modal.service_save": "保存推理服务并热生效",
   "ui.modal.service_feedback_saved": "已保存并零中断热加载 {count} 个推理服务",
   "ui.modal.multi_add": "新增联动规则",
+  "ui.modal.multi_all_added": "当前摄像头与联动规则的所有可用组合均已配置",
+  "ui.modal.multi_duplicate_warn":
+    "存在重复的规则 ID 或相同摄像头组合的重复联动规则，请修改或删除后再保存",
   "ui.modal.multi_empty": "暂无跨摄像头联动规则，点击左侧「新增联动规则」创建",
   "ui.modal.multi_default_name": "跨摄像头联动规则 {index}",
   "ui.modal.multi_rule_id": "规则 ID（唯一标识）",

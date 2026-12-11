@@ -103,6 +103,8 @@
 
   "api.rule.not_found": "未找到后处理规则：{rule}",
   "api.rule.duplicate_binding": "同一摄像头不能重复绑定相同的后处理规则：{rule}",
+  "api.rule.duplicate_multi_id": "跨摄像头联动规则 ID 重复：{rule_id}",
+  "api.rule.duplicate_multi_binding": "相同的摄像头组合（{streams}）不能重复绑定同一联动规则：{rule}",
   "api.rule.incompatible_mode": "规则「{rule}」仅支持 {supported} 输出模式，与当前推理客户端（{mode} 模式）不兼容",
   "api.rule.consecutive_alert_label": "连续 N 帧防抖告警",
   "api.rule.consecutive_alert_desc": "单流时序后处理：连续 N 帧（或最近 M 帧命中 K 帧）检测到异常框才报警，过滤单帧误检",

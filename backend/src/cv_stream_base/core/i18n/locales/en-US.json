@@ -103,6 +103,8 @@
 
   "api.rule.not_found": "Post-processing rule not found: {rule}",
   "api.rule.duplicate_binding": "Cannot bind duplicate post-processing rule on the same camera: {rule}",
+  "api.rule.duplicate_multi_id": "Duplicate cross-camera rule ID: {rule_id}",
+  "api.rule.duplicate_multi_binding": "Duplicate cross-camera rule '{rule}' for the same camera set ({streams})",
   "api.rule.incompatible_mode": "Rule '{rule}' only supports {supported} output mode and is incompatible with the current inference client ({mode} mode)",
   "api.rule.consecutive_alert_label": "Consecutive N-Frame Debounce",
   "api.rule.consecutive_alert_desc": "Single-stream temporal rule: fires only after N consecutive hits (or K of last M frames)",

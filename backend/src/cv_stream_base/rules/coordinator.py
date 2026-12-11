@@ -57,13 +57,30 @@ class RuleCoordinator:
         validated_entries: dict[str, _RegisteredMultiRule] = {}
         validated_configs: list[MultiStreamRuleConfig] = []
 
-        # 1) 先在锁外/临时字典完成全量校验与实例化，确保任一条规则参数非法时不会破坏旧状态
+        # 1) 先在锁外/临时字典完成全量校验与实例化，确保任一条规则参数非法或组合重复时不会破坏旧状态
+        seen_combos: dict[tuple[str, tuple[str, ...]], str] = {}
         for cfg in configs:
             spec = self._specs.get(cfg.rule)
             if spec is None:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=cfg.rule))
+            if cfg.rule_id in validated_entries:
+                raise ValueError(t("api.rule.duplicate_multi_id", locale=locale, rule_id=cfg.rule_id))
+            unique_streams = tuple(sorted(set(cfg.stream_ids)))
+            combo_key = (cfg.rule, unique_streams)
+            if combo_key in seen_combos:
+                raise ValueError(
+                    t(
+                        "api.rule.duplicate_multi_binding",
+                        locale=locale,
+                        rule=t(spec.label_key, locale=locale),
+                        streams=", ".join(unique_streams),
+                    )
+                )
+            seen_combos[combo_key] = cfg.rule_id
             validated_params = spec.params_model.model_validate(cfg.params).model_dump()
-            normalized_cfg = cfg.model_copy(update={"params": validated_params})
+            normalized_cfg = cfg.model_copy(
+                update={"params": validated_params, "stream_ids": list(dict.fromkeys(cfg.stream_ids))}
+            )
             instance = spec.factory(validated_params) if normalized_cfg.enabled else None
             validated_entries[normalized_cfg.rule_id] = _RegisteredMultiRule(
                 config=normalized_cfg,

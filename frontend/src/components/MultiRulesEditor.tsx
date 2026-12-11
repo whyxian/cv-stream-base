@@ -6,6 +6,7 @@ import { fetchMultiStreamRules, saveMultiStreamRules } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { MultiStreamRuleConfig, RuleMeta } from "../types";
 import { DynamicParamsForm } from "./DynamicParamsForm";
+import { Tooltip } from "./Tooltip";
 
 export interface MultiRulesEditorProps {
   multiRuleMetas: RuleMeta[];
@@ -68,16 +69,74 @@ export function MultiRulesEditor({
     setDirty(true);
   };
 
-  // 2) 在左侧列表追加一条新的跨摄像头联动规则并默认勾选前两路摄像头
+  const comboKeyOf = (r: Pick<MultiStreamRuleConfig, "rule" | "stream_ids">) =>
+    `${r.rule}::${[...new Set(r.stream_ids)].sort().join(",")}`;
+
+  // 检测重复的 rule_id 或重复的 (规则类型 + 摄像头集合) 组合
+  const duplicateIndexSet = (() => {
+    const dupes = new Set<number>();
+    const idMap = new Map<string, number>();
+    const comboMap = new Map<string, number>();
+    rules.forEach((r, idx) => {
+      const rid = r.rule_id.trim();
+      if (rid) {
+        const prevId = idMap.get(rid);
+        if (prevId !== undefined) {
+          dupes.add(prevId);
+          dupes.add(idx);
+        } else {
+          idMap.set(rid, idx);
+        }
+      }
+      if (r.stream_ids.length >= 2) {
+        const key = comboKeyOf(r);
+        const prevCombo = comboMap.get(key);
+        if (prevCombo !== undefined) {
+          dupes.add(prevCombo);
+          dupes.add(idx);
+        } else {
+          comboMap.set(key, idx);
+        }
+      }
+    });
+    return dupes;
+  })();
+
+  // 自动寻找一个尚未被占用的 (规则类型 + 2路摄像头) 组合；若全部组合均已占用则禁止继续新增
+  const nextAvailablePreset = (() => {
+    const usedCombos = new Set(rules.map(comboKeyOf));
+    const allIds = streams.map((s) => s.stream_id);
+    if (allIds.length < 2 || multiRuleMetas.length === 0) return null;
+    for (const rm of multiRuleMetas) {
+      for (let i = 0; i < allIds.length; i += 1) {
+        for (let j = i + 1; j < allIds.length; j += 1) {
+          const pair = [allIds[i], allIds[j]];
+          if (!usedCombos.has(comboKeyOf({ rule: rm.name, stream_ids: pair }))) {
+            return { rule: rm.name, stream_ids: pair };
+          }
+        }
+      }
+      // 超过 2 路摄像头时也检查全量组合（如 3 路全选）
+      if (allIds.length > 2 && !usedCombos.has(comboKeyOf({ rule: rm.name, stream_ids: allIds }))) {
+        return { rule: rm.name, stream_ids: allIds };
+      }
+    }
+    return null;
+  })();
+
+  // 2) 在左侧列表追加一条新的跨摄像头联动规则并自动选择未占用的摄像头组合
   const handleAdd = () => {
-    const nextIdx = rules.length + 1;
-    const defaultRuleName = multiRuleMetas[0]?.name ?? "multi_cam_co_alert";
-    const defaultStreams = streams.slice(0, 2).map((s) => s.stream_id);
+    if (!nextAvailablePreset) return;
+    let seq = rules.length + 1;
+    const existingIds = new Set(rules.map((r) => r.rule_id));
+    while (existingIds.has(`co_alert_${String(seq).padStart(2, "0")}`)) {
+      seq += 1;
+    }
     const created: MultiStreamRuleConfig = {
-      rule_id: `co_alert_${String(nextIdx).padStart(2, "0")}`,
-      name: t("ui.modal.multi_default_name", { index: nextIdx }),
-      rule: defaultRuleName,
-      stream_ids: defaultStreams,
+      rule_id: `co_alert_${String(seq).padStart(2, "0")}`,
+      name: t("ui.modal.multi_default_name", { index: seq }),
+      rule: nextAvailablePreset.rule,
+      stream_ids: nextAvailablePreset.stream_ids,
       enabled: true,
       params: {},
     };
@@ -139,18 +198,25 @@ export function MultiRulesEditor({
     <div className="flex min-h-0 flex-1 overflow-hidden xl:grid xl:grid-cols-[minmax(240px,20%)_minmax(480px,46%)_minmax(340px,34%)]">
       {/* 左侧跨摄像头联动规则列表（占 20%） */}
       <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[#aaaaaa]/20 bg-[#141619] p-3 xl:w-auto">
-        <button
-          type="button"
-          onClick={handleAdd}
-          className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
+        <Tooltip
+          label={nextAvailablePreset ? t("ui.modal.multi_add") : t("ui.modal.multi_all_added")}
+          align="left"
         >
-          <Plus className="h-3.5 w-3.5" />
-          {t("ui.modal.multi_add")}
-        </button>
+          <button
+            type="button"
+            disabled={!nextAvailablePreset}
+            onClick={handleAdd}
+            className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("ui.modal.multi_add")}
+          </button>
+        </Tooltip>
 
         <div className="flex-1 space-y-1.5 overflow-y-auto">
           {rules.map((item, idx) => {
             const active = idx === selectedIdx;
+            const hasConflict = duplicateIndexSet.has(idx);
             return (
               <button
                 key={`${item.rule_id}-${idx}`}
@@ -158,9 +224,11 @@ export function MultiRulesEditor({
                 onClick={() => setSelectedIdx(idx)}
                 className={clsx(
                   "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
-                  active
-                    ? "border-white bg-[#1e2124]"
-                    : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
+                  hasConflict
+                    ? "border-[#ff4136] bg-[#ff4136]/10"
+                    : active
+                      ? "border-white bg-[#1e2124]"
+                      : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -312,15 +380,21 @@ export function MultiRulesEditor({
         <div className="border-t border-[#aaaaaa]/20 bg-[#141619] px-6 py-3">
           <div className="flex w-full items-center justify-between gap-3">
             <div className="min-w-0 flex-1 text-xs">
-              {feedback && (
-                <span
-                  className={clsx(
-                    "truncate",
-                    feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
-                  )}
-                >
-                  {feedback.text}
+              {duplicateIndexSet.size > 0 ? (
+                <span className="truncate text-[#ff4136]">
+                  {t("ui.modal.multi_duplicate_warn")}
                 </span>
+              ) : (
+                feedback && (
+                  <span
+                    className={clsx(
+                      "truncate",
+                      feedback.type === "ok" ? "text-[#3d8b68]" : "text-[#ff4136]",
+                    )}
+                  >
+                    {feedback.text}
+                  </span>
+                )
               )}
             </div>
 
@@ -338,7 +412,7 @@ export function MultiRulesEditor({
               )}
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || duplicateIndexSet.size > 0}
                 onClick={() => void handleSave()}
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",

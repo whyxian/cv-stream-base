@@ -190,3 +190,29 @@ def test_rule_state_hub_dedup_and_api_endpoint(tmp_path: Path) -> None:
             },
         )
         assert dup_resp.status_code == 400
+
+        # 验证相同摄像头组合重复绑定同一跨摄像头联动规则会被后端校验拒绝（400）
+        dup_multi_resp = client.put(
+            "/api/streams/rules/multi",
+            json={
+                "items": [
+                    {
+                        "rule_id": "co_01",
+                        "name": "联动1",
+                        "rule": "multi_cam_co_alert",
+                        "stream_ids": ["cam_01", "cam_02"],
+                        "enabled": True,
+                        "params": {},
+                    },
+                    {
+                        "rule_id": "co_02",
+                        "name": "联动2",
+                        "rule": "multi_cam_co_alert",
+                        "stream_ids": ["cam_02", "cam_01"],
+                        "enabled": True,
+                        "params": {},
+                    },
+                ]
+            },
+        )
+        assert dup_multi_resp.status_code == 400

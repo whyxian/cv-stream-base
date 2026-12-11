@@ -228,6 +228,10 @@ export const enUS = {
   "ui.modal.service_save": "Save & Hot-Reload Services",
   "ui.modal.service_feedback_saved": "Saved and hot-reloaded {count} inference services",
   "ui.modal.multi_add": "Add Joint Rule",
+  "ui.modal.multi_all_added":
+    "All valid camera combinations for current cross-camera rules are already configured",
+  "ui.modal.multi_duplicate_warn":
+    "Duplicate rule ID or identical camera set + rule type detected; fix or remove before saving",
   "ui.modal.multi_empty": "No cross-camera rules yet — click 'Add Joint Rule' on the left",
   "ui.modal.multi_default_name": "Cross-Camera Rule {index}",
   "ui.modal.multi_rule_id": "Rule ID (Unique)",
