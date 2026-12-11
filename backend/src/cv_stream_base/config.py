@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class BizLogConfig(BaseModel):
@@ -62,9 +63,15 @@ class ReconnectConfig(BaseModel):
     """RTSP 断连指数退避重试参数（max_retries=-1 表示无限重试）。"""
 
     max_retries: int = -1
-    base_delay_sec: float = 1.0
-    max_delay_sec: float = 30.0
-    backoff_factor: float = 2.0
+    base_delay_sec: float = Field(default=1.0, gt=0.0)
+    max_delay_sec: float = Field(default=30.0, gt=0.0)
+    backoff_factor: float = Field(default=2.0, ge=1.0)
+
+    @model_validator(mode="after")
+    def _check_delay_bounds(self) -> ReconnectConfig:
+        if self.max_delay_sec < self.base_delay_sec:
+            raise ValueError("max_delay_sec must be >= base_delay_sec")
+        return self
 
 
 class RuleBindingConfig(BaseModel):
@@ -78,10 +85,10 @@ class RuleBindingConfig(BaseModel):
 class MultiStreamRuleConfig(BaseModel):
     """跨摄像头联合判定规则配置（挂载在全局 RuleCoordinator 上）。"""
 
-    rule_id: str
+    rule_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     name: str
     rule: str
-    stream_ids: list[str]
+    stream_ids: list[str] = Field(..., max_length=64)
     enabled: bool = True
     params: dict[str, Any] = Field(default_factory=dict)
 
@@ -89,19 +96,43 @@ class MultiStreamRuleConfig(BaseModel):
 class InferenceServiceConfig(BaseModel):
     """独立推理服务实例配置（1 个服务 = 1 个确定端点与共享连接池，严格算力与故障隔离）。"""
 
-    service_id: str
+    service_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     name: str
     driver: str  # 协议驱动名：mock_json / mock_image / http_json / http_image 或自定义协议
     enabled: bool = True
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+def _reject_link_local_host(hostname: str | None) -> None:
+    """拒绝云元数据链路本地地址（169.254.0.0/16 与 fe80::/10），保留内网与回环地址。"""
+    if not hostname:
+        raise ValueError("URL must include a valid host")
+    host = hostname.strip("[]").split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if ip.is_link_local or (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped and ip.ipv4_mapped.is_link_local):
+        raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
+
+
 def validate_rtsp_url(value: str) -> str:
-    """校验拉流地址仅允许 rtsp:// 或 rtsps:// 协议且包含有效主机，防止 SSRF 与本地文件读取。"""
+    """校验拉流地址仅允许 rtsp:// 或 rtsps:// 协议、有效主机且非链路本地元数据 IP。"""
     cleaned = value.strip()
     parsed = urlparse(cleaned)
     if parsed.scheme.lower() not in ("rtsp", "rtsps") or not parsed.netloc:
         raise ValueError("rtsp_url must use rtsp:// or rtsps:// with a valid host")
+    _reject_link_local_host(parsed.hostname)
+    return cleaned
+
+
+def validate_http_url(value: str) -> str:
+    """校验 HTTP 推理端点仅允许 http:// 或 https:// 协议、有效主机且非链路本地元数据 IP。"""
+    cleaned = value.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError("endpoint must use http:// or https:// with a valid host")
+    _reject_link_local_host(parsed.hostname)
     return cleaned
 
 
@@ -126,7 +157,7 @@ class StreamItemConfig(BaseModel):
     publish_bitrate: str = Field(default="2M", pattern=r"^\d+[kKmM]?$")
     publish_encoder: Literal["auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"] = "auto"
     inference_service_id: str = "svc_mock_json"
-    rules: list[RuleBindingConfig] = Field(default_factory=list)
+    rules: list[RuleBindingConfig] = Field(default_factory=list, max_length=32)
 
     @field_validator("rtsp_url")
     @classmethod
@@ -169,19 +200,19 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
 
     # 2) 未探测到默认文件则回退内置默认值；若调用方显式传参但文件缺失则立即报错
     if config_path is None:
-        return AppSettings()
+        settings = AppSettings()
+    else:
+        path = Path(config_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Settings file not found: {path}")
 
-    path = Path(config_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Settings file not found: {path}")
+        # 3) 解析 YAML 并通过 Pydantic 校验为强类型配置对象
+        with path.open("r", encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
 
-    # 3) 解析 YAML 并通过 Pydantic 校验为强类型配置对象
-    with path.open("r", encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
+        settings = AppSettings.model_validate(raw)
 
-    settings = AppSettings.model_validate(raw)
-
-    # 4) 应用环境变量覆盖（便于 Docker/K8s 部署时免改 settings.yaml）
+    # 4) 无论是否找到 settings.yaml，均应用环境变量覆盖（便于 Docker/K8s 部署）
     if v := os.getenv("CV_MEDIAMTX_RTSP_PUBLISH_BASE"):
         settings.mediamtx.rtsp_publish_base = v
         # 容器内若默认配置指向宿主机 127.0.0.1:8554 的 Mock 流，自动改写为容器内网关地址
@@ -198,7 +229,7 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
         settings.storage.db_path = v
     if v := os.getenv("CV_LOG_ROOT_DIR"):
         settings.logging.root_dir = v
-    if v := os.getenv("CV_API_TOKEN"):
+    if v := (os.getenv("CV_API_TOKEN") or os.getenv("CV_SERVER_API_TOKEN")):
         settings.server.api_token = v
     if v := os.getenv("CV_LOCALE"):
         from cv_stream_base.core.i18n import normalize_locale
