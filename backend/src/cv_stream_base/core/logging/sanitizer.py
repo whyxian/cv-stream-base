@@ -11,6 +11,13 @@ _URL_QUERY_SECRET_RE = re.compile(
     r"([?&](?:token|access_token|refresh_token|api[-_]?key|x[-_]api[-_]key|secret|client_secret|private_key|password|passwd|pwd)=)([^&\s#]+)",
     re.IGNORECASE,
 )
+# 匹配 Authorization: Bearer <secret> / Basic <b64> 凭据（含引号或等号分隔场景）
+_AUTH_HEADER_RE = re.compile(
+    r"(\bAuthorization['\"]?\s*[:=]\s*['\"]?(?:Bearer|Basic)\s+)([^\s'\",;]+)",
+    re.IGNORECASE,
+)
+# 匹配独立出现的 Bearer <secret> 令牌
+_BEARER_TOKEN_RE = re.compile(r"\b(Bearer\s+)([^\s'\",;]+)", re.IGNORECASE)
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -37,6 +44,10 @@ _SENSITIVE_KEY_SUBSTRINGS = (
     "password",
     "passwd",
     "secret",
+    "token",
+    "auth",
+    "cookie",
+    "session",
     "api_key",
     "apikey",
     "private_key",
@@ -60,8 +71,10 @@ def sanitize_url(url: str) -> str:
 
 
 def sanitize_text(text: str) -> str:
-    """对任意错误消息或异常堆栈文本执行 URL 凭据与查询参数脱敏。"""
-    return sanitize_url(text)
+    """对任意错误消息或异常堆栈文本执行 URL 凭据、查询参数与 Authorization Bearer/Basic 令牌脱敏。"""
+    masked = sanitize_url(text)
+    masked = _AUTH_HEADER_RE.sub(r"\1***", masked)
+    return _BEARER_TOKEN_RE.sub(r"\1***", masked)
 
 
 def sanitize_value(value: Any, *, key_hint: str | None = None) -> Any:
@@ -70,9 +83,9 @@ def sanitize_value(value: Any, *, key_hint: str | None = None) -> Any:
     if key_hint and _is_sensitive_key(key_hint):
         return "***"
 
-    # 2) 字符串直接做 URL 凭据脱敏；容器类型递归处理（tuple 统一转 list 便于 JSON 序列化）
+    # 2) 字符串直接做文本脱敏；容器类型递归处理（tuple 统一转 list 便于 JSON 序列化）
     if isinstance(value, str):
-        return sanitize_url(value)
+        return sanitize_text(value)
     if isinstance(value, dict):
         return {str(k): sanitize_value(v, key_hint=str(k)) for k, v in value.items()}
     if isinstance(value, list):
@@ -83,7 +96,7 @@ def sanitize_value(value: Any, *, key_hint: str | None = None) -> Any:
     # 3) 基础标量原样保留；其他自定义对象转为脱敏后的 repr，防止 JSON 序列化异常或隐式泄漏 URL
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return sanitize_url(repr(value))
+    return sanitize_text(repr(value))
 
 
 __all__ = [

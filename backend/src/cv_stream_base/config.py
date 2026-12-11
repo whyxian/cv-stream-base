@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import socket
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -12,10 +13,10 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 class BizLogConfig(BaseModel):
     enabled: bool = True
-    retention_days: int = 15
+    retention_days: int = Field(default=15, ge=1)
     heartbeat_interval_sec: float = 30.0
     dedup_window_sec: float = 10.0
-    memory_buffer_size: int = 200
+    memory_buffer_size: int = Field(default=200, ge=1)
     write_jsonl: bool = True
     write_sqlite: bool = True
 
@@ -27,7 +28,7 @@ class StorageConfig(BaseModel):
 class DevLogConfig(BaseModel):
     enabled: bool = True
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    retention_days: int = 30
+    retention_days: int = Field(default=30, ge=1)
     max_file_mb: int = 50
     compress_rotated: bool = True
     enable_app_log: bool = True
@@ -38,8 +39,8 @@ class DevLogConfig(BaseModel):
 
 class AiLogConfig(BaseModel):
     enabled: bool = True
-    retention_days: int = 7
-    breadcrumb_limit: int = 20
+    retention_days: int = Field(default=7, ge=1)
+    breadcrumb_limit: int = Field(default=20, ge=1)
     enable_incidents: bool = True
     incident_min_level: Literal["WARNING", "ERROR", "CRITICAL"] = "ERROR"
     incident_cooldown_sec: float = 30.0
@@ -104,16 +105,27 @@ class InferenceServiceConfig(BaseModel):
 
 
 def _reject_link_local_host(hostname: str | None) -> None:
-    """拒绝云元数据链路本地地址（169.254.0.0/16 与 fe80::/10），保留内网与回环地址。"""
+    """拒绝云元数据链路本地地址（含非规范 IPv4 编码、IPv4 映射 IPv6 与 6to4），保留内网与回环地址。"""
     if not hostname:
         raise ValueError("URL must include a valid host")
     host = hostname.strip("[]").split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return
-    if ip.is_link_local or (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped and ip.ipv4_mapped.is_link_local):
+        # 兼容十进制整数、八进制或十六进制等非规范 IPv4 写法（如 2852039166 / 0xa9fea9fe / 0251.0376.0251.0376）
+        try:
+            packed = socket.inet_aton(host)
+        except OSError:
+            return
+        ip = ipaddress.IPv4Address(packed)
+
+    if ip.is_link_local:
         raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None and ip.ipv4_mapped.is_link_local:
+            raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
+        if ip.sixtofour is not None and ip.sixtofour.is_link_local:
+            raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
 
 
 def validate_rtsp_url(value: str) -> str:
@@ -167,7 +179,7 @@ class StreamItemConfig(BaseModel):
 
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = Field(default=8000, ge=1, le=65535)
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
     api_token: str = ""
 

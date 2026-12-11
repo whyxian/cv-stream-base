@@ -58,7 +58,7 @@ class MultiCamCoAlertRule:
         trigger_stream_id: str,
         stream_ids: list[str],
     ) -> list[AlgoAlert]:
-        if len(stream_ids) < 2:
+        if len(set(stream_ids)) < 2:
             return []
 
         # 1) 检查所有参与摄像头是否均已有推理快照，缺失任一路则暂不触发

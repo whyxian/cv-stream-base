@@ -75,11 +75,14 @@ class HttpInferenceClient:
             self._consecutive_failures += 1
             self._cb_half_open_probing = False
             if self._consecutive_failures >= self._cb_threshold:
-                exponent = self._consecutive_failures - self._cb_threshold
+                exponent = min(max(0, self._consecutive_failures - self._cb_threshold), 20)
                 cooldown = min(self._cb_max_cooldown, self._cb_base_cooldown * (2.0**exponent))
                 self._cb_open_until = time.monotonic() + cooldown
 
     def process(self, packet: FramePacket) -> AlgoResult:
+        # 0) 熔断开启时直接快速失败，避免无意义的 JPEG 编码 CPU 开销
+        self._check_circuit_breaker()
+
         # 1) 将 BGR 帧在内存中编码为 JPEG，平衡内网带宽占用与编解码 CPU 开销
         ok, encoded = cv2.imencode(
             ".jpg",
@@ -88,8 +91,6 @@ class HttpInferenceClient:
         )
         if not ok:
             raise RuntimeError("Failed to encode frame to JPEG")
-
-        self._check_circuit_breaker()
 
         try:
             # 2) 以流式 multipart/form-data 请求推理服务，边读边校验上限以防止大响应体 OOM

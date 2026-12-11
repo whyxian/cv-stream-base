@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,7 @@ DEFAULT_LOCALE: str = "zh-CN"
 _LOCALE_DIR = Path(__file__).resolve().parent / "locales"
 _LOCALE_LOCK = threading.RLock()
 _default_locale: str = DEFAULT_LOCALE
-
-
-class _SafeFormatDict(dict[str, Any]):
-    """安全格式化字典：调用方漏传占位符参数时保留原始 `{key}` 而不抛 KeyError。"""
-
-    def __missing__(self, key: str) -> str:
-        return "{" + key + "}"
+_SIMPLE_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 def _load_catalogs() -> dict[str, dict[str, str]]:
@@ -104,19 +99,23 @@ def t(key: str, *, locale: str | None = None, **params: Any) -> str:
     """
     后端核心翻译函数。
     查表优先级：指定 locale -> 全局默认 locale -> zh-CN -> 原始 key；
-    插值使用安全命名占位符 `{param}`，缺参或类型异常时永不抛出，防止日志线程崩溃。
+    仅对词库中存在的受信任模板执行安全 `{param}` 替换（禁止属性/索引遍历及宽度 DoS），未命中 key 原样返回。
     """
     active_locale = normalize_locale(locale) if locale else get_default_locale()
     template = (
         CATALOGS.get(active_locale, {}).get(key)
         or CATALOGS.get(get_default_locale(), {}).get(key)
         or CATALOGS.get(DEFAULT_LOCALE, {}).get(key)
-        or key
     )
+    if template is None:
+        return key
     if not params:
         return template
     try:
-        return template.format_map(_SafeFormatDict(params))
+        return _SIMPLE_PLACEHOLDER_RE.sub(
+            lambda m: str(params[m.group(1)]) if m.group(1) in params else m.group(0),
+            template,
+        )
     except Exception:
         return template
 

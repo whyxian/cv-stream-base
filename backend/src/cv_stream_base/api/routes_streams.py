@@ -51,7 +51,7 @@ class InferenceServicesUpdateRequest(BaseModel):
 
 
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
-@router.get("/meta")
+@router.get("/meta", dependencies=[Depends(verify_api_token)])
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
@@ -84,15 +84,15 @@ def update_inference_services(
 
         previous_services = db.list_inference_services()
         try:
-            db.replace_inference_services(validated)
             configured = registry.configure(validated, locale=locale)
-            if configured != validated:
-                db.replace_inference_services(configured)
-        except Exception as exc:
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        try:
+            db.replace_inference_services(configured)
+        except Exception:
             with contextlib.suppress(Exception):
-                db.replace_inference_services(previous_services)
-            if isinstance(exc, (ValueError, KeyError)):
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                registry.configure(previous_services, locale=locale)
             raise
 
     log_hub.get_logger("inference_registry").biz_info(
@@ -184,6 +184,15 @@ def export_streams(
     sanitize_password: bool = Query(default=True, description="Mask RTSP credentials in exported URLs"),
 ) -> dict[str, Any]:
     """导出全部摄像头全量配置（JSON，默认对 RTSP 密码脱敏）。"""
+    if not sanitize_password:
+        log_hub = getattr(request.app.state, "log_hub", None)
+        if log_hub is not None:
+            client_ip = request.client.host if request.client else "unknown"
+            log_hub.get_logger("api_server").biz_warning(
+                "Stream export requested with unmasked RTSP credentials",
+                context={"client_ip": client_ip, "sanitize_password": False},
+                deduplicate=False,
+            )
     manager = request.app.state.pipeline_manager
     return {"items": manager.export_streams(sanitize_password=sanitize_password)}
 

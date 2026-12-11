@@ -59,6 +59,7 @@ class RtspStream:
 
         # 运行态与单槽最新帧缓冲
         self._stop_event = threading.Event()
+        self._run_generation: int = 0
         self._lifecycle_lock = threading.Lock()
         self._config_lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -148,11 +149,15 @@ class RtspStream:
         with self._lifecycle_lock:
             if self._thread is not None and self._thread.is_alive():
                 return self
-            self._stop_event.clear()
+            self._run_generation += 1
+            run_gen = self._run_generation
+            stop_event = threading.Event()
+            self._stop_event = stop_event
             with self._metrics_lock:
                 self._metrics.state = StreamState.CONNECTING
             thread = threading.Thread(
                 target=self._run_loop,
+                args=(run_gen, stop_event),
                 name=f"rtsp-ingest-{self.stream_id}",
                 daemon=True,
             )
@@ -162,16 +167,16 @@ class RtspStream:
 
     def stop(self, timeout: float = 5.0) -> None:
         with self._lifecycle_lock:
-            # 1) 置位停止事件并立即唤醒所有阻塞在 get_latest_frame() 上的消费线程
+            # 1) 递增代次并置位当前 run 的停止事件，立即唤醒阻塞在 get_latest_frame() 上的消费线程
+            self._run_generation += 1
             self._stop_event.set()
             with self._slot_cond:
                 self._slot_cond.notify_all()
-            # 2) 等待后台拉流线程安全退出并刷新状态；若超时仍有残留线程，保留引用以防后续重复 start
+            # 2) 清空线程引用以防 join 超时后卡死后续 start()，等待后台拉流线程退出并锁定 STOPPED 状态
             thread = self._thread
+            self._thread = None
             if thread is not None and thread.is_alive():
                 thread.join(timeout=timeout)
-            if thread is not None and not thread.is_alive():
-                self._thread = None
             with self._metrics_lock:
                 self._metrics.state = StreamState.STOPPED
         if self._log:
@@ -191,12 +196,14 @@ class RtspStream:
         *,
         timeout: float | None = 1.0,
         only_new: bool = True,
+        last_frame_id: int | None = None,
     ) -> FramePacket | None:
         """
         获取当前最新一帧（FramePacket）。
 
         当 `only_new=True` 时，最多等待 `timeout` 秒以获取比上次更新的新帧，
-        避免算法端对同一帧画面重复推理。
+        避免算法端对同一帧画面重复推理。多消费端并发取帧时可传入各自维护的
+        `last_frame_id` 游标，互不干扰。
         """
         with self._slot_cond:
             # 1) 非严格新帧模式：直接返回当前单槽快照
@@ -205,8 +212,9 @@ class RtspStream:
 
             # 2) 严格新帧模式：在条件变量上等待更高 frame_id 的新帧或停止信号，避免重复推理
             def _has_new() -> bool:
+                cursor = self._last_consumed_id if last_frame_id is None else last_frame_id
                 return (
-                    self._latest_packet is not None and self._latest_packet.frame_id > self._last_consumed_id
+                    self._latest_packet is not None and self._latest_packet.frame_id > cursor
                 ) or self._stop_event.is_set()
 
             if not _has_new():
@@ -218,10 +226,11 @@ class RtspStream:
             # 3) 二次校验帧号并推进消费游标，防止超时唤醒或停止信号导致返回旧帧
             if self._latest_packet is None:
                 return None
-            if self._latest_packet.frame_id <= self._last_consumed_id:
+            cursor = self._last_consumed_id if last_frame_id is None else last_frame_id
+            if self._latest_packet.frame_id <= cursor:
                 return None
 
-            self._last_consumed_id = self._latest_packet.frame_id
+            self._last_consumed_id = max(self._last_consumed_id, self._latest_packet.frame_id)
             return self._latest_packet
 
     def get_config_summary(self) -> dict[str, Any]:
@@ -247,11 +256,19 @@ class RtspStream:
 
     # ---- 后台拉流与解码主循环 ----
 
-    def _build_av_options(self) -> dict[str, str]:
+    def _build_av_options(
+        self,
+        *,
+        read_timeout_sec: float | None = None,
+        transport: Literal["tcp", "udp"] | None = None,
+    ) -> dict[str, str]:
         """构造低延迟、带读超时的 FFmpeg/PyAV 拆包参数，防止半开连接永久卡死。"""
-        with self._config_lock:
-            read_timeout_sec = self._read_timeout_sec
-            transport = self._transport
+        if read_timeout_sec is None or transport is None:
+            with self._config_lock:
+                if read_timeout_sec is None:
+                    read_timeout_sec = self._read_timeout_sec
+                if transport is None:
+                    transport = self._transport
         timeout_us = str(int(read_timeout_sec * 1_000_000))
         options: dict[str, str] = {
             "fflags": "nobuffer",
@@ -260,40 +277,74 @@ class RtspStream:
         }
         if self.rtsp_url.lower().startswith(("rtsp://", "rtsps://")):
             options["rtsp_transport"] = transport
-            options["stimeout"] = timeout_us
+            options["timeout"] = timeout_us
             options["max_delay"] = "500000"
         return options
 
-    def _run_loop(self) -> None:
+    def _set_state_if_active(
+        self,
+        run_gen: int,
+        stop_event: threading.Event,
+        state: StreamState,
+        *,
+        clear_error: bool = False,
+    ) -> bool:
+        """仅当当前运行代次仍有效且未收到停止信号时更新流状态，防止僵尸线程覆盖 STOPPED。"""
+        with self._metrics_lock:
+            if stop_event.is_set() or run_gen != self._run_generation:
+                return False
+            self._metrics.state = state
+            if clear_error:
+                self._metrics.last_error = None
+            return True
+
+    def _run_loop(
+        self,
+        run_gen: int | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> None:
+        if run_gen is None:
+            run_gen = self._run_generation
+        if stop_event is None:
+            stop_event = self._stop_event
         attempt = 0
         had_connected_once = False
 
         # 1) 外层重连循环：维护 CONNECTING / RECONNECTING 状态并按指数退避恢复断连
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             with self._config_lock:
                 read_timeout_sec = self._read_timeout_sec
                 transport = self._transport
-            with self._metrics_lock:
-                self._metrics.state = StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING
+            av_options = self._build_av_options(
+                read_timeout_sec=read_timeout_sec,
+                transport=transport,
+            )
+            if not self._set_state_if_active(
+                run_gen,
+                stop_event,
+                StreamState.RECONNECTING if attempt > 0 else StreamState.CONNECTING,
+            ):
+                break
             if self._log:
                 self._log.breadcrumb("connecting", attempt=attempt, url=sanitize_url(self.rtsp_url))
 
             container = None
             try:
-                # 2) 打开 PyAV 容器、定位视频轨并启用多线程解码，连接成功后重置重试计数
+                # 2) 打开 PyAV 容器、定位视频轨并启用切片级低延迟解码，连接成功后重置重试计数
                 container = av.open(
                     self.rtsp_url,
-                    options=self._build_av_options(),
+                    options=av_options,
                     timeout=(read_timeout_sec, read_timeout_sec),
                 )
+                if stop_event.is_set():
+                    break
                 video_stream = container.streams.video[0] if container.streams.video else None
                 if video_stream is None:
                     raise RuntimeError("No video stream found in container")
 
-                video_stream.thread_type = "AUTO"
-                with self._metrics_lock:
-                    self._metrics.state = StreamState.RUNNING
-                    self._metrics.last_error = None
+                video_stream.thread_type = "SLICE"
+                if not self._set_state_if_active(run_gen, stop_event, StreamState.RUNNING, clear_error=True):
+                    break
 
                 if self._log:
                     self._log.breadcrumb("connected", attempt=attempt)
@@ -329,7 +380,7 @@ class RtspStream:
 
                 # 3) 内层全速解码循环：持续排空解码器缓冲防延迟积压，每秒更新一次滑动窗口 FPS
                 for av_packet in container.demux(video_stream):
-                    if self._stop_event.is_set():
+                    if stop_event.is_set():
                         break
                     try:
                         frames = av_packet.decode()
@@ -347,7 +398,7 @@ class RtspStream:
                         continue
 
                     for frame in frames:
-                        if self._stop_event.is_set():
+                        if stop_event.is_set():
                             break
 
                         now_mono = time.monotonic()
@@ -407,25 +458,27 @@ class RtspStream:
                             capture_ts=now_wall,
                             src_fps=src_fps,
                             original_size=(orig_w, orig_h),
+                            extra={"capture_mono_ts": now_mono},
                         )
                         self._publish_slot(packet)
 
-                if self._stop_event.is_set():
+                if stop_event.is_set():
                     break
 
                 # 视频流意外到达结尾（EOF），主动抛错进入下方重连流程
                 raise EOFError("Stream ended unexpectedly (EOF)")
 
             except Exception as exc:
-                if self._stop_event.is_set():
+                if stop_event.is_set():
                     break
 
                 # 6) 异常归类与指数退避重连：超出最大重试次数进入 ERROR 态，否则可中断等待
                 attempt += 1
                 sanitized_err = sanitize_url(f"{type(exc).__name__}: {exc}")
                 with self._metrics_lock:
-                    self._metrics.reconnect_count += 1
-                    self._metrics.last_error = sanitized_err
+                    if not stop_event.is_set() and run_gen == self._run_generation:
+                        self._metrics.reconnect_count += 1
+                        self._metrics.last_error = sanitized_err
                 err_code = self._classify_error(exc)
 
                 with self._config_lock:
@@ -435,8 +488,7 @@ class RtspStream:
                     backoff = self._retry_backoff
 
                 if max_retries >= 0 and attempt > max_retries:
-                    with self._metrics_lock:
-                        self._metrics.state = StreamState.ERROR
+                    self._set_state_if_active(run_gen, stop_event, StreamState.ERROR)
                     if self._log:
                         self._log.breadcrumb("retry_exhausted", attempts=attempt - 1)
                         self._log.biz_error(
@@ -454,8 +506,7 @@ class RtspStream:
                     delay = min(max_delay, base_delay * (backoff**exp))
                 except OverflowError:
                     delay = max_delay
-                with self._metrics_lock:
-                    self._metrics.state = StreamState.RECONNECTING
+                self._set_state_if_active(run_gen, stop_event, StreamState.RECONNECTING)
                 if self._log:
                     self._log.breadcrumb(
                         "reconnect_scheduled",
@@ -476,7 +527,7 @@ class RtspStream:
                         exc=exc,
                     )
 
-                self._stop_event.wait(delay)
+                stop_event.wait(delay)
             finally:
                 # 7) 无论正常退出还是异常中断，都确保关闭底层容器释放网络连接与解码器内存
                 if container is not None:

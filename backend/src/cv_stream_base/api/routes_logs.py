@@ -5,6 +5,7 @@ import contextlib
 import json
 import re
 import threading
+import weakref
 from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -12,14 +13,15 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from cv_stream_base.api.deps import verify_api_token
+from cv_stream_base.api.deps import verify_api_token, verify_api_token_sse
 from cv_stream_base.core.logging import LogHub
 
 if TYPE_CHECKING:
+    from cv_stream_base.core.logging.models import BizLogEntry
     from cv_stream_base.core.storage import AppDatabase
     from cv_stream_base.rules.state_machine import RuleStateEvent, RuleStateHub
 
-router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"], dependencies=[Depends(verify_api_token)])
+router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
 
 _MAX_SSE_SUBSCRIBERS = 64
 _sse_lock = threading.Lock()
@@ -27,7 +29,13 @@ _active_sse_subscribers = 0
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-@router.get("/stream")
+def _dump_without_voice(entry: BizLogEntry) -> dict[str, Any]:
+    """历史/查询接口统一剥离 voice 播报载荷，确保仅实时 SSE 触发语音播报。"""
+    cleaned = entry.model_copy(update={"voice": None}) if entry.voice else entry
+    return cleaned.model_dump()
+
+
+@router.get("/stream", dependencies=[Depends(verify_api_token_sse)])
 async def stream_biz_logs(
     request: Request,
     stream_id: str | None = Query(default=None, description="Optional stream_id filter"),
@@ -47,15 +55,32 @@ async def stream_biz_logs(
     log_hub: LogHub = request.app.state.log_hub
     rule_state_hub: RuleStateHub | None = getattr(request.app.state, "rule_state_hub", None)
     loop = asyncio.get_running_loop()
+    sub_queue: asyncio.Queue[Any] | None = None
+    state_queue: asyncio.Queue[RuleStateEvent] | None = None
     try:
         sub_queue = log_hub.subscribe_biz_logs(loop)
-        state_queue: asyncio.Queue[RuleStateEvent] | None = (
-            rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
-        )
+        state_queue = rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
     except Exception:
+        if sub_queue is not None:
+            log_hub.unsubscribe_biz_logs(sub_queue)
         with _sse_lock:
             _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
         raise
+
+    cleaned_up = False
+
+    def _cleanup_subscription() -> None:
+        nonlocal cleaned_up
+        global _active_sse_subscribers
+        if cleaned_up:
+            return
+        cleaned_up = True
+        if sub_queue is not None:
+            log_hub.unsubscribe_biz_logs(sub_queue)
+        if rule_state_hub is not None and state_queue is not None:
+            rule_state_hub.unsubscribe(state_queue)
+        with _sse_lock:
+            _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         log_task: asyncio.Task[Any] | None = None
@@ -118,21 +143,16 @@ async def stream_biz_logs(
                         )
                         yield f"event: rule_state_snapshot\ndata: {json.dumps(items, ensure_ascii=False)}\n\n"
         finally:
-            global _active_sse_subscribers
             # 4) 连接断开或异常退出时取消并等待挂起任务、退订并释放并发配额，防止泄漏
             for task in (log_task, state_task):
                 if task is not None and not task.done():
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
-            log_hub.unsubscribe_biz_logs(sub_queue)
-            if rule_state_hub is not None and state_queue is not None:
-                rule_state_hub.unsubscribe(state_queue)
-            with _sse_lock:
-                _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
+            _cleanup_subscription()
 
     # 关闭 Nginx/代理层响应缓冲（X-Accel-Buffering: no），确保每条日志实时送达浏览器
-    return StreamingResponse(
+    response = StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
         headers={
@@ -141,9 +161,11 @@ async def stream_biz_logs(
             "X-Accel-Buffering": "no",
         },
     )
+    weakref.finalize(response, _cleanup_subscription)
+    return response
 
 
-@router.get("/recent")
+@router.get("/recent", dependencies=[Depends(verify_api_token)])
 def get_recent_biz_logs(
     request: Request,
     stream_id: str | None = Query(default=None),
@@ -151,16 +173,16 @@ def get_recent_biz_logs(
 ) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
     entries = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=limit)
-    return {"items": [e.model_dump() for e in entries]}
+    return {"items": [_dump_without_voice(e) for e in entries]}
 
 
-@router.get("/dates")
+@router.get("/dates", dependencies=[Depends(verify_api_token)])
 def list_biz_log_dates(request: Request) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
     return {"dates": log_hub.list_biz_log_dates()}
 
 
-@router.get("/history")
+@router.get("/history", dependencies=[Depends(verify_api_token)])
 def query_biz_log_history(
     request: Request,
     date: str = Query(..., description="Query date in YYYY-MM-DD format"),
@@ -180,10 +202,10 @@ def query_biz_log_history(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"date": date, "items": [e.model_dump() for e in entries]}
+    return {"date": date, "items": [_dump_without_voice(e) for e in entries]}
 
 
-@router.get("/events")
+@router.get("/events", dependencies=[Depends(verify_api_token)])
 def list_biz_events(
     request: Request,
     stream_id: str | None = Query(default=None),
@@ -202,7 +224,7 @@ def list_biz_events(
     return {"items": items}
 
 
-@router.get("/search")
+@router.get("/search", dependencies=[Depends(verify_api_token)])
 def search_biz_logs(
     request: Request,
     start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Start date (YYYY-MM-DD)"),
@@ -224,10 +246,10 @@ def search_biz_logs(
         keyword=keyword,
         limit=limit,
     )
-    return {"items": [e.model_dump() for e in entries]}
+    return {"items": [_dump_without_voice(e) for e in entries]}
 
 
-@router.get("/download")
+@router.get("/download", dependencies=[Depends(verify_api_token)])
 def download_biz_log_file(
     request: Request,
     date: str = Query(..., description="Download date in YYYY-MM-DD format"),

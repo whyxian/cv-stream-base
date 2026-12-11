@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -72,11 +73,13 @@ _MASKED_VALUE = "***"
 
 
 def _is_sensitive_header(name: str) -> bool:
-    """判断请求头名称是否包含敏感凭据（Authorization / X-API-Key / *token* / *secret* / *key*）。"""
+    """判断请求头名称是否包含敏感凭据（含 Authorization / Cookie / Token / Secret / Key / Password 等）。"""
     lower = name.strip().lower()
-    if lower in {"authorization", "x-api-key"}:
+    if lower in {"authorization", "proxy-authorization", "x-api-key"}:
         return True
-    return any(marker in lower for marker in ("token", "secret", "key"))
+    return any(
+        marker in lower for marker in ("token", "secret", "key", "cookie", "password", "passwd", "auth", "session")
+    )
 
 
 def _mask_service_dump(dumped: dict[str, Any]) -> dict[str, Any]:
@@ -95,18 +98,20 @@ def _restore_masked_headers(
     cfg: InferenceServiceConfig,
     old_entry: _ManagedService | None,
 ) -> InferenceServiceConfig:
-    """当更新请求中的敏感请求头仍为掩码 '***' 时，保留既有运行态中的真实密钥值。"""
+    """当更新请求中的敏感请求头仍为掩码 '***' 时，按大小写不敏感匹配保留既有运行态中的真实密钥值。"""
     if old_entry is None:
         return cfg
     new_headers = cfg.params.get("headers")
     old_headers = old_entry.config.params.get("headers")
     if not isinstance(new_headers, dict) or not isinstance(old_headers, dict):
         return cfg
+    old_headers_ci = {str(k).strip().lower(): v for k, v in old_headers.items()}
     restored = dict(new_headers)
     changed = False
     for key, val in new_headers.items():
-        if _is_sensitive_header(str(key)) and val == _MASKED_VALUE and key in old_headers:
-            restored[key] = old_headers[key]
+        lower_key = str(key).strip().lower()
+        if _is_sensitive_header(str(key)) and val == _MASKED_VALUE and lower_key in old_headers_ci:
+            restored[key] = old_headers_ci[lower_key]
             changed = True
     if not changed:
         return cfg
@@ -205,6 +210,18 @@ class InferenceServiceRegistry:
             normalized.append(cfg.model_copy(update={"params": validated_params}))
         return normalized
 
+    def preview_configure(
+        self,
+        configs: list[InferenceServiceConfig],
+        *,
+        locale: str | None = None,
+    ) -> list[InferenceServiceConfig]:
+        """校验配置并还原掩码 '***' 请求头，不修改当前运行态（供持久化前预览与防掩码落库使用）。"""
+        normalized = self.validate_configs(configs, locale=locale)
+        with self._lock:
+            current_map = dict(self._services)
+        return [_restore_masked_headers(raw_cfg, current_map.get(raw_cfg.service_id)) for raw_cfg in normalized]
+
     def configure(
         self,
         configs: list[InferenceServiceConfig],
@@ -221,6 +238,7 @@ class InferenceServiceRegistry:
             retired_entries: list[_ManagedService] = []
             newly_created: list[InferenceClient] = []
             resolved_configs: list[InferenceServiceConfig] = []
+            reused_config_updates: list[tuple[_ManagedService, InferenceServiceConfig]] = []
 
             try:
                 # 1) 增量比对：保留掩码请求头后，driver/enabled/params 均未变化时直接复用既有连接池
@@ -234,8 +252,8 @@ class InferenceServiceRegistry:
                         and old_entry.config.enabled == cfg.enabled
                         and old_entry.config.params == cfg.params
                     ):
-                        with self._lock:
-                            old_entry.config = cfg
+                        # 延后到所有新驱动实例化成功后再提交配置更新，避免部分失败时污染运行态
+                        reused_config_updates.append((old_entry, cfg))
                         next_map[cfg.service_id] = old_entry
                         continue
 
@@ -265,6 +283,8 @@ class InferenceServiceRegistry:
                     retired_entries.append(old_entry)
 
             with self._lock:
+                for entry, updated_cfg in reused_config_updates:
+                    entry.config = updated_cfg
                 self._services = next_map
 
             # 3) 退役被替换或删除的旧服务（in_flight == 0 时立即关闭，否则由最后退出推理的线程关闭）
@@ -284,38 +304,61 @@ class InferenceServiceRegistry:
             return entry.output_mode if entry else None
 
     def get_client(self, service_id: str) -> InferenceClient | None:
-        client, _ = self.get_runtime(service_id)
-        return client
+        """已弃用：请改用 `acquire_runtime()` 上下文管理器以获得在途引用计数保护。"""
+        warnings.warn(
+            "InferenceServiceRegistry.get_client() is deprecated; use acquire_runtime() instead",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        with self._lock:
+            entry = self._services.get(service_id)
+            if entry is None or not entry.config.enabled:
+                return None
+            return entry.client
 
     @contextlib.contextmanager
     def acquire_runtime(self, service_id: str) -> Iterator[tuple[InferenceClient | None, dict[str, DisplaySpec]]]:
         """原子获取共享推理客户端并维护在途引用计数，保障热重载期间正在推理的请求不被提前关闭。"""
+        acquired_entry: _ManagedService | None = None
+        client: InferenceClient | None = None
+        display_map: dict[str, DisplaySpec] = {}
+
         with self._lock:
             entry = self._services.get(service_id)
-            if entry is None or not entry.config.enabled or entry.client is None:
-                yield None, {}
-                return
-            with entry.lock:
-                if entry.retired:
-                    yield None, {}
-                    return
-                entry.in_flight += 1
+            if entry is not None and entry.config.enabled and entry.client is not None:
+                with entry.lock:
+                    if not entry.retired:
+                        entry.in_flight += 1
+                        acquired_entry = entry
+                        client = entry.client
+                        display_map = entry.display_map
 
         try:
-            yield entry.client, entry.display_map
+            yield client, display_map
         finally:
-            client_to_close: InferenceClient | None = None
-            with entry.lock:
-                entry.in_flight = max(0, entry.in_flight - 1)
-                if entry.retired and entry.in_flight == 0 and not entry.closed and entry.client is not None:
-                    entry.closed = True
-                    client_to_close = entry.client
-            if client_to_close is not None:
-                with contextlib.suppress(Exception):
-                    client_to_close.close()
+            if acquired_entry is not None:
+                client_to_close: InferenceClient | None = None
+                with acquired_entry.lock:
+                    acquired_entry.in_flight = max(0, acquired_entry.in_flight - 1)
+                    if (
+                        acquired_entry.retired
+                        and acquired_entry.in_flight == 0
+                        and not acquired_entry.closed
+                        and acquired_entry.client is not None
+                    ):
+                        acquired_entry.closed = True
+                        client_to_close = acquired_entry.client
+                if client_to_close is not None:
+                    with contextlib.suppress(Exception):
+                        client_to_close.close()
 
     def get_runtime(self, service_id: str) -> tuple[InferenceClient | None, dict[str, DisplaySpec]]:
-        """原子获取当前服务对应的共享推理客户端与驱动级展示映射字典。"""
+        """已弃用：请改用 `acquire_runtime()` 上下文管理器以获得在途引用计数保护。"""
+        warnings.warn(
+            "InferenceServiceRegistry.get_runtime() is deprecated; use acquire_runtime() instead",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         with self._lock:
             entry = self._services.get(service_id)
             if entry is None or not entry.config.enabled:
