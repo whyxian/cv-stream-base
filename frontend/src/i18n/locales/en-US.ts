@@ -64,6 +64,10 @@ export const enUS = {
   "ui.inspector.no_bound_cameras": "No cameras currently bound. Safe to modify or delete.",
   "ui.inspector.compatible_rules": "Compatible Single Rules ({mode})",
   "ui.inspector.camera_preview": "Live Preview & Pipeline Telemetry",
+  "ui.inspector.draft_pending_banner":
+    "Unsaved draft changes: preview reflects current LIVE pipeline and updates after Save",
+  "ui.inspector.fsm_draft_preview": "State Machine Preview",
+  "ui.inspector.fsm_pending_badge": "PENDING SAVE",
   "ui.inspector.preview_unsaved":
     "Save and start this stream to connect the live WebRTC preview here.",
   "ui.inspector.pipeline_metrics": "Pipeline Telemetry",

@@ -126,6 +126,7 @@ export function StreamConfigWorkspace({
   // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
   const [newDraftIds, setNewDraftIds] = useState<string[]>([]);
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
+  const [savedConfigsById, setSavedConfigsById] = useState<Record<string, StreamItemConfig>>({});
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
   const draftsRef = useRef<Record<string, StreamItemConfig>>({});
   draftsRef.current = draftsById;
@@ -182,6 +183,7 @@ export function StreamConfigWorkspace({
       setProbeResult(null);
       setNewDraftIds([]);
       setDraftsById({});
+      setSavedConfigsById({});
       setDirtyIds({});
       draftsRef.current = {};
     }
@@ -240,6 +242,7 @@ export function StreamConfigWorkspace({
       try {
         const cfg = await fetchStreamConfig(apiBaseUrl, selectedId);
         if (reqSeqRef.current !== seq) return;
+        setSavedConfigsById((prev) => ({ ...prev, [selectedId]: cfg }));
         setDraftsById((prev) => (prev[selectedId] ? prev : { ...prev, [selectedId]: cfg }));
       } catch (err) {
         if (reqSeqRef.current !== seq) return;
@@ -322,6 +325,7 @@ export function StreamConfigWorkspace({
         if (!itemDraft) continue;
         await updateStreamConfig(apiBaseUrl, sid, itemDraft);
         savedCount += 1;
+        setSavedConfigsById((prev) => ({ ...prev, [sid]: itemDraft }));
         setDirtyIds((prev) => {
           const next = { ...prev };
           delete next[sid];
@@ -337,6 +341,7 @@ export function StreamConfigWorkspace({
         createdCount += 1;
         lastCreatedName = itemDraft.name;
         setNewDraftIds((prev) => prev.filter((k) => k !== tempKey));
+        setSavedConfigsById((prev) => ({ ...prev, [itemDraft.stream_id]: itemDraft }));
         setDraftsById((prev) => {
           const next = { ...prev };
           delete next[tempKey];
@@ -348,6 +353,7 @@ export function StreamConfigWorkspace({
 
       if (savedCount === 0 && !isCreating && selectedId) {
         await updateStreamConfig(apiBaseUrl, draft.stream_id, draft);
+        setSavedConfigsById((prev) => ({ ...prev, [draft.stream_id]: draft }));
         savedCount = 1;
       }
 
@@ -405,6 +411,11 @@ export function StreamConfigWorkspace({
     try {
       await deleteStreamConfig(apiBaseUrl, targetId);
       setDraftsById((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      setSavedConfigsById((prev) => {
         const next = { ...prev };
         delete next[targetId];
         return next;
@@ -467,6 +478,7 @@ export function StreamConfigWorkspace({
       const res = await importStreamConfigs(apiBaseUrl, items, false);
       setNewDraftIds([]);
       setDraftsById({});
+      setSavedConfigsById({});
       setDirtyIds({});
       await refreshStreams();
       setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
@@ -654,7 +666,10 @@ export function StreamConfigWorkspace({
         <LiveInspector
           selectedId={selectedId}
           isCreating={isCreating}
+          isDirty={Boolean(dirtyIds[selectedId])}
           draft={draft}
+          savedConfig={isCreating ? null : (savedConfigsById[selectedId] ?? null)}
+          meta={meta}
           currentLiveSummary={currentLiveSummary}
           currentService={currentService}
           enabledRulesCount={enabledRulesCount}

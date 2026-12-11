@@ -61,6 +61,10 @@ export const zhCN = {
   "ui.inspector.no_bound_cameras": "暂无摄像头绑定此推理服务，可安全编辑或删除。",
   "ui.inspector.compatible_rules": "兼容单流规则（{mode} 模式）",
   "ui.inspector.camera_preview": "实时画面与管线态势",
+  "ui.inspector.draft_pending_banner":
+    "草稿已修改：右侧画面与进度条为线上运行态，点击底部保存后热生效",
+  "ui.inspector.fsm_draft_preview": "状态机拓扑预览",
+  "ui.inspector.fsm_pending_badge": "待保存生效",
   "ui.inspector.preview_unsaved": "保存并启动管线后，此处将自动接入实时 WebRTC 预览画面。",
   "ui.inspector.pipeline_metrics": "实时管线状态",
   "ui.inspector.metric_state": "运行状态",
