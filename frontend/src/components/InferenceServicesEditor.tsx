@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { fetchInferenceServices, saveInferenceServices } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { InferenceMeta, InferenceServiceConfig, RuleMeta } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DynamicParamsForm } from "./DynamicParamsForm";
 
 export interface InferenceServicesEditorProps {
@@ -38,6 +39,7 @@ export function InferenceServicesEditor({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
@@ -46,11 +48,13 @@ export function InferenceServicesEditor({
 
   // 1) 挂载时从后端加载当前 SQLite 持久化的全部推理服务实例
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setFeedback(null);
     void (async () => {
       try {
         const items = await fetchInferenceServices(apiBaseUrl);
+        if (cancelled) return;
         setServices(items);
         const targetIdx = initialServiceId
           ? items.findIndex((s) => s.service_id === initialServiceId)
@@ -58,14 +62,20 @@ export function InferenceServicesEditor({
         setSelectedIdx(Math.max(0, targetIdx));
         setDirty(false);
       } catch (err) {
+        if (cancelled) return;
         setFeedback({
           type: "err",
           text: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [apiBaseUrl, initialServiceId]);
 
   const currentService = services[selectedIdx] ?? null;
@@ -83,7 +93,11 @@ export function InferenceServicesEditor({
   };
 
   const handleAdd = () => {
-    const nextIdx = services.length + 1;
+    const existingIds = new Set(services.map((s) => s.service_id));
+    let nextIdx = services.length + 1;
+    while (existingIds.has(`svc_algo_${String(nextIdx).padStart(2, "0")}`)) {
+      nextIdx += 1;
+    }
     const defaultDriver =
       driverMetas.find((d) => d.name === "http_json")?.name ?? driverMetas[0]?.name ?? "http_json";
     const driverMeta = driverMetas.find((d) => d.name === defaultDriver);
@@ -103,15 +117,12 @@ export function InferenceServicesEditor({
 
   const handleRemove = () => {
     if (!currentService) return;
-    if (
-      !window.confirm(
-        t("ui.modal.confirm_delete_service", {
-          name: currentService.name || currentService.service_id,
-        }),
-      )
-    ) {
-      return;
-    }
+    setConfirmDeleteOpen(true);
+  };
+
+  const executeRemove = () => {
+    setConfirmDeleteOpen(false);
+    if (!currentService) return;
     const next = services.filter((_, i) => i !== selectedIdx);
     setServices(next);
     setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));
@@ -119,8 +130,21 @@ export function InferenceServicesEditor({
   };
 
   const handleSave = async () => {
-    setSaving(true);
     setFeedback(null);
+    const seenIds = new Set<string>();
+    for (const svc of services) {
+      const sid = svc.service_id.trim();
+      if (seenIds.has(sid)) {
+        setFeedback({
+          type: "err",
+          text: t("ui.modal.service_duplicate_id", { id: sid }),
+        });
+        return;
+      }
+      seenIds.add(sid);
+    }
+
+    setSaving(true);
     try {
       const saved = await saveInferenceServices(apiBaseUrl, services);
       setServices(saved);
@@ -228,10 +252,11 @@ export function InferenceServicesEditor({
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#aaaaaa]">
+                  <label htmlFor="svc-id-input" className="block font-medium text-[#aaaaaa]">
                     {t("ui.modal.service_id")}
                   </label>
                   <input
+                    id="svc-id-input"
                     value={currentService.service_id}
                     onChange={(e) =>
                       updateCurrent({ ...currentService, service_id: e.target.value.trim() })
@@ -240,10 +265,11 @@ export function InferenceServicesEditor({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#aaaaaa]">
+                  <label htmlFor="svc-name-input" className="block font-medium text-[#aaaaaa]">
                     {t("ui.modal.service_name")}
                   </label>
                   <input
+                    id="svc-name-input"
                     value={currentService.name}
                     onChange={(e) => updateCurrent({ ...currentService, name: e.target.value })}
                     className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
@@ -252,10 +278,11 @@ export function InferenceServicesEditor({
               </div>
 
               <div className="space-y-1">
-                <label className="block font-medium text-[#aaaaaa]">
+                <label htmlFor="svc-driver-select" className="block font-medium text-[#aaaaaa]">
                   {t("ui.modal.service_driver")}
                 </label>
                 <select
+                  id="svc-driver-select"
                   value={currentService.driver}
                   onChange={(e) => {
                     const nextDriver = e.target.value;
@@ -456,6 +483,17 @@ export function InferenceServicesEditor({
           )}
         </div>
       </aside>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen && currentService !== null}
+        title={t("ui.modal.delete")}
+        message={t("ui.modal.confirm_delete_service", {
+          name: currentService ? currentService.name || currentService.service_id : "",
+        })}
+        variant="danger"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={executeRemove}
+      />
     </div>
   );
 }

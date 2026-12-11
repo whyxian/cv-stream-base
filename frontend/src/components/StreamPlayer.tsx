@@ -1,11 +1,12 @@
 import clsx from "clsx";
 import { Camera, Maximize2, RefreshCw, RotateCcw, VideoOff, Volume2, VolumeX } from "lucide-react";
-import { type ReactNode, useMemo, useRef } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { type PlayerStatus, useWhepPlayer } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
 import { useVoiceStore } from "../stores/useVoiceStore";
 import type { RuleStateSnapshot } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Tooltip } from "./Tooltip";
 import { RuleStateCompactBar } from "./workflow/RuleStateCompactBar";
 
@@ -66,6 +67,7 @@ export function StreamPlayer({
     streamId ? s.mutedStreamIds.includes(streamId) : false,
   );
   const toggleStreamMuted = useVoiceStore((s) => s.toggleStreamMuted);
+  const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
 
   // 1) 从全局流列表中解析当前 streamId 对应的运行态元数据，供拉流地址、FPS/耗时展示与后端重启使用
   const stream = useMemo(
@@ -128,9 +130,11 @@ export function StreamPlayer({
 
           {showSelector ? (
             <select
+              aria-label={t("ui.player.select_stream_prompt")}
               value={streamId ?? ""}
               // 阻止冒泡，避免点击下拉框切换流时误触发外层 onFocus / onDoubleClick
               onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
               onChange={(e) => onSelectStream?.(e.target.value || null)}
               className="max-w-[180px] truncate rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-xs font-medium text-white outline-none focus:border-white"
             >
@@ -149,7 +153,11 @@ export function StreamPlayer({
         </div>
 
         {/* 工具栏按钮区同样阻止事件冒泡，避免误触发外层焦点切换或双击放大 */}
-        <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
           {stream && (
             <span className="plt-mono hidden border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa] sm:inline">
               {stream.out_fps.toFixed(1)} FPS · {stream.avg_algo_ms.toFixed(0)}ms
@@ -212,11 +220,7 @@ export function StreamPlayer({
               <button
                 type="button"
                 aria-label={t("ui.player.restart_pipeline")}
-                onClick={() => {
-                  if (window.confirm(t("ui.player.confirm_restart", { name: stream.name }))) {
-                    void restartBackendStream(stream.stream_id);
-                  }
-                }}
+                onClick={() => setConfirmRestartOpen(true)}
                 className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#d4a017]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -274,6 +278,20 @@ export function StreamPlayer({
         streamId={streamId}
         onExpand={onExpandRuleState ?? (onFocus ? () => onFocus() : undefined)}
       />
+
+      {stream && (
+        <ConfirmDialog
+          open={confirmRestartOpen}
+          title={t("ui.player.restart_pipeline")}
+          message={t("ui.player.confirm_restart", { name: stream.name })}
+          variant="danger"
+          onCancel={() => setConfirmRestartOpen(false)}
+          onConfirm={() => {
+            setConfirmRestartOpen(false);
+            void restartBackendStream(stream.stream_id);
+          }}
+        />
+      )}
     </div>
   );
 }

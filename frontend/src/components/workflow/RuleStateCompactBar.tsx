@@ -71,6 +71,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
     <div
       className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[#aaaaaa]/20 bg-[#141619] px-2 text-[11px]"
       onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {/* 多规则切换胶囊 */}

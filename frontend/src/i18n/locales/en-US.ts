@@ -1,6 +1,11 @@
 import type { MessageKey } from "./zh-CN";
 
 export const enUS = {
+  // --- ui.common: Common dialog & button actions ---
+  "ui.common.confirm": "Confirm",
+  "ui.common.cancel": "Cancel",
+  "ui.common.close": "Close",
+
   // --- ui.app: Top navigation bar & main console ---
   "ui.app.window_title": "CV Stream Base · Visual Stream Console",
   "ui.app.mode_control_room": "Control Room",
@@ -74,6 +79,7 @@ export const enUS = {
   "ui.inspector.metric_state": "State",
   "ui.inspector.metric_fps": "Live FPS",
   "ui.inspector.metric_resolution": "Resolution",
+  "ui.inspector.auto_keep": "Auto / Keep",
   "ui.inspector.metric_service": "Inference Service",
   "ui.inspector.metric_rules": "Enabled Rules",
   "ui.inspector.jump_service": "Open Service",
@@ -137,6 +143,7 @@ export const enUS = {
   "ui.logs.download_daily_log": "Export .log for IT",
   "ui.logs.loading_history": "Loading historical logs...",
   "ui.logs.empty_history": "No log records match the filter",
+  "ui.logs.download_failed": "Failed to download log file",
 
   // --- ui.modal: Camera, service & rule configuration workspaces ---
   "ui.modal.default_cam_name": "Station {index} Camera",
@@ -189,6 +196,7 @@ export const enUS = {
   "ui.modal.encoder_recommended": "(Recommended: {encoder})",
   "ui.modal.encoder_auto": "auto (Auto-detect best encoder)",
   "ui.modal.inference_label": "Bound Inference Service",
+  "ui.modal.missing_service_option": "Missing service: {id} (unregistered)",
   "ui.modal.inference_service_hint":
     "To add A1/A2 service nodes or edit endpoints, switch to 'Inference Services' in the left rail",
   "ui.modal.rules_section_title":
@@ -201,6 +209,7 @@ export const enUS = {
   "ui.modal.rules_incompatible":
     "Incompatible with current inference mode ({mode}): supports {supported} only — remove or switch inference client",
   "ui.modal.custom_params_json": "Custom Algorithm Parameters (JSON)",
+  "ui.params.json_hint": " (JSON)",
   "ui.modal.invalid_json": "Invalid JSON format — check brackets and quotes",
   "ui.modal.delete": "Delete",
   "ui.modal.confirm_delete_camera":
@@ -220,6 +229,9 @@ export const enUS = {
   "ui.modal.feedback_batch_saved": "Saved and hot-reloaded {count} camera configs",
   "ui.modal.feedback_deleted": "Deleted camera: {stream_id}",
   "ui.modal.feedback_imported": "Imported and hot-applied {count} camera configs",
+  "ui.modal.confirm_import_overwrite":
+    "You have {count} unsaved draft(s). Importing JSON may overwrite local edits. Continue?",
+  "ui.modal.batch_validation_error": 'Validation failed for camera "{name}": {reason}',
   "ui.modal.service_add": "Add Service",
   "ui.modal.service_empty": "No inference services yet — click 'Add Service' on the left",
   "ui.modal.service_default_name": "Inference Service {index}",
@@ -230,6 +242,7 @@ export const enUS = {
   "ui.modal.service_enable_title": "Enable Inference Service",
   "ui.modal.service_enable_desc": "Hot-swaps connection pool with zero stream restart",
   "ui.modal.service_save": "Save & Hot-Reload Services",
+  "ui.modal.service_duplicate_id": 'Duplicate service ID "{id}". Please resolve before saving.',
   "ui.modal.service_feedback_saved": "Saved and hot-reloaded {count} inference services",
   "ui.modal.multi_add": "Add Joint Rule",
   "ui.modal.multi_all_added":

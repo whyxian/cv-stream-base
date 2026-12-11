@@ -1,4 +1,5 @@
 export { BizLogPanel, type BizLogPanelProps } from "./BizLogPanel";
+export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { DynamicParamsForm, type DynamicParamsFormProps } from "./DynamicParamsForm";
 export {
   InferenceServicesEditor,

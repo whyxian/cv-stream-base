@@ -1,5 +1,6 @@
 import { useI18n } from "../../i18n";
 import type { StreamItemConfig, StreamsMeta } from "../../types";
+import { ClearableNumberInput } from "./ClearableNumberInput";
 
 export interface PipelineTabProps {
   mode: "reconnect" | "publish";
@@ -44,19 +45,23 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
 
         {draft.reconnect.max_retries >= 0 && (
           <div className="space-y-1">
-            <label className="block font-medium text-[var(--plt-silver)]">
+            <label
+              htmlFor="pipe-max-retries"
+              className="block font-medium text-[var(--plt-silver)]"
+            >
               {t("ui.modal.max_retries_label")}
             </label>
-            <input
-              type="number"
+            <ClearableNumberInput
+              id="pipe-max-retries"
               min={0}
               value={draft.reconnect.max_retries}
-              onChange={(e) =>
+              fallbackValue={0}
+              onChangeValue={(next) =>
                 onChange({
                   ...draft,
                   reconnect: {
                     ...draft.reconnect,
-                    max_retries: Math.max(0, Number(e.target.value) || 0),
+                    max_retries: next,
                   },
                 })
               }
@@ -67,20 +72,21 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
 
         <div className="grid grid-cols-3 gap-4">
           <div className="space-y-1">
-            <label className="block font-medium text-[var(--plt-silver)]">
+            <label htmlFor="pipe-base-delay" className="block font-medium text-[var(--plt-silver)]">
               {t("ui.modal.base_delay_label")}
             </label>
-            <input
-              type="number"
+            <ClearableNumberInput
+              id="pipe-base-delay"
               min={0.5}
               step={0.5}
               value={draft.reconnect.base_delay_sec}
-              onChange={(e) =>
+              fallbackValue={1}
+              onChangeValue={(next) =>
                 onChange({
                   ...draft,
                   reconnect: {
                     ...draft.reconnect,
-                    base_delay_sec: Number(e.target.value) || 1,
+                    base_delay_sec: next,
                   },
                 })
               }
@@ -88,19 +94,20 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             />
           </div>
           <div className="space-y-1">
-            <label className="block font-medium text-[var(--plt-silver)]">
+            <label htmlFor="pipe-max-delay" className="block font-medium text-[var(--plt-silver)]">
               {t("ui.modal.max_delay_label")}
             </label>
-            <input
-              type="number"
+            <ClearableNumberInput
+              id="pipe-max-delay"
               min={1}
               value={draft.reconnect.max_delay_sec}
-              onChange={(e) =>
+              fallbackValue={30}
+              onChangeValue={(next) =>
                 onChange({
                   ...draft,
                   reconnect: {
                     ...draft.reconnect,
-                    max_delay_sec: Number(e.target.value) || 30,
+                    max_delay_sec: next,
                   },
                 })
               }
@@ -108,20 +115,24 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             />
           </div>
           <div className="space-y-1">
-            <label className="block font-medium text-[var(--plt-silver)]">
+            <label
+              htmlFor="pipe-backoff-factor"
+              className="block font-medium text-[var(--plt-silver)]"
+            >
               {t("ui.modal.backoff_factor_label")}
             </label>
-            <input
-              type="number"
+            <ClearableNumberInput
+              id="pipe-backoff-factor"
               min={1}
               step={0.5}
               value={draft.reconnect.backoff_factor}
-              onChange={(e) =>
+              fallbackValue={2}
+              onChangeValue={(next) =>
                 onChange({
                   ...draft,
                   reconnect: {
                     ...draft.reconnect,
-                    backoff_factor: Number(e.target.value) || 2,
+                    backoff_factor: next,
                   },
                 })
               }
@@ -154,39 +165,48 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
 
       <div className="grid grid-cols-3 gap-4">
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="pipe-publish-fps" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.publish_fps_label")}
           </label>
-          <input
-            type="number"
+          <ClearableNumberInput
+            id="pipe-publish-fps"
             min={1}
             max={60}
             value={draft.publish_fps}
-            onChange={(e) => onChange({ ...draft, publish_fps: Number(e.target.value) || 12 })}
+            fallbackValue={12}
+            onChangeValue={(next) => onChange({ ...draft, publish_fps: next })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label
+            htmlFor="pipe-publish-width"
+            className="block font-medium text-[var(--plt-silver)]"
+          >
             {t("ui.modal.publish_width_label")}
           </label>
-          <input
-            type="number"
+          <ClearableNumberInput
+            id="pipe-publish-width"
             step={2}
             value={draft.publish_width}
-            onChange={(e) => onChange({ ...draft, publish_width: Number(e.target.value) || 1280 })}
+            fallbackValue={1280}
+            onChangeValue={(next) => onChange({ ...draft, publish_width: next })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label
+            htmlFor="pipe-publish-height"
+            className="block font-medium text-[var(--plt-silver)]"
+          >
             {t("ui.modal.publish_height_label")}
           </label>
-          <input
-            type="number"
+          <ClearableNumberInput
+            id="pipe-publish-height"
             step={2}
             value={draft.publish_height}
-            onChange={(e) => onChange({ ...draft, publish_height: Number(e.target.value) || 720 })}
+            fallbackValue={720}
+            onChangeValue={(next) => onChange({ ...draft, publish_height: next })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
         </div>
@@ -194,10 +214,14 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label
+            htmlFor="pipe-publish-bitrate"
+            className="block font-medium text-[var(--plt-silver)]"
+          >
             {t("ui.modal.publish_bitrate_label")}
           </label>
           <input
+            id="pipe-publish-bitrate"
             value={draft.publish_bitrate}
             onChange={(e) => onChange({ ...draft, publish_bitrate: e.target.value })}
             placeholder={t("ui.modal.publish_bitrate_placeholder")}
@@ -205,7 +229,7 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
           />
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="pipe-encoder" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.encoder_label")}
             {meta?.recommended_encoder && (
               <span className="plt-mono ml-2 font-normal text-[var(--plt-accent-bright)]">
@@ -216,6 +240,7 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             )}
           </label>
           <select
+            id="pipe-encoder"
             value={draft.publish_encoder}
             onChange={(e) => onChange({ ...draft, publish_encoder: e.target.value })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"

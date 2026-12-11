@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { CheckCircle2, Loader2, Radio, XCircle } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { RtspProbeResult, StreamItemConfig } from "../../types";
+import { ClearableNumberInput } from "./ClearableNumberInput";
 
 const RESOLUTION_PRESETS = [
   { label: "720p (1280×720)", w: 1280, h: 720 },
@@ -35,10 +36,11 @@ export function BasicTab({
     <>
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-stream-id" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.stream_id_label")}
           </label>
           <input
+            id="basic-stream-id"
             value={draft.stream_id}
             disabled={!isCreating}
             onChange={(e) => onChange({ ...draft, stream_id: e.target.value.trim() })}
@@ -47,10 +49,11 @@ export function BasicTab({
           />
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-camera-name" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.camera_name_label")}
           </label>
           <input
+            id="basic-camera-name"
             value={draft.name}
             onChange={(e) => onChange({ ...draft, name: e.target.value })}
             placeholder={t("ui.modal.camera_name_placeholder")}
@@ -60,11 +63,12 @@ export function BasicTab({
       </div>
 
       <div className="space-y-1">
-        <label className="block font-medium text-[var(--plt-silver)]">
+        <label htmlFor="basic-rtsp-url" className="block font-medium text-[var(--plt-silver)]">
           {t("ui.modal.rtsp_url_label")}
         </label>
         <div className="flex gap-2">
           <input
+            id="basic-rtsp-url"
             value={draft.rtsp_url}
             onChange={(e) => onChange({ ...draft, rtsp_url: e.target.value })}
             placeholder="rtsp://admin:password@192.168.1.10:554/stream1"
@@ -115,23 +119,25 @@ export function BasicTab({
 
       <div className="grid grid-cols-3 gap-4">
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-target-fps" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.target_fps_label")}
           </label>
-          <input
-            type="number"
+          <ClearableNumberInput
+            id="basic-target-fps"
             min={1}
             max={60}
             value={draft.target_fps}
-            onChange={(e) => onChange({ ...draft, target_fps: Number(e.target.value) || 12 })}
+            fallbackValue={12}
+            onChangeValue={(next) => onChange({ ...draft, target_fps: next })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-transport" className="block font-medium text-[var(--plt-silver)]">
             {t("ui.modal.transport_label")}
           </label>
           <select
+            id="basic-transport"
             value={draft.transport}
             onChange={(e) =>
               onChange({
@@ -146,21 +152,20 @@ export function BasicTab({
           </select>
         </div>
         <div className="space-y-1">
-          <label className="block font-medium text-[var(--plt-silver)]">
+          <label
+            htmlFor="basic-read-timeout"
+            className="block font-medium text-[var(--plt-silver)]"
+          >
             {t("ui.modal.read_timeout_label")}
           </label>
-          <input
-            type="number"
+          <ClearableNumberInput
+            id="basic-read-timeout"
             min={1}
             max={60}
             step={0.5}
             value={draft.read_timeout_sec}
-            onChange={(e) =>
-              onChange({
-                ...draft,
-                read_timeout_sec: Number(e.target.value) || 5,
-              })
-            }
+            fallbackValue={5}
+            onChangeValue={(next) => onChange({ ...draft, read_timeout_sec: next })}
             className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
         </div>
@@ -210,6 +215,7 @@ export function BasicTab({
             className="plt-mono rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-2.5 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
           />
           <select
+            aria-label={t("ui.modal.resolution_title")}
             value={draft.aspect_mode}
             onChange={(e) =>
               onChange({

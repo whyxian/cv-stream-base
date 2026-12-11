@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { JsonSchemaProperty } from "../types";
 
@@ -13,6 +13,7 @@ export interface DynamicParamsFormProps {
 }
 
 interface NumericFieldInputProps {
+  id?: string;
   prop: JsonSchemaProperty;
   current: unknown;
   onCommit: (num: number) => void;
@@ -22,7 +23,7 @@ function formatNumericVal(v: unknown): string {
   return v !== undefined && v !== null ? String(v) : "";
 }
 
-function NumericFieldInput({ prop, current, onCommit }: NumericFieldInputProps) {
+function NumericFieldInput({ id, prop, current, onCommit }: NumericFieldInputProps) {
   const [draft, setDraft] = useState<string>(() => formatNumericVal(current));
   const lastExternalRef = useRef<string>(formatNumericVal(current));
 
@@ -36,6 +37,7 @@ function NumericFieldInput({ prop, current, onCommit }: NumericFieldInputProps) 
 
   return (
     <input
+      id={id}
       type="number"
       step={prop.type === "integer" ? 1 : 0.1}
       min={prop.minimum}
@@ -63,6 +65,7 @@ function NumericFieldInput({ prop, current, onCommit }: NumericFieldInputProps) 
 }
 
 interface JsonFieldTextareaProps {
+  id?: string;
   value: unknown;
   rows: number;
   errorLabel: string;
@@ -71,6 +74,7 @@ interface JsonFieldTextareaProps {
 }
 
 function JsonFieldTextarea({
+  id,
   value,
   rows,
   errorLabel,
@@ -93,6 +97,7 @@ function JsonFieldTextarea({
   return (
     <div className="space-y-1">
       <textarea
+        id={id}
         rows={rows}
         value={draft}
         onChange={(e) => {
@@ -127,17 +132,21 @@ function JsonFieldTextarea({
  */
 export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsFormProps) {
   const { t } = useI18n();
+  const baseId = useId();
   const properties = schema?.properties ?? {};
+  const requiredSet = new Set(schema?.required ?? []);
   const keys = Object.keys(properties);
 
   // 1) 兜底降级：后端适配器未声明任何 JSON Schema 属性时，退化为受控原始 JSON 编辑器并实时校验语法
   if (keys.length === 0) {
+    const jsonId = `${baseId}-raw-json`;
     return (
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-[#aaaaaa]">
+        <label htmlFor={jsonId} className="block text-xs font-medium text-[#aaaaaa]">
           {t("ui.modal.custom_params_json")}
         </label>
         <JsonFieldTextarea
+          id={jsonId}
           value={value ?? {}}
           rows={5}
           requireObject
@@ -159,6 +168,13 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         const prop = properties[key];
         const current = value[key] !== undefined ? value[key] : prop.default;
         const label = prop.title || key;
+        const isRequired = requiredSet.has(key);
+        const fieldId = `${baseId}-${key}`;
+        const requiredMark = isRequired ? (
+          <span className="ml-1 text-[var(--plt-error)]" aria-hidden="true">
+            *
+          </span>
+        ) : null;
 
         // 2.1) 布尔型 -> 复选开关
         if (prop.type === "boolean") {
@@ -168,7 +184,10 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
               className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2"
             >
               <div>
-                <div className="text-xs font-medium text-white">{label}</div>
+                <div className="text-xs font-medium text-white">
+                  {label}
+                  {requiredMark}
+                </div>
                 {prop.description && (
                   <div className="text-[11px] text-[#767676]">{prop.description}</div>
                 )}
@@ -183,14 +202,21 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
           );
         }
 
-        // 2.2) 枚举型 -> 下拉单选框（优先于普通 string/number 匹配）
+        // 2.2) 枚举型 -> 下拉单选框（优先于普通 string/number 匹配，保留原始数值/布尔类型）
         if (prop.enum && prop.enum.length > 0) {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-white">{label}</label>
+              <label htmlFor={fieldId} className="block text-xs font-medium text-white">
+                {label}
+                {requiredMark}
+              </label>
               <select
+                id={fieldId}
                 value={String(current ?? "")}
-                onChange={(e) => updateField(key, e.target.value)}
+                onChange={(e) => {
+                  const matched = prop.enum?.find((opt) => String(opt) === e.target.value);
+                  updateField(key, matched !== undefined ? matched : e.target.value);
+                }}
                 className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
               >
                 {prop.enum.map((opt) => (
@@ -208,8 +234,12 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.type === "integer" || prop.type === "number") {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-white">{label}</label>
+              <label htmlFor={fieldId} className="block text-xs font-medium text-white">
+                {label}
+                {requiredMark}
+              </label>
               <NumericFieldInput
+                id={fieldId}
                 prop={prop}
                 current={current}
                 onCommit={(num) => updateField(key, num)}
@@ -223,8 +253,13 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         if (prop.type === "array" || prop.type === "object") {
           return (
             <div key={key} className="space-y-1">
-              <label className="block text-xs font-medium text-white">{label}（JSON）</label>
+              <label htmlFor={fieldId} className="block text-xs font-medium text-white">
+                {label}
+                {t("ui.params.json_hint")}
+                {requiredMark}
+              </label>
               <JsonFieldTextarea
+                id={fieldId}
                 value={current ?? (prop.type === "array" ? [] : {})}
                 rows={3}
                 errorLabel={t("ui.modal.invalid_json")}
@@ -238,8 +273,12 @@ export function DynamicParamsForm({ schema, value, onChange }: DynamicParamsForm
         // 2.5) 字符串及其他未特化类型 -> 通用单行文本输入框
         return (
           <div key={key} className="space-y-1">
-            <label className="block text-xs font-medium text-white">{label}</label>
+            <label htmlFor={fieldId} className="block text-xs font-medium text-white">
+              {label}
+              {requiredMark}
+            </label>
             <input
+              id={fieldId}
               type="text"
               value={String(current ?? "")}
               onChange={(e) => updateField(key, e.target.value)}

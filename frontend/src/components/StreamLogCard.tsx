@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { PanelBottomClose, PanelBottomOpen } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { useRuleStateStore } from "../stores/useRuleStateStore";
 import { BizLogPanel } from "./BizLogPanel";
@@ -35,6 +35,11 @@ export function StreamLogCard({
   const [expandedRuleKey, setExpandedRuleKey] = useState<string | null>(null);
   const statesByKey = useRuleStateStore((s) => s.statesByKey);
   const meta = useRuleStateStore((s) => s.meta);
+
+  useEffect(() => {
+    void streamId;
+    setExpandedRuleKey(null);
+  }, [streamId]);
 
   const expandedSnapshot = expandedRuleKey ? statesByKey[expandedRuleKey] : undefined;
   const expandedSpec = expandedSnapshot
