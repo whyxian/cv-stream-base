@@ -14,6 +14,7 @@ import {
 } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { BasicTab } from "./stream-config/BasicTab";
 import { CameraSidebar } from "./stream-config/CameraSidebar";
 import { LiveInspector } from "./stream-config/LiveInspector";
@@ -56,10 +57,22 @@ function saveConfigTab(tab: ConfigTab): void {
   }
 }
 
-function createDefaultDraft(index: number): StreamItemConfig {
+function createDefaultDraft(
+  index: number,
+  defaultServiceId = "svc_mock_json",
+  existingIds?: Set<string>,
+): StreamItemConfig {
+  let num = Math.max(1, index);
+  let candidateId = `cam_${String(num).padStart(2, "0")}`;
+  if (existingIds) {
+    while (existingIds.has(candidateId)) {
+      num += 1;
+      candidateId = `cam_${String(num).padStart(2, "0")}`;
+    }
+  }
   return {
-    stream_id: `cam_${String(index).padStart(2, "0")}`,
-    name: translate("ui.modal.default_cam_name", { index }),
+    stream_id: candidateId,
+    name: translate("ui.modal.default_cam_name", { index: num }),
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_1",
     enabled: true,
     target_fps: 12,
@@ -80,7 +93,7 @@ function createDefaultDraft(index: number): StreamItemConfig {
     publish_height: 720,
     publish_bitrate: "2M",
     publish_encoder: "auto",
-    inference_service_id: "svc_mock_json",
+    inference_service_id: defaultServiceId,
     rules: [
       {
         rule: "consecutive_alert",
@@ -110,9 +123,7 @@ export function StreamConfigWorkspace({
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const storeLoading = useStreamStore((s) => s.loading);
-  const storeInitialized = useStreamStore(
-    (s) => (s as unknown as { initialized?: boolean }).initialized,
-  );
+  const storeInitialized = useStreamStore((s) => s.initialized);
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
 
   const [internalMeta, setInternalMeta] = useState<StreamsMeta | null>(null);
@@ -140,17 +151,27 @@ export function StreamConfigWorkspace({
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<RtspProbeResult | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [pendingImportItems, setPendingImportItems] = useState<StreamItemConfig[] | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const appendNewCameraCard = useCallback((baseCount: number) => {
-    newSeqRef.current += 1;
-    const key = `__new_${newSeqRef.current}`;
-    const nextDraft = createDefaultDraft(baseCount + 1);
-    setNewDraftIds((prev) => [...prev, key]);
-    setDraftsById((prev) => ({ ...prev, [key]: nextDraft }));
-    setSelectedId(key);
-    setActiveTabState("ingest");
-  }, []);
+  const appendNewCameraCard = useCallback(
+    (baseCount: number) => {
+      newSeqRef.current += 1;
+      const key = `__new_${newSeqRef.current}`;
+      const existingIds = new Set<string>([
+        ...streams.map((s) => s.stream_id),
+        ...Object.values(draftsRef.current).map((d) => d.stream_id),
+      ]);
+      const defaultServiceId = meta?.inference_services[0]?.service_id ?? "svc_mock_json";
+      const nextDraft = createDefaultDraft(baseCount + 1, defaultServiceId, existingIds);
+      setNewDraftIds((prev) => [...prev, key]);
+      setDraftsById((prev) => ({ ...prev, [key]: nextDraft }));
+      setSelectedId(key);
+      setActiveTabState("ingest");
+    },
+    [streams, meta],
+  );
 
   // 1) 未从外部传入 meta 时自行拉取后端元信息（依赖 locale 以支持中英热切换）
   useEffect(() => {
@@ -295,11 +316,14 @@ export function StreamConfigWorkspace({
     setProbing(true);
     setProbeResult(null);
     try {
-      const res = await probeRtspStream(apiBaseUrl, {
+      type ProbePayload = Parameters<typeof probeRtspStream>[1] & { stream_id?: string };
+      const payload: ProbePayload = {
         rtsp_url: draft.rtsp_url,
         transport: draft.transport,
         timeout_sec: 3.5,
-      });
+        ...(!isCreating && draft.stream_id ? { stream_id: draft.stream_id } : {}),
+      };
+      const res = await probeRtspStream(apiBaseUrl, payload);
       setProbeResult(res);
     } catch (err) {
       setProbeResult({
@@ -311,10 +335,49 @@ export function StreamConfigWorkspace({
     }
   };
 
-  // 4) 批量保存：每路保存成功后立即清理对应 dirty/new 状态，避免中途失败导致重复提交或状态损坏
+  const validateDraftForSave = (item: StreamItemConfig): string | null => {
+    const sid = item.stream_id.trim();
+    if (!sid) return t("ui.modal.stream_id_label");
+    if (!/^[a-zA-Z0-9_-]+$/.test(sid)) return `${t("ui.modal.stream_id_label")} (${sid})`;
+    if (!item.rtsp_url.trim()) return t("ui.modal.rtsp_url_label");
+    if (item.publish_enabled && !/^\d+(\.\d+)?[kKmM]?$/.test(item.publish_bitrate.trim())) {
+      return `${t("ui.modal.publish_bitrate_label")} (${item.publish_bitrate || "empty"})`;
+    }
+    return null;
+  };
+
+  // 4) 批量保存：先全量校验所有待保存草稿，再逐路保存并清理对应 dirty/new 状态
   const handleSave = async () => {
-    setSaving(true);
     setFeedback(null);
+
+    const toValidate: StreamItemConfig[] = [];
+    for (const sid of dirtyStreamIds) {
+      const d = draftsRef.current[sid];
+      if (d) toValidate.push(d);
+    }
+    for (const tempKey of pendingNewIds) {
+      const d = draftsRef.current[tempKey];
+      if (d) toValidate.push(d);
+    }
+    if (toValidate.length === 0 && !isCreating && selectedId) {
+      toValidate.push(draft);
+    }
+
+    for (const item of toValidate) {
+      const reason = validateDraftForSave(item);
+      if (reason) {
+        setFeedback({
+          type: "err",
+          text: t("ui.modal.batch_validation_error", {
+            name: item.name || item.stream_id || "?",
+            reason,
+          }),
+        });
+        return;
+      }
+    }
+
+    setSaving(true);
     try {
       let savedCount = 0;
       let createdCount = 0;
@@ -402,9 +465,11 @@ export function StreamConfigWorkspace({
     }
 
     const targetId = draft.stream_id;
-    if (!window.confirm(t("ui.modal.confirm_delete_camera", { name: draft.name || targetId }))) {
-      return;
-    }
+    setConfirmDeleteId(targetId);
+  };
+
+  const executeDeleteCamera = async (targetId: string) => {
+    setConfirmDeleteId(null);
 
     setSaving(true);
     setFeedback(null);
@@ -468,6 +533,32 @@ export function StreamConfigWorkspace({
   };
 
   // 7) 批量导入
+  const executeImportItems = async (items: StreamItemConfig[]) => {
+    try {
+      const res = await importStreamConfigs(apiBaseUrl, items, false);
+      setNewDraftIds([]);
+      setDraftsById({});
+      setSavedConfigsById({});
+      setDirtyIds({});
+      await refreshStreams();
+      const latestStreams = useStreamStore.getState().streams;
+      if (latestStreams.length > 0) {
+        const stillExists = latestStreams.some((s) => s.stream_id === selectedId);
+        if (!stillExists) {
+          setSelectedId(latestStreams[0].stream_id);
+        }
+      } else {
+        appendNewCameraCard(0);
+      }
+      setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -475,13 +566,11 @@ export function StreamConfigWorkspace({
       const text = await file.text();
       const parsed = JSON.parse(text) as { items?: StreamItemConfig[] } | StreamItemConfig[];
       const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
-      const res = await importStreamConfigs(apiBaseUrl, items, false);
-      setNewDraftIds([]);
-      setDraftsById({});
-      setSavedConfigsById({});
-      setDirtyIds({});
-      await refreshStreams();
-      setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
+      if (pendingSaveCount > 0) {
+        setPendingImportItems(items);
+        return;
+      }
+      await executeImportItems(items);
     } catch (err) {
       setFeedback({
         type: "err",
@@ -676,6 +765,33 @@ export function StreamConfigWorkspace({
           onJumpToService={onJumpToService}
         />
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteId !== null}
+        title={t("ui.modal.delete")}
+        message={t("ui.modal.confirm_delete_camera", {
+          name: draft.name || confirmDeleteId || "",
+        })}
+        variant="danger"
+        onCancel={() => setConfirmDeleteId(null)}
+        onConfirm={() => {
+          if (confirmDeleteId) void executeDeleteCamera(confirmDeleteId);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingImportItems !== null}
+        title={t("ui.modal.import_json")}
+        message={t("ui.modal.confirm_import_overwrite", { count: pendingSaveCount })}
+        variant="danger"
+        onCancel={() => setPendingImportItems(null)}
+        onConfirm={() => {
+          if (!pendingImportItems) return;
+          const items = pendingImportItems;
+          setPendingImportItems(null);
+          void executeImportItems(items);
+        }}
+      />
     </div>
   );
 }

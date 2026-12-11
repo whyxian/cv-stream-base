@@ -159,6 +159,8 @@ export function StreamWall({
   //    切布局、1+5 切焦点或双击放大/还原时，仅通过 CSS transform 过渡位移和缩放，
   //    全程不卸载重建各槽位内的 StreamPlayer，从而避免 WebRTC 断流与重新协商。
   useLayoutEffect(() => {
+    void layout;
+    void maximizedSlot;
     const prevRects = prevRectsRef.current;
     if (!prevRects) return;
     prevRectsRef.current = null;
@@ -235,7 +237,7 @@ export function StreamWall({
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [heroSlot]);
+  }, [heroSlot, layout, maximizedSlot]);
 
   // FLIP 第 1 步（First）：在触发会改变网格排布的状态更新前，快照记录每个槽位当前的屏幕坐标与尺寸
   const snapshotRects = () => {

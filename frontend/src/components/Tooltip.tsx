@@ -3,6 +3,8 @@ import {
   type CSSProperties,
   type ReactNode,
   useCallback,
+  useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,16 +30,59 @@ const TRIGGER_GAP = 6;
  * 避免被 overflow-hidden 容器裁切。
  */
 export function Tooltip({ label, align = "right", placement = "bottom", children }: TooltipProps) {
+  const tooltipId = useId();
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const tipRef = useRef<HTMLSpanElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
 
-  const show = useCallback(() => setVisible(true), []);
   const hide = useCallback(() => {
     setVisible(false);
     setCoords(null);
   }, []);
+
+  const show = useCallback(() => {
+    if (triggerRef.current?.querySelector("[disabled], [aria-disabled='true']")) {
+      return;
+    }
+    setVisible(true);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide();
+    };
+    const onViewportChange = () => hide();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onViewportChange);
+
+    // 监听触发元素被动态禁用时立即隐藏提示，避免禁用按钮吞掉 mouseleave 导致悬停气泡残留
+    const triggerEl = triggerRef.current;
+    const observer =
+      triggerEl && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            if (triggerEl.querySelector("[disabled], [aria-disabled='true']")) {
+              hide();
+            }
+          })
+        : null;
+    if (triggerEl && observer) {
+      observer.observe(triggerEl, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ["disabled", "aria-disabled"],
+      });
+    }
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange);
+      observer?.disconnect();
+    };
+  }, [visible, hide]);
 
   useLayoutEffect(() => {
     void label;
@@ -103,6 +148,7 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
   return (
     <span
       ref={triggerRef}
+      aria-describedby={visible ? tooltipId : undefined}
       className="inline-flex"
       onMouseEnter={show}
       onMouseLeave={hide}
@@ -114,6 +160,7 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
         typeof document !== "undefined" &&
         createPortal(
           <span
+            id={tooltipId}
             ref={tipRef}
             role="tooltip"
             style={style}

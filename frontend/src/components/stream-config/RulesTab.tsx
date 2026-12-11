@@ -31,13 +31,22 @@ export function RulesTab({
   const availableToAdd = compatibleSingleRules.filter((r) => !usedRuleNames.has(r.name));
   const canAddRule = availableToAdd.length > 0;
 
+  const services = meta?.inference_services ?? [];
+  const hasSelectedService =
+    !draft.inference_service_id ||
+    services.some((svc) => svc.service_id === draft.inference_service_id);
+
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        <label className="block font-medium text-[var(--plt-silver)]">
+        <label
+          htmlFor="rules-service-select"
+          className="block font-medium text-[var(--plt-silver)]"
+        >
           {t("ui.modal.inference_label")}
         </label>
         <select
+          id="rules-service-select"
           value={draft.inference_service_id}
           onChange={(e) =>
             onChange({
@@ -47,7 +56,12 @@ export function RulesTab({
           }
           className="w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
         >
-          {(meta?.inference_services ?? []).map((svc) => (
+          {!hasSelectedService && draft.inference_service_id && (
+            <option value={draft.inference_service_id}>
+              {t("ui.modal.missing_service_option", { id: draft.inference_service_id })}
+            </option>
+          )}
+          {services.map((svc) => (
             <option key={svc.service_id} value={svc.service_id}>
               {svc.name} ({svc.service_id} · {(svc.output_mode ?? "json").toUpperCase()})
             </option>
@@ -119,6 +133,7 @@ export function RulesTab({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label={t("ui.modal.rules_section_title")}
                       value={binding.rule}
                       onChange={(e) => {
                         const nextRules = [...(draft.rules ?? [])];

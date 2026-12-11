@@ -1,4 +1,9 @@
 export const zhCN = {
+  // --- ui.common: 通用交互操作 ---
+  "ui.common.confirm": "确认",
+  "ui.common.cancel": "取消",
+  "ui.common.close": "关闭",
+
   // --- ui.app: 顶部导航栏与主控制台 ---
   "ui.app.window_title": "CV Stream Base · 视觉流监控基座",
   "ui.app.mode_control_room": "中控大屏",
@@ -70,6 +75,7 @@ export const zhCN = {
   "ui.inspector.metric_state": "运行状态",
   "ui.inspector.metric_fps": "实时帧率",
   "ui.inspector.metric_resolution": "目标分辨率",
+  "ui.inspector.auto_keep": "自动 / 保持原比例",
   "ui.inspector.metric_service": "绑定推理服务",
   "ui.inspector.metric_rules": "启用规则链",
   "ui.inspector.jump_service": "前往服务配置",
@@ -132,6 +138,7 @@ export const zhCN = {
   "ui.logs.download_daily_log": "导出当天 .log 给 IT",
   "ui.logs.loading_history": "正在加载历史日志...",
   "ui.logs.empty_history": "该条件下无历史日志记录",
+  "ui.logs.download_failed": "导出日志文件失败",
 
   // --- ui.modal: 摄像头与服务规则配置工作区 ---
   "ui.modal.default_cam_name": "{index}号工位摄像头",
@@ -181,6 +188,7 @@ export const zhCN = {
   "ui.modal.encoder_recommended": "（探测推荐：{encoder}）",
   "ui.modal.encoder_auto": "auto（自动探测最优编码器）",
   "ui.modal.inference_label": "绑定推理服务实例",
+  "ui.modal.missing_service_option": "未找到服务：{id}（已下线或未注册）",
   "ui.modal.inference_service_hint":
     "如需新增 A1 / A2 节点或修改接口地址，请切换到左侧导航栏「推理服务池」统一管理",
   "ui.modal.rules_section_title": "单流后处理规则链（连续 N 帧防抖 / 告警冷却）",
@@ -192,6 +200,7 @@ export const zhCN = {
   "ui.modal.rules_incompatible":
     "不兼容当前推理模式（{mode}）：该规则仅支持 {supported} 模式，请移除或切换推理客户端",
   "ui.modal.custom_params_json": "自定义算法参数（JSON）",
+  "ui.params.json_hint": "（JSON）",
   "ui.modal.invalid_json": "JSON 格式无效，请检查括号与引号",
   "ui.modal.delete": "删除",
   "ui.modal.confirm_delete_camera":
@@ -211,6 +220,9 @@ export const zhCN = {
   "ui.modal.feedback_batch_saved": "已保存并热生效 {count} 路摄像头配置",
   "ui.modal.feedback_deleted": "已删除摄像头：{stream_id}",
   "ui.modal.feedback_imported": "已批量导入 {count} 路摄像头配置并热生效",
+  "ui.modal.confirm_import_overwrite":
+    "当前有 {count} 路未保存的草稿修改，导入 JSON 将与本地草稿合并或覆盖，是否继续？",
+  "ui.modal.batch_validation_error": "摄像头「{name}」配置校验失败：{reason}",
   "ui.modal.service_add": "新增推理服务",
   "ui.modal.service_empty": "暂无推理服务，点击左侧「新增推理服务」创建",
   "ui.modal.service_default_name": "算法服务 {index}",
@@ -221,6 +233,7 @@ export const zhCN = {
   "ui.modal.service_enable_title": "启用该推理服务",
   "ui.modal.service_enable_desc": "保存后零断流热切换连接池，无需重启绑定摄像头",
   "ui.modal.service_save": "保存推理服务并热生效",
+  "ui.modal.service_duplicate_id": "存在重复的服务 ID「{id}」，请修改后再保存",
   "ui.modal.service_feedback_saved": "已保存并零中断热加载 {count} 个推理服务",
   "ui.modal.multi_add": "新增联动规则",
   "ui.modal.multi_all_added": "当前摄像头与联动规则的所有可用组合均已配置",

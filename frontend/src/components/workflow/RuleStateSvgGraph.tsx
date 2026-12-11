@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { RuleStateSnapshot, StateMachineSpec } from "../../types";
 import { computeFsmLayout } from "./fsmLayout";
 
@@ -25,10 +25,8 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
     return pairs;
   }, [snapshot.visited_states]);
 
-  const markerPrefix = useMemo(
-    () => `fsm-${snapshot.state_key.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-    [snapshot.state_key],
-  );
+  const reactId = useId();
+  const markerPrefix = `fsm-${reactId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   return (
     <div className={className}>
@@ -200,7 +198,13 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
                 fontSize="10.5"
                 fontWeight={isCurrent ? "600" : "500"}
               >
-                {node.label.length > 6 ? `${node.label.slice(0, 5)}…` : node.label}
+                {(() => {
+                  const isAscii = /^[\x20-\x7E]+$/.test(node.label);
+                  const maxChars = isAscii ? 11 : 6;
+                  return node.label.length > maxChars
+                    ? `${node.label.slice(0, maxChars - 1)}…`
+                    : node.label;
+                })()}
               </text>
             </g>
           );

@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BizLogPanel,
+  ConfirmDialog,
   InferenceServicesEditor,
   MultiRulesEditor,
   StreamConfigWorkspace,
@@ -55,10 +56,8 @@ export function App() {
   const [meta, setMeta] = useState<StreamsMeta | null>(null);
 
   // 后端地址弹出面板状态与即时连接反馈
-  const storeToken = useStreamStore((s) => (s as unknown as { apiToken?: string }).apiToken ?? "");
-  const setStoreApiToken = useStreamStore(
-    (s) => (s as unknown as { setApiToken?: (token: string) => void }).setApiToken,
-  );
+  const storeToken = useStreamStore((s) => s.apiToken);
+  const setStoreApiToken = useStreamStore((s) => s.setApiToken);
   const [serverPopoverOpen, setServerPopoverOpen] = useState(false);
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
   const [tokenInput, setTokenInput] = useState(storeToken);
@@ -72,6 +71,10 @@ export function App() {
   const refreshTimerRef = useRef<number | null>(null);
   const mountedBaseRef = useRef<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [pendingViewSwitch, setPendingViewSwitch] = useState<{
+    nextView: AppNavView;
+    beforeSwitch?: () => void;
+  } | null>(null);
 
   // 手动刷新按钮的旋转与完成打勾反馈
   const [refreshing, setRefreshing] = useState(false);
@@ -104,6 +107,7 @@ export function App() {
     mountedBaseRef.current = apiBaseUrl;
     connectBizLogs(apiBaseUrl);
     const timer = window.setInterval(() => {
+      if (document.hidden || useStreamStore.getState().loading) return;
       void refreshStreams();
     }, 3000);
     return () => {
@@ -168,13 +172,13 @@ export function App() {
       if (cleanToken) {
         headers["X-API-Key"] = cleanToken;
       }
-      const res = await fetch(`${cleaned}/api/health`, { headers });
+      const res = await fetch(`${cleaned}/api/auth/verify`, { headers });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as { version?: string };
       const sameUrl = cleaned === apiBaseUrl;
-      setStoreApiToken?.(cleanToken);
+      setStoreApiToken(cleanToken);
       setApiBaseUrl(cleaned);
       if (sameUrl) {
         connectBizLogs(cleaned);
@@ -222,9 +226,8 @@ export function App() {
 
   const switchView = (nextView: AppNavView, beforeSwitch?: () => void) => {
     if (nextView !== activeView && hasUnsavedChanges) {
-      if (!window.confirm(t("ui.app.confirm_unsaved_switch"))) {
-        return;
-      }
+      setPendingViewSwitch({ nextView, beforeSwitch });
+      return;
     }
     setHasUnsavedChanges(false);
     beforeSwitch?.();
@@ -380,10 +383,14 @@ export function App() {
                   </button>
                 </div>
                 <div className="mt-2">
-                  <label className="mb-1 block text-[11px] text-[#aaaaaa]">
+                  <label
+                    htmlFor="api-token-input"
+                    className="mb-1 block text-[11px] text-[#aaaaaa]"
+                  >
                     {t("ui.app.api_token_label")}
                   </label>
                   <input
+                    id="api-token-input"
                     type="password"
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
@@ -543,7 +550,7 @@ export function App() {
               <div className="grid h-full grid-cols-1 gap-3 overflow-y-auto md:grid-cols-2">
                 {(cardStreams.length > 0 ? cardStreams : [null, null]).map((sid, idx) => (
                   <StreamLogCard
-                    key={idx}
+                    key={sid ?? `slot-${idx}`}
                     streamId={sid}
                     showSelector
                     onSelectStream={(nextId) =>
@@ -622,6 +629,22 @@ export function App() {
           )}
         </main>
       </div>
+
+      <ConfirmDialog
+        open={pendingViewSwitch !== null}
+        title={t("ui.common.confirm")}
+        message={t("ui.app.confirm_unsaved_switch")}
+        variant="danger"
+        onCancel={() => setPendingViewSwitch(null)}
+        onConfirm={() => {
+          if (!pendingViewSwitch) return;
+          const { nextView, beforeSwitch } = pendingViewSwitch;
+          setPendingViewSwitch(null);
+          setHasUnsavedChanges(false);
+          beforeSwitch?.();
+          setActiveView(nextView);
+        }}
+      />
     </div>
   );
 }

@@ -45,8 +45,13 @@ export function LiveInspector({
 }: LiveInspectorProps) {
   const { t } = useI18n();
 
-  const savedResolution = savedConfig ? `${savedConfig.width}×${savedConfig.height}` : null;
-  const draftResolution = `${draft.width}×${draft.height}`;
+  const formatResolution = (w: number | null | undefined, h: number | null | undefined) =>
+    w != null && h != null ? `${w}×${h}` : t("ui.inspector.auto_keep");
+
+  const savedResolution = savedConfig
+    ? formatResolution(savedConfig.width, savedConfig.height)
+    : null;
+  const draftResolution = formatResolution(draft.width, draft.height);
   const resolutionChanged = Boolean(savedResolution && savedResolution !== draftResolution);
 
   const savedEnabledRulesCount = savedConfig

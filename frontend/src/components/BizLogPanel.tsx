@@ -11,9 +11,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "../i18n";
-import { buildBizLogDownloadUrl, fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
+import { fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
 import { useBizLogStore } from "../stores/useBizLogStore";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { BizLogEntry, BizLogLevel } from "../types";
@@ -102,6 +102,9 @@ export function BizLogPanel({
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [historyEntries, setHistoryEntries] = useState<BizLogEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [downloadingLog, setDownloadingLog] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const historyTitleId = useId();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -161,10 +164,15 @@ export function BizLogPanel({
   //    4.1) 打开弹窗时先拉取近 15 天有日志落盘的日期列表，若未选日期则默认选中最新一天
   useEffect(() => {
     if (!historyOpen) return;
+    setDownloadError(null);
     const controller = new AbortController();
+    const fetchDates = fetchBizLogDates as (
+      base: string,
+      signal?: AbortSignal,
+    ) => ReturnType<typeof fetchBizLogDates>;
     void (async () => {
       try {
-        const available = await fetchBizLogDates(apiBaseUrl);
+        const available = await fetchDates(apiBaseUrl, controller.signal);
         if (controller.signal.aborted) return;
         setDates(available);
         if (available.length > 0) {
@@ -179,19 +187,40 @@ export function BizLogPanel({
     return () => controller.abort();
   }, [historyOpen, apiBaseUrl]);
 
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setHistoryOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [historyOpen]);
+
   //    4.2) 日期就绪或当前过滤条件（流/级别/防抖关键词）变化时，复用实时面板的过滤条件查询后端历史日志
   useEffect(() => {
     if (!historyOpen || !selectedDate) return;
     const controller = new AbortController();
+    const fetchHistory = fetchBizLogHistory as (
+      base: string,
+      query: Parameters<typeof fetchBizLogHistory>[1],
+      signal?: AbortSignal,
+    ) => ReturnType<typeof fetchBizLogHistory>;
     setHistoryLoading(true);
     void (async () => {
       try {
-        const list = await fetchBizLogHistory(apiBaseUrl, {
-          date: selectedDate,
-          streamId: effectiveStreamId ?? undefined,
-          level: levelFilter === "ALL" ? "" : levelFilter,
-          keyword: debouncedKeyword || undefined,
-        });
+        const list = await fetchHistory(
+          apiBaseUrl,
+          {
+            date: selectedDate,
+            streamId: effectiveStreamId ?? undefined,
+            level: levelFilter === "ALL" ? "" : levelFilter,
+            keyword: debouncedKeyword || undefined,
+          },
+          controller.signal,
+        );
         if (controller.signal.aborted) return;
         setHistoryEntries(list);
       } catch {
@@ -206,6 +235,37 @@ export function BizLogPanel({
     })();
     return () => controller.abort();
   }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, debouncedKeyword]);
+
+  const handleDownloadHistoryLog = async () => {
+    if (!selectedDate || downloadingLog) return;
+    setDownloadingLog(true);
+    setDownloadError(null);
+    try {
+      const params = new URLSearchParams({ date: selectedDate, format: "log" });
+      const base = apiBaseUrl.trim().replace(/\/+$/, "");
+      const url = `${base}/api/logs/biz/download?${params.toString()}`;
+      const token = useStreamStore.getState().apiToken.trim();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["X-API-Key"] = token;
+      }
+      const res = await fetch(url, { headers });
+      if (!res.ok) {
+        throw new Error(`${t("ui.logs.download_failed")} (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = blobUrl;
+      anchor.download = `biz-log-${selectedDate}.log`;
+      anchor.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : t("ui.logs.download_failed"));
+    } finally {
+      setDownloadingLog(false);
+    }
+  };
 
   // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 当前语言翻译后的内容）便于发给 IT 排查，1.5s 后复位图标状态
   const handleCopyError = (entry: BizLogEntry) => {
@@ -262,6 +322,7 @@ export function BizLogPanel({
           {mode === "switchable" && (
             <>
               <select
+                aria-label={t("ui.logs.all_streams")}
                 value={followFocus ? "__follow__" : selectedStream}
                 onChange={(e) => {
                   if (e.target.value === "__follow__") {
@@ -444,18 +505,29 @@ export function BizLogPanel({
 
       {/* 近 15 天历史日志复盘弹窗（零毛玻璃、硬朗 2px 边框） */}
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={historyTitleId}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setHistoryOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
           <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
             <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-4 py-3">
               <div className="flex items-center gap-2">
                 <span className="plt-mono text-[11px] text-[#767676]">/0.2.1</span>
                 <History className="h-4 w-4 text-[#aaaaaa]" />
-                <span className="text-sm font-semibold text-white">
+                <span id={historyTitleId} className="text-sm font-semibold text-white">
                   {t("ui.logs.history_title")}
                 </span>
               </div>
               <button
                 type="button"
+                aria-label={t("ui.common.close")}
                 onClick={() => setHistoryOpen(false)}
                 className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
               >
@@ -464,8 +536,11 @@ export function BizLogPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-b border-[#aaaaaa]/20 bg-[#141619] px-4 py-2.5">
-              <span className="text-xs text-[#aaaaaa]">{t("ui.logs.select_date")}</span>
+              <label htmlFor="bizlog-history-date" className="text-xs text-[#aaaaaa]">
+                {t("ui.logs.select_date")}
+              </label>
               <select
+                id="bizlog-history-date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="plt-mono rounded-[3px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2 py-1 text-xs text-white outline-none focus:border-white"
@@ -481,15 +556,20 @@ export function BizLogPanel({
                 )}
               </select>
 
+              {downloadError && (
+                <span className="text-[11px] text-[var(--plt-error)]">{downloadError}</span>
+              )}
+
               {selectedDate && (
-                <a
-                  href={buildBizLogDownloadUrl(apiBaseUrl, selectedDate)}
-                  download={`biz-log-${selectedDate}.log`}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6]"
+                <button
+                  type="button"
+                  disabled={downloadingLog}
+                  onClick={() => void handleDownloadHistoryLog()}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {t("ui.logs.download_daily_log")}
-                </a>
+                </button>
               )}
             </div>
 

@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { fetchMultiStreamRules, saveMultiStreamRules } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { MultiStreamRuleConfig, RuleMeta } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DynamicParamsForm } from "./DynamicParamsForm";
 import { Tooltip } from "./Tooltip";
 
@@ -32,6 +33,7 @@ export function MultiRulesEditor({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
@@ -40,23 +42,31 @@ export function MultiRulesEditor({
 
   // 1) 挂载时从后端加载当前 SQLite 持久化的全部跨摄像头联动规则
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setFeedback(null);
     void (async () => {
       try {
         const items = await fetchMultiStreamRules(apiBaseUrl);
+        if (cancelled) return;
         setRules(items);
         setSelectedIdx(0);
         setDirty(false);
       } catch (err) {
+        if (cancelled) return;
         setFeedback({
           type: "err",
           text: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [apiBaseUrl]);
 
   const currentRule = rules[selectedIdx] ?? null;
@@ -148,15 +158,12 @@ export function MultiRulesEditor({
 
   const handleRemove = () => {
     if (!currentRule) return;
-    if (
-      !window.confirm(
-        t("ui.modal.confirm_delete_rule", {
-          name: currentRule.name || currentRule.rule_id,
-        }),
-      )
-    ) {
-      return;
-    }
+    setConfirmDeleteOpen(true);
+  };
+
+  const executeRemove = () => {
+    setConfirmDeleteOpen(false);
+    if (!currentRule) return;
     const next = rules.filter((_, i) => i !== selectedIdx);
     setRules(next);
     setSelectedIdx(Math.max(0, Math.min(selectedIdx, next.length - 1)));
@@ -268,10 +275,11 @@ export function MultiRulesEditor({
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#aaaaaa]">
+                  <label htmlFor="multi-rule-id" className="block font-medium text-[#aaaaaa]">
                     {t("ui.modal.multi_rule_id")}
                   </label>
                   <input
+                    id="multi-rule-id"
                     value={currentRule.rule_id}
                     onChange={(e) =>
                       updateCurrent({ ...currentRule, rule_id: e.target.value.trim() })
@@ -280,10 +288,11 @@ export function MultiRulesEditor({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#aaaaaa]">
+                  <label htmlFor="multi-rule-name" className="block font-medium text-[#aaaaaa]">
                     {t("ui.modal.multi_rule_name")}
                   </label>
                   <input
+                    id="multi-rule-name"
                     value={currentRule.name}
                     onChange={(e) => updateCurrent({ ...currentRule, name: e.target.value })}
                     className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
@@ -326,10 +335,11 @@ export function MultiRulesEditor({
               </div>
 
               <div className="space-y-1">
-                <label className="block font-medium text-[#aaaaaa]">
+                <label htmlFor="multi-rule-type" className="block font-medium text-[#aaaaaa]">
                   {t("ui.modal.multi_rule_type")}
                 </label>
                 <select
+                  id="multi-rule-type"
                   value={currentRule.rule}
                   onChange={(e) =>
                     updateCurrent({ ...currentRule, rule: e.target.value, params: {} })
@@ -523,6 +533,17 @@ export function MultiRulesEditor({
           )}
         </div>
       </aside>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen && currentRule !== null}
+        title={t("ui.modal.delete")}
+        message={t("ui.modal.confirm_delete_rule", {
+          name: currentRule ? currentRule.name || currentRule.rule_id : "",
+        })}
+        variant="danger"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={executeRemove}
+      />
     </div>
   );
 }
