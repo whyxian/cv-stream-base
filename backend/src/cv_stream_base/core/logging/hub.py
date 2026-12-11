@@ -57,11 +57,19 @@ def _validate_date_str(date_str: str) -> None:
 
 
 def _now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 def _today_str() -> str:
     return datetime.now().strftime("%Y-%m-%d")
+
+
+def _local_day_from_iso(iso_ts: str, fallback: str) -> str:
+    """将 UTC ISO 时间戳转换为本地日历日期（YYYY-MM-DD），确保按天切分文件与本地运维习惯一致。"""
+    try:
+        return datetime.fromisoformat(iso_ts).astimezone().strftime("%Y-%m-%d")
+    except ValueError:
+        return iso_ts[:10] if len(iso_ts) >= 10 else fallback
 
 
 def _safe_filename_part(value: str | None) -> str:
@@ -187,7 +195,7 @@ class LogHub:
 
         # 第一层（业务日志）内存缓冲、去重状态与 SSE 订阅列表
         self._biz_buffer: deque[BizLogEntry] = deque(maxlen=self.config.biz.memory_buffer_size)
-        self._dedup_state: dict[tuple[str | None, str | None, str], tuple[float, int]] = {}
+        self._dedup_state: dict[tuple[str | None, str, str | None, str], tuple[float, int]] = {}
         self._sse_subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[BizLogEntry]]] = []
 
         # 第二层（开发日志）根记录器与按模块处理器缓存
@@ -210,7 +218,9 @@ class LogHub:
         self._last_writer_err_ts: float = 0.0
         self._write_queue: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=4096)
         self._last_cleanup_day: str = ""
+        self._closed = False
         self._stop_event = threading.Event()
+        self._writer_exited = threading.Event()
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
             name="cv-log-writer",
@@ -459,7 +469,7 @@ class LogHub:
         # 2) 先执行 L1 去重折叠：重复洪峰在序列化与入队 L2/L3 前直接短路，避免写队列被刷爆
         repeat_count = 1
         if self.config.biz.enabled and deduplicate and self.config.biz.dedup_window_sec > 0:
-            dedup_key = (stream_id, code_str, clean_biz_msg)
+            dedup_key = (stream_id, level, code_str, clean_biz_msg)
             now_mono = time.monotonic()
             with self._lock:
                 # 先读取历史计数再清理过期键，防止超过清理周期后丢失已累计的 repeat_count
@@ -639,82 +649,103 @@ class LogHub:
 
     def _get_daily_handle(self, path: Path, today: str) -> TextIO:
         """复用当天已打开的日志追加文件句柄，跨天自动关闭旧句柄并清理过期日志。"""
-        if today != self._daily_handles_day:
-            self._close_daily_handles()
-            self._daily_handles_day = today
-        fh = self._daily_handles.get(path)
-        if fh is None or fh.closed:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # 行缓冲模式：既免去每条日志重复 open/close，又保证写入后立即可被 tail/查询读到
-            fh = path.open("a", encoding="utf-8", buffering=1)
-            self._daily_handles[path] = fh
-        return fh
+        with self._lock:
+            if today != self._daily_handles_day:
+                self._close_daily_handles()
+                self._daily_handles_day = today
+            fh = self._daily_handles.get(path)
+            if fh is None or fh.closed:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                # 行缓冲模式：既免去每条日志重复 open/close，又保证写入后立即可被 tail/查询读到
+                fh = path.open("a", encoding="utf-8", buffering=1)
+                self._daily_handles[path] = fh
+            return fh
 
     def _close_daily_handles(self) -> None:
-        for fh in list(self._daily_handles.values()):
-            with contextlib.suppress(OSError):
-                fh.flush()
-                fh.close()
-        self._daily_handles.clear()
+        with self._lock:
+            for fh in list(self._daily_handles.values()):
+                with contextlib.suppress(OSError):
+                    fh.flush()
+                    fh.close()
+            self._daily_handles.clear()
 
     def _flush_all_handlers(self) -> None:
-        for fh in list(self._daily_handles.values()):
-            with contextlib.suppress(OSError):
-                fh.flush()
-        for handler in list(self._dev_root_logger.handlers):
-            with contextlib.suppress(OSError):
-                handler.flush()
-        for handler in list(self._module_handlers.values()):
-            with contextlib.suppress(OSError):
-                handler.flush()
+        with self._lock:
+            for fh in list(self._daily_handles.values()):
+                with contextlib.suppress(OSError):
+                    fh.flush()
+            for handler in list(self._dev_root_logger.handlers):
+                with contextlib.suppress(OSError):
+                    handler.flush()
+            for handler in list(self._module_handlers.values()):
+                with contextlib.suppress(OSError):
+                    handler.flush()
 
     def _writer_loop(self) -> None:
         """单写者后台消费循环：串行处理三层日志落盘，彻底避免多线程文件竞争与主线程 I/O 阻塞。"""
-        while not self._stop_event.is_set() or not self._write_queue.empty():
-            try:
-                item = self._write_queue.get(timeout=0.2)
-            except queue.Empty:
-                continue
-
-            if item is None:
-                self._write_queue.task_done()
-                break
-
-            kind, payload = item
-            try:
-                # 1) 同步刷盘屏障：flush() 投递事件，写完队列中此前全部日志后唤醒调用方
-                if kind == "flush":
-                    self._flush_all_handlers()
-                    payload.set()
+        try:
+            while not self._stop_event.is_set() or not self._write_queue.empty():
+                try:
+                    item = self._write_queue.get(timeout=0.2)
+                except queue.Empty:
                     continue
 
-                # 2) 跨天检测：切换日期时关闭前一天复用句柄并触发过期日志清理
-                today = _today_str()
-                if today != self._last_cleanup_day:
-                    self._last_cleanup_day = today
-                    self._close_daily_handles()
-                    self._daily_handles_day = today
-                    self.cleanup_expired_logs()
+                if item is None:
+                    self._write_queue.task_done()
+                    break
 
-                # 3) 按层级分发落盘（L1/L2 按事件产生日期归档，避免跨午夜出队写错日期文件）
-                if kind == "dev":
-                    module, lvl_num, full_msg = payload
-                    self._get_module_logger(module).log(lvl_num, full_msg)
-                elif kind == "biz":
-                    entry_day = payload.ts[:10] if len(payload.ts) >= 10 else today
-                    self._write_biz_entry(payload, entry_day)
-                elif kind == "ai":
-                    event_day = payload.ts[:10] if len(payload.ts) >= 10 else today
-                    self._write_ai_event(payload, event_day)
-                elif kind == "event" and self._db is not None:
-                    self._db.insert_event(**payload)
-            except Exception as exc:  # pragma: no cover - 永不让后台落盘线程异常崩溃
-                now_mono = time.monotonic()
-                if now_mono - self._last_writer_err_ts >= 10.0:
-                    self._last_writer_err_ts = now_mono
-                    print(f"[LogHub] writer error ({kind}): {exc!r}", file=sys.stderr)
-            finally:
-                self._write_queue.task_done()
+                kind, payload = item
+                try:
+                    # 1) 同步刷盘屏障：flush() 投递事件，写完队列中此前全部日志后唤醒调用方
+                    if kind == "flush":
+                        self._flush_all_handlers()
+                        payload.set()
+                        continue
+
+                    # 2) 跨天检测：切换日期时关闭前一天复用句柄并触发过期日志清理
+                    today = _today_str()
+                    if today != self._last_cleanup_day:
+                        self._last_cleanup_day = today
+                        with self._lock:
+                            if self._closed:
+                                continue
+                            self._close_daily_handles()
+                            self._daily_handles_day = today
+                        self.cleanup_expired_logs()
+
+                    # 3) 按层级分发落盘（L1/L2 按事件产生日期归档，并在持锁下校验未停机关闭句柄）
+                    if kind == "dev":
+                        with self._lock:
+                            if self._closed:
+                                continue
+                            module, lvl_num, full_msg = payload
+                            self._get_module_logger(module).log(lvl_num, full_msg)
+                    elif kind == "biz":
+                        entry_day = _local_day_from_iso(payload.ts, today)
+                        with self._lock:
+                            if self._closed:
+                                continue
+                            self._write_biz_entry(payload, entry_day)
+                    elif kind == "ai":
+                        event_day = _local_day_from_iso(payload.ts, today)
+                        with self._lock:
+                            if self._closed:
+                                continue
+                            self._write_ai_event(payload, event_day)
+                    elif kind == "event" and self._db is not None:
+                        with self._lock:
+                            if self._closed:
+                                continue
+                        self._db.insert_event(**payload)
+                except Exception as exc:  # pragma: no cover - 永不让后台落盘线程异常崩溃
+                    now_mono = time.monotonic()
+                    if now_mono - self._last_writer_err_ts >= 10.0:
+                        self._last_writer_err_ts = now_mono
+                        print(f"[LogHub] writer error ({kind}): {exc!r}", file=sys.stderr)
+                finally:
+                    self._write_queue.task_done()
+        finally:
+            self._writer_exited.set()
 
     def _write_biz_entry(self, entry: BizLogEntry, today: str) -> None:
         # 1) 写入面向现场运维阅读的纯文本日志（按后端默认语言格式化并按天切分）
@@ -792,14 +823,13 @@ class LogHub:
         self._last_incident_prune = now_mono
 
     def cleanup_expired_logs(self) -> None:
-        now = datetime.now()
+        now = datetime.now(UTC)
         biz_cutoff = now - timedelta(days=self.config.biz.retention_days)
         self._prune_dir(self.biz_dir, biz_cutoff)
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
         if self._db is not None:
-            events_cutoff_utc = datetime.now(UTC) - timedelta(days=self.config.biz.retention_days)
-            self._db.prune_events_before(events_cutoff_utc.isoformat(timespec="milliseconds"))
+            self._db.prune_events_before(biz_cutoff.isoformat(timespec="milliseconds"))
         self._prune_dir(self.ai_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.ai_incidents_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.dev_dir, now - timedelta(days=self.config.dev.retention_days))
@@ -823,7 +853,7 @@ class LogHub:
             try:
                 # 优先按文件名前缀 YYYY-MM-DD 判断是否过期
                 date_prefix = path.stem[:10]
-                file_dt = datetime.strptime(date_prefix, "%Y-%m-%d")
+                file_dt = datetime.strptime(date_prefix, "%Y-%m-%d").replace(tzinfo=cutoff.tzinfo)
                 if file_dt < cutoff.replace(hour=0, minute=0, second=0, microsecond=0):
                     path.unlink(missing_ok=True)
                     continue
@@ -869,7 +899,11 @@ class LogHub:
             return []
         dates: set[str] = set()
         for path in self.biz_dir.iterdir():
-            if path.is_file() and path.suffix in (".log", ".jsonl"):
+            if path.is_file() and path.suffix in (".log", ".jsonl") and _DATE_RE.match(path.stem):
+                try:
+                    _validate_date_str(path.stem)
+                except ValueError:
+                    continue
                 dates.add(path.stem)
         return sorted(dates, reverse=True)
 
@@ -879,6 +913,7 @@ class LogHub:
         *,
         stream_id: str | None = None,
         level: str | None = None,
+        error_code: str | None = None,
         keyword: str | None = None,
         limit: int = 500,
     ) -> list[BizLogEntry]:
@@ -903,6 +938,8 @@ class LogHub:
                 if stream_id and entry.stream_id != stream_id:
                     continue
                 if level and entry.level != level.upper():
+                    continue
+                if error_code and entry.error_code != error_code:
                     continue
                 if keyword and keyword.lower() not in (
                     f"{entry.message} {entry.error_code or ''} {entry.stream_name or ''}".lower()
@@ -946,11 +983,10 @@ class LogHub:
                 d,
                 stream_id=stream_id,
                 level=level,
+                error_code=error_code,
                 keyword=keyword,
                 limit=limit,
             )
-            if error_code:
-                day_items = [e for e in day_items if e.error_code == error_code]
             results.extend(day_items)
         return results[-limit:]
 
@@ -983,6 +1019,7 @@ class LogHub:
             self._write_queue.put_nowait(None)
         self._writer_thread.join(timeout=5.0)
         with self._lock:
+            self._closed = True
             self._close_daily_handles()
             for handler in list(self._dev_root_logger.handlers):
                 self._dev_root_logger.removeHandler(handler)

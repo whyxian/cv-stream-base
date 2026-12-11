@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.core.pipeline.models import AlgoAlert, Detection, VoicePayload
@@ -51,6 +51,14 @@ class ConsecutiveAlertParams(BaseModel):
         default=True,
         json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
     )
+
+    @model_validator(mode="after")
+    def _validate_window_bounds(self) -> ConsecutiveAlertParams:
+        if self.min_hits_in_window > self.window_size:
+            raise ValueError("min_hits_in_window must be <= window_size")
+        if self.min_consecutive_frames > self.window_size:
+            raise ValueError("min_consecutive_frames must be <= window_size")
+        return self
 
 
 class ConsecutiveAlertRule:
@@ -243,6 +251,8 @@ class ActionSequenceParams(BaseModel):
             raise ValueError(
                 f"step_labels must contain exactly {len(_ACTION_STEP_IDS)} non-empty comma-separated labels"
             )
+        if len(set(labels)) != len(labels):
+            raise ValueError("step_labels must not contain duplicate labels")
         return ",".join(labels)
 
 
@@ -306,7 +316,7 @@ class ActionSequenceRule:
             self._entered_mono = now_mono
             self._entered_wall = now_wall
             self._timeout_alerted = False
-        elif elapsed >= self._step_timeout_sec and not self._timeout_alerted:
+        elif self._status != "completed" and elapsed >= self._step_timeout_sec and not self._timeout_alerted:
             # 3) 当前步骤停留超时：标红状态并触发业务告警与可选语音提示
             self._timeout_alerted = True
             self._status = "fault"

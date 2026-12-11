@@ -237,11 +237,12 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(tmp_path: Path) -> Non
                 "app": app,
             }
             disconnect_calls = 0
+            done_event = asyncio.Event()
 
             async def _receive() -> dict[str, object]:
                 nonlocal disconnect_calls
                 disconnect_calls += 1
-                await asyncio.sleep(0.05)
+                await done_event.wait()
                 return {"type": "http.disconnect"}
 
             req = Request(scope, receive=_receive)
@@ -274,15 +275,18 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(tmp_path: Path) -> Non
                 voice={"text": "实时语音播报"},
             )
             assert live_entry is not None
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
 
-            async for raw in gen:  # type: ignore[union-attr]
-                text = raw if isinstance(raw, str) else raw.decode("utf-8")
-                for line in text.splitlines():
-                    if line.startswith("data: "):
-                        chunks.append(json.loads(line[6:]))
-                if len(chunks) >= 2:
-                    break
+            try:
+                async for raw in gen:  # type: ignore[union-attr]
+                    text = raw if isinstance(raw, str) else raw.decode("utf-8")
+                    for line in text.splitlines():
+                        if line.startswith("data: "):
+                            chunks.append(json.loads(line[6:]))
+                    if len(chunks) >= 2:
+                        break
+            finally:
+                done_event.set()
             await sub_loop.shutdown_asyncgens()
             return chunks
 

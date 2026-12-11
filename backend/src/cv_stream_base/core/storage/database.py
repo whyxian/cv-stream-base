@@ -60,6 +60,10 @@ class AppDatabase:
         conn.execute("PRAGMA query_only=ON;")
         tid = threading.get_ident()
         with self._lock:
+            if self._closed:
+                with contextlib.suppress(Exception):
+                    conn.close()
+                raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
             # 清理已退出线程遗留的只读连接，防止短生命周期线程反复创建连接导致句柄泄漏
             old_conn = self._read_conns.pop(tid, None)
             if old_conn is not None:
@@ -163,6 +167,8 @@ class AppDatabase:
                 """
             )
             cur.execute("CREATE INDEX IF NOT EXISTS idx_events_ts_stream ON events (ts, stream_id, event_type)")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_stream_ts ON events (stream_id, ts DESC)")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events (event_type, ts DESC)")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_events_task_id ON events (task_id)")
             self._conn.commit()
 
@@ -170,7 +176,7 @@ class AppDatabase:
 
     def seed_streams_if_empty(self, defaults: list[StreamItemConfig]) -> int:
         """首次启动且数据库无摄像头记录时，从 settings.yaml 导入初始配置。"""
-        with self._lock:
+        with self._lock, self._conn:
             row = self._conn.execute("SELECT COUNT(*) AS cnt FROM streams").fetchone()
             if row and int(row["cnt"]) > 0:
                 return 0
@@ -183,7 +189,6 @@ class AppDatabase:
                     """,
                     (item.stream_id, item.name, item.model_dump_json(), now),
                 )
-            self._conn.commit()
             return len(defaults)
 
     @staticmethod
@@ -238,7 +243,7 @@ class AppDatabase:
 
     def seed_inference_services_if_empty(self, defaults: list[InferenceServiceConfig]) -> int:
         """首次启动且数据库无推理服务记录时，从 settings.yaml 导入初始服务配置。"""
-        with self._lock:
+        with self._lock, self._conn:
             row = self._conn.execute("SELECT COUNT(*) AS cnt FROM inference_services").fetchone()
             if row and int(row["cnt"]) > 0:
                 return 0
@@ -251,7 +256,6 @@ class AppDatabase:
                     """,
                     (item.service_id, item.name, item.model_dump_json(), now),
                 )
-            self._conn.commit()
             return len(defaults)
 
     def list_inference_services(self) -> list[InferenceServiceConfig]:
@@ -280,7 +284,7 @@ class AppDatabase:
 
     def seed_multi_rules_if_empty(self, defaults: list[MultiStreamRuleConfig]) -> int:
         """首次启动且数据库无跨摄像头规则记录时，从 settings.yaml 导入初始配置。"""
-        with self._lock:
+        with self._lock, self._conn:
             row = self._conn.execute("SELECT COUNT(*) AS cnt FROM multi_stream_rules").fetchone()
             if row and int(row["cnt"]) > 0:
                 return 0
@@ -293,7 +297,6 @@ class AppDatabase:
                     """,
                     (item.rule_id, item.name, item.model_dump_json(), now),
                 )
-            self._conn.commit()
             return len(defaults)
 
     def list_multi_rules(self) -> list[MultiStreamRuleConfig]:
@@ -484,7 +487,13 @@ class AppDatabase:
         for row in rows:
             item = dict(row)
             raw_detail = item.pop("detail_json", None)
-            item["detail"] = json.loads(raw_detail) if raw_detail else {}
+            if raw_detail:
+                try:
+                    item["detail"] = json.loads(raw_detail)
+                except json.JSONDecodeError:
+                    item["detail"] = {}
+            else:
+                item["detail"] = {}
             items.append(item)
         return items
 

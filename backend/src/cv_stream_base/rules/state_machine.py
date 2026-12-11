@@ -68,17 +68,37 @@ class StateMachineSpec:
         )
 
     def is_linear(self) -> bool:
+        if not self.nodes:
+            return False
+        node_ids = [node.id for node in self.nodes]
+        node_set = set(node_ids)
+        if len(node_set) != len(node_ids):
+            return False
         edges = self.resolved_transitions()
         if any(edge.kind != "forward" for edge in edges):
             return False
-        out_degree: dict[str, int] = {}
-        in_degree: dict[str, int] = {}
+        out_next: dict[str, str] = {}
+        in_degree: dict[str, int] = {nid: 0 for nid in node_ids}
         for edge in edges:
-            out_degree[edge.from_id] = out_degree.get(edge.from_id, 0) + 1
-            in_degree[edge.to_id] = in_degree.get(edge.to_id, 0) + 1
-            if out_degree[edge.from_id] > 1 or in_degree[edge.to_id] > 1:
+            if edge.from_id not in node_set or edge.to_id not in node_set:
                 return False
-        return True
+            if edge.from_id == edge.to_id or edge.from_id in out_next:
+                return False
+            out_next[edge.from_id] = edge.to_id
+            in_degree[edge.to_id] += 1
+            if in_degree[edge.to_id] > 1:
+                return False
+        roots = [nid for nid, deg in in_degree.items() if deg == 0]
+        if len(roots) != 1:
+            return False
+        visited: set[str] = set()
+        curr: str | None = roots[0]
+        while curr is not None:
+            if curr in visited:
+                return False
+            visited.add(curr)
+            curr = out_next.get(curr)
+        return len(visited) == len(node_ids)
 
     def localize(self, locale: str | None = None) -> dict[str, Any]:
         edges = self.resolved_transitions()
@@ -180,8 +200,7 @@ class RuleStateHub:
             self._fingerprints[key] = fp
             event = RuleStateEvent(event_type="rule_state", payload=snapshot.to_dict())
             subscribers = list(self._subscribers.items())
-
-        self._broadcast(subscribers, event)
+            self._broadcast(subscribers, event)
         return True
 
     def clear_owner(self, scope: Literal["single", "multi"], owner_id: str) -> None:
@@ -196,8 +215,7 @@ class RuleStateHub:
                 self._fingerprints.pop(key, None)
             all_items = [snap.to_dict() for snap in self._snapshots.values()]
             subscribers = list(self._subscribers.items())
-
-        self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
+            self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
 
     def clear_scope(self, scope: Literal["single", "multi"]) -> None:
         """清理整个作用域（如跨摄像头规则全量热重载前），并同步最新全量快照。"""
@@ -211,8 +229,7 @@ class RuleStateHub:
                 self._fingerprints.pop(key, None)
             all_items = [snap.to_dict() for snap in self._snapshots.values()]
             subscribers = list(self._subscribers.items())
-
-        self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
+            self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
 
     def list_snapshots(self, *, stream_id: str | None = None) -> list[dict[str, Any]]:
         """返回当前所有（或指定摄像头关联的）活跃状态机快照。"""

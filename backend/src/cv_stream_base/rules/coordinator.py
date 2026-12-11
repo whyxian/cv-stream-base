@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from cv_stream_base.core.i18n import t
@@ -21,6 +21,7 @@ from cv_stream_base.rules.state_machine import RuleStateHub, RuleStateSnapshot
 class _RegisteredMultiRule:
     config: MultiStreamRuleConfig
     instance: MultiStreamRule | None
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class RuleCoordinator:
@@ -65,7 +66,10 @@ class RuleCoordinator:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=cfg.rule))
             if cfg.rule_id in validated_entries:
                 raise ValueError(t("api.rule.duplicate_multi_id", locale=locale, rule_id=cfg.rule_id))
-            unique_streams = tuple(sorted(set(cfg.stream_ids)))
+            deduped_streams = [sid.strip() for sid in dict.fromkeys(cfg.stream_ids) if sid.strip()]
+            unique_streams = tuple(sorted(set(deduped_streams)))
+            if len(unique_streams) < 2:
+                raise ValueError(f"Multi-stream rule '{cfg.rule_id}' requires at least 2 distinct non-empty stream_ids")
             combo_key = (cfg.rule, unique_streams)
             if combo_key in seen_combos:
                 raise ValueError(
@@ -78,9 +82,7 @@ class RuleCoordinator:
                 )
             seen_combos[combo_key] = cfg.rule_id
             validated_params = spec.params_model.model_validate(cfg.params).model_dump()
-            normalized_cfg = cfg.model_copy(
-                update={"params": validated_params, "stream_ids": list(dict.fromkeys(cfg.stream_ids))}
-            )
+            normalized_cfg = cfg.model_copy(update={"params": validated_params, "stream_ids": deduped_streams})
             instance = spec.factory(validated_params) if normalized_cfg.enabled else None
             validated_entries[normalized_cfg.rule_id] = _RegisteredMultiRule(
                 config=normalized_cfg,
@@ -146,24 +148,25 @@ class RuleCoordinator:
                 if reg.instance is not None and reg.config.enabled and snapshot.stream_id in reg.config.stream_ids
             ]
 
-        # 2) 在锁外逐条执行规则并隔离单条规则异常，避免持锁阻塞或单条规则故障拖垮其余规则
+        # 2) 在锁外逐条执行规则并隔离单条规则异常，同时用每条规则专属锁串行化其内部状态更新
         for reg in matching_rules:
             if reg.instance is None:
                 continue
             try:
-                alerts = reg.instance.evaluate(
-                    latest_view,
-                    trigger_stream_id=snapshot.stream_id,
-                    stream_ids=reg.config.stream_ids,
-                )
-                for alert in alerts:
-                    pending.append((reg.config, alert))
-                if self._rule_state_hub is not None:
-                    get_state_fn = getattr(reg.instance, "get_state_snapshot", None)
-                    if callable(get_state_fn):
-                        rule_state = get_state_fn()
-                        if isinstance(rule_state, RuleStateSnapshot):
-                            pending_states.append(rule_state)
+                with reg.lock:
+                    alerts = reg.instance.evaluate(
+                        latest_view,
+                        trigger_stream_id=snapshot.stream_id,
+                        stream_ids=reg.config.stream_ids,
+                    )
+                    for alert in alerts:
+                        pending.append((reg.config, alert))
+                    if self._rule_state_hub is not None:
+                        get_state_fn = getattr(reg.instance, "get_state_snapshot", None)
+                        if callable(get_state_fn):
+                            rule_state = get_state_fn()
+                            if isinstance(rule_state, RuleStateSnapshot):
+                                pending_states.append(rule_state)
             except Exception as exc:
                 if self._log is not None:
                     self._log.dev_error(
@@ -199,8 +202,9 @@ class RuleCoordinator:
         )
         entry = None
         if self._log is not None:
+            stream_log = self._log.bind(stream_id=snapshot.stream_id)
             if alert.level == "ERROR":
-                entry = self._log.biz_error(
+                entry = stream_log.biz_error(
                     alert.message,
                     message_key=alert.message_key,
                     message_params=alert.message_params,
@@ -209,7 +213,7 @@ class RuleCoordinator:
                     voice=voice_dict,
                 )
             elif alert.level == "WARNING":
-                entry = self._log.biz_warning(
+                entry = stream_log.biz_warning(
                     alert.message,
                     message_key=alert.message_key,
                     message_params=alert.message_params,
@@ -218,7 +222,7 @@ class RuleCoordinator:
                     voice=voice_dict,
                 )
             else:
-                entry = self._log.biz_info(
+                entry = stream_log.biz_info(
                     alert.message,
                     message_key=alert.message_key,
                     message_params=alert.message_params,
