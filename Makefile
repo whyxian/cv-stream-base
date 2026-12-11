@@ -1,6 +1,6 @@
 .PHONY: check check-backend check-frontend check-infra format install-hooks
 
-check: check-backend check-frontend
+check: check-backend check-frontend check-infra
 
 check-backend:
 	@echo "==> [Backend] ruff check + ruff format --check + pyright + pytest"
@@ -18,8 +18,11 @@ check-frontend:
 
 check-infra:
 	@echo "==> [Infra] docker compose config + githooks syntax"
-	docker compose config --quiet
-	docker compose --profile mock config --quiet
+	@if command -v docker >/dev/null 2>&1; then \
+		docker compose config --quiet && docker compose --profile mock config --quiet; \
+	else \
+		echo "WARNING: docker not found, skipping docker compose config check"; \
+	fi
 	bash -n .githooks/pre-commit .githooks/pre-push
 
 format:

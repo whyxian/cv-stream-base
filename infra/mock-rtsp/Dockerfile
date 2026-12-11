@@ -4,7 +4,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /bin/uv
 
 WORKDIR /app
 
@@ -28,4 +28,4 @@ RUN groupadd --system --gid "${APP_GID}" appuser \
 
 USER appuser
 
-CMD ["sh", "-c", "cv-mock-rtsp --dir ${MOCK_VIDEO_DIR:-/mock_videos} --rtsp-base ${MEDIAMTX_RTSP_BASE:-rtsp://mediamtx:8554} --fps ${MOCK_FPS:-25} ${MOCK_SYNTHETIC_IF_EMPTY:+--synthetic-if-empty} --synthetic-count ${MOCK_SYNTHETIC_COUNT:-2}"]
+CMD ["sh", "-c", "SYNTHETIC_FLAG=''; if [ \"${MOCK_SYNTHETIC_IF_EMPTY:-}\" = \"true\" ] || [ \"${MOCK_SYNTHETIC_IF_EMPTY:-}\" = \"1\" ]; then SYNTHETIC_FLAG='--synthetic-if-empty'; fi; exec cv-mock-rtsp --dir \"${MOCK_VIDEO_DIR:-/mock_videos}\" --rtsp-base \"${MEDIAMTX_RTSP_BASE:-rtsp://mediamtx:8554}\" --fps \"${MOCK_FPS:-25}\" ${SYNTHETIC_FLAG} --synthetic-count \"${MOCK_SYNTHETIC_COUNT:-2}\""]

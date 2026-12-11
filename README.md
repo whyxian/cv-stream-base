@@ -34,11 +34,15 @@ cv-stream-base/
 │   ├── code-commenting-spec.md     # 中文代码注释规范（开发与 AI 协作通用版）
 │   ├── three-tier-logging-spec.md  # 三层日志体系通用规范与跨项目迁移指南
 │   └── voice-announcement.md       # 跨端语音播报架构与后端 TTS 音频接口扩展指南
-├── docker-compose.yml          # 一键起 MediaMTX + 可选 Mock RTSP 服务
+├── docker-compose.yml          # 一键起 MediaMTX + 后端 + Nginx 前端 + 可选 Mock RTSP 服务
 ├── mock_videos/                # 放入现场测试视频，自动转成 RTSP 流
 ├── infra/
+│   ├── backend/Dockerfile      # 后端生产容器镜像（Python + FFmpeg + OpenCV）
+│   ├── frontend/
+│   │   ├── Dockerfile          # 前端多阶段构建（Node/pnpm + Nginx 非特权运行）
+│   │   └── nginx.conf          # Nginx 静态托管、/api 与 SSE 反代及安全头配置
 │   ├── mediamtx/mediamtx.yml   # 开启 RTSP / WebRTC(WHEP) / HLS
-│   └── mock-rtsp/Dockerfile
+│   └── mock-rtsp/Dockerfile    # Mock RTSP 测试源容器镜像
 ├── backend/                    # Python (uv + FastAPI + PyAV + OpenCV + SQLite)
 │   ├── config/settings.yaml    # 默认基础配置、推流参数、三层日志开关
 │   ├── src/cv_stream_base/
@@ -61,8 +65,12 @@ cv-stream-base/
         ├── i18n/               # 前端强类型中英双语词典
         ├── voice/              # 跨端语音播报队列与 4 级兼容降级驱动
         ├── sdk/                # REST 客户端、WebRTC WHEP 播放器 Hook
-        ├── stores/             # 流状态 / 全局单连接 SSE 日志 / 语音播报 Store
+        ├── stores/             # 流状态 / 全局 SSE 日志 / 语音播报 / 规则状态 Store
+        │   └── useRuleStateStore.ts
         └── components/         # 监控大屏组件 + 三栏配置工作台 + 语音控制浮层
+            ├── ConfirmDialog.tsx
+            ├── stream-config/  # 摄像头接入配置表单与工作区子组件
+            └── workflow/       # 跨摄像头联动规则工作流节点与画布组件
 ```
 
 ---

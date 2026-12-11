@@ -20,7 +20,7 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 # 配置非特权 nginx 用户运行环境与可写目录（静态资源与 Nginx 配置保持 root 只读，PID 重定向至 /tmp/nginx.pid）
 RUN mkdir -p /var/cache/nginx /var/log/nginx /var/run \
     && chown -R nginx:nginx /var/cache/nginx /var/log/nginx /var/run \
-    && sed -i 's|/run/nginx.pid|/tmp/nginx.pid|g' /etc/nginx/nginx.conf
+    && sed -i 's|/var/run/nginx.pid|/tmp/nginx.pid|g; s|/run/nginx.pid|/tmp/nginx.pid|g; /^user /d' /etc/nginx/nginx.conf
 
 USER nginx
 

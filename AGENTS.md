@@ -30,7 +30,7 @@
 make install-hooks
 ```
 
-日常手动执行全栈校验：
+日常手动执行全栈校验（`check-backend` + `check-frontend` + `check-infra`）：
 
 ```bash
 make check
@@ -38,5 +38,6 @@ make check
 
 分端命令：
 - 后端：`make check-backend`（`ruff check` + `ruff format --check` + `pyright` + `pytest`）
-- 前端：`make check-frontend`（`biome check` + `tsc --noEmit` + `vite build`）
+- 前端：`make check-frontend`（`biome check` + `tsc --noEmit` + `pnpm test` / `vitest` + `vite build`）
+- 基础设施：`make check-infra`（`docker compose config` + `.githooks` 语法检查）
 - 自动格式化：`make format`

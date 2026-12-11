@@ -28,7 +28,11 @@ if echo "$STAGED_FILES" | grep -q '^frontend/'; then
 fi
 
 if echo "$STAGED_FILES" | grep -qE '^(docker-compose\.yml|infra/)'; then
-  echo "==> [pre-commit] Checking docker compose config..."
-  docker compose config --quiet
-  docker compose --profile mock config --quiet
+  if command -v docker >/dev/null 2>&1; then
+    echo "==> [pre-commit] Checking docker compose config..."
+    docker compose config --quiet
+    docker compose --profile mock config --quiet
+  else
+    echo "==> [pre-commit] WARNING: docker not found, skipping docker compose config check"
+  fi
 fi
