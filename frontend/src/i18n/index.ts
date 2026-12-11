@@ -71,7 +71,7 @@ export function getCurrentLocale(): Locale {
 function interpolate(template: string, params?: Record<string, unknown>): string {
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (match, key: string) => {
-    const val = params[key];
+    const val = Object.hasOwn(params, key) ? params[key] : undefined;
     return val === undefined || val === null ? match : String(val);
   });
 }
@@ -92,7 +92,7 @@ export function tDynamic(
 ): string {
   const active = locale ?? getCurrentLocale();
   const catalog = CATALOGS[active] as Record<string, string>;
-  if (key in catalog) {
+  if (Object.hasOwn(catalog, key)) {
     return interpolate(catalog[key], params);
   }
   return fallback || key;
@@ -112,14 +112,14 @@ export function formatBizLog(
   const catalog = CATALOGS[active] as Record<string, string>;
 
   let message = entry.message;
-  if (entry.message_key && entry.message_key in catalog) {
+  if (entry.message_key && Object.hasOwn(catalog, entry.message_key)) {
     message = interpolate(catalog[entry.message_key], entry.message_params);
   }
 
   let hint = entry.hint;
   if (entry.error_code) {
     const hintKey = `log.err.${entry.error_code.toLowerCase().replace(/-/g, "_")}_hint`;
-    if (hintKey in catalog) {
+    if (Object.hasOwn(catalog, hintKey)) {
       hint = catalog[hintKey];
     }
   }

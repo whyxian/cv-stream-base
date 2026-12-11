@@ -46,11 +46,16 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     const isServerSwitch = lastApiBaseUrl !== null && lastApiBaseUrl !== apiBaseUrl;
     lastApiBaseUrl = apiBaseUrl;
 
-    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目与状态机快照
+    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目与状态机快照，
+    //    否则从保留条目重建 seenIds 防止同源重连补发 150 条重复日志
     get().disconnect();
     if (isServerSwitch) {
       set({ entries: [] });
       useRuleStateStore.getState().clear();
+    } else {
+      for (const entry of get().entries) {
+        seenIds.add(entry.id);
+      }
     }
 
     const openEventSource = () => {
@@ -59,8 +64,10 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
         activeEventSource = null;
       }
 
-      set({ sseStatus: "connecting", connectedUrl: url });
-      const es = new EventSource(url);
+      // 每次建连/退避重连时重新拼接 SSE URL，确保能携带最新 apiToken
+      const currentUrl = buildBizLogSseUrl(apiBaseUrl, 150);
+      set({ sseStatus: "connecting", connectedUrl: currentUrl });
+      const es = new EventSource(currentUrl);
       activeEventSource = es;
 
       es.onopen = () => {
@@ -71,6 +78,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
 
       // 3) 消费 biz_log 事件：按 entry.id 内存去重，超出上限时按 FIFO 淘汰旧日志并同步清理 seenIds 防内存泄漏
       es.addEventListener("biz_log", (evt) => {
+        if (activeEventSource !== es) return;
         try {
           const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
           if (seenIds.has(entry.id)) return;
@@ -93,6 +101,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
 
       // 3.1) 复用同一条 SSE 连接消费后处理状态机全量快照与增量跃迁事件（不污染业务日志框）
       es.addEventListener("rule_state_snapshot", (evt) => {
+        if (activeEventSource !== es) return;
         try {
           const items = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot[];
           if (Array.isArray(items)) {
@@ -104,6 +113,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
       });
 
       es.addEventListener("rule_state", (evt) => {
+        if (activeEventSource !== es) return;
         try {
           const snap = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot;
           if (snap && typeof snap.state_key === "string") {
@@ -126,7 +136,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
             reconnectAttempt += 1;
             reconnectTimer = globalThis.setTimeout(() => {
               reconnectTimer = null;
-              if (get().connectedUrl === url) {
+              if (get().connectedUrl !== null && lastApiBaseUrl === apiBaseUrl) {
                 openEventSource();
               }
             }, delayMs);
@@ -149,15 +159,23 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     set({ sseStatus: "disconnected", connectedUrl: null });
   },
 
-  // 全量清空时同步重置 seenIds；按单路 streamId 清理时仅过滤展示数组，避免重连补发时旧日志回流
+  // 全量清空或按单路 streamId 清理时，同步从 seenIds 移除对应条目 ID，避免后续事件被误去重
   clear: (streamId) => {
     if (!streamId) {
       seenIds.clear();
       set({ entries: [] });
       return;
     }
-    set((state) => ({
-      entries: state.entries.filter((e) => e.stream_id !== streamId),
-    }));
+    set((state) => {
+      const kept: BizLogEntry[] = [];
+      for (const entry of state.entries) {
+        if (entry.stream_id === streamId) {
+          seenIds.delete(entry.id);
+        } else {
+          kept.push(entry);
+        }
+      }
+      return { entries: kept };
+    });
   },
 }));

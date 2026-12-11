@@ -35,6 +35,7 @@ export class VoiceAnnouncer {
   private readonly lastSpokenAt = new Map<string, { at: number; ttlMs: number }>();
 
   private speaking = false;
+  private drainGen = 0;
   private activeProvider: VoiceProvider | null = null;
   private activePriority: VoicePriority = "low";
   private onStateChange?: (state: {
@@ -71,7 +72,7 @@ export class VoiceAnnouncer {
     if (!cleaned && !opts.audioUrl) return;
 
     // 1) 客户端防轰炸冷却检查，并清理已过期的冷却记录防止内存泄漏
-    const dedupKey = meta?.dedupKey || cleaned;
+    const dedupKey = meta?.dedupKey || cleaned || opts.audioUrl || "";
     const cooldownMs = Math.max(0, (meta?.cooldownSec ?? 0) * 1000);
     const now = Date.now();
     for (const [key, entry] of this.lastSpokenAt) {
@@ -79,12 +80,11 @@ export class VoiceAnnouncer {
         this.lastSpokenAt.delete(key);
       }
     }
-    if (cooldownMs > 0) {
+    if (cooldownMs > 0 && dedupKey) {
       const prev = this.lastSpokenAt.get(dedupKey);
       if (prev !== undefined && now - prev.at < cooldownMs) {
         return;
       }
-      this.lastSpokenAt.set(dedupKey, { at: now, ttlMs: cooldownMs });
     }
 
     const shouldInterrupt = Boolean(meta?.interrupt || opts.priority === "urgent");
@@ -100,7 +100,8 @@ export class VoiceAnnouncer {
       this.queue.push(item);
     }
 
-    // 3) 队列上限保护：超出 MAX_QUEUE_SIZE 时丢弃最旧的低优先级条目，保持实时性
+    // 3) 队列上限保护：超出 MAX_QUEUE_SIZE 时丢弃最旧的低优先级条目；仅当当前条目保留在队列中才记录冷却时间
+    let wasDropped = false;
     while (this.queue.length > MAX_QUEUE_SIZE) {
       let dropIdx = 0;
       for (let i = 1; i < this.queue.length; i++) {
@@ -111,7 +112,14 @@ export class VoiceAnnouncer {
           dropIdx = i;
         }
       }
-      this.queue.splice(dropIdx, 1);
+      const [dropped] = this.queue.splice(dropIdx, 1);
+      if (dropped === item) {
+        wasDropped = true;
+      }
+    }
+
+    if (!wasDropped && cooldownMs > 0 && dedupKey) {
+      this.lastSpokenAt.set(dedupKey, { at: now, ttlMs: cooldownMs });
     }
 
     if (!this.speaking) {
@@ -120,6 +128,7 @@ export class VoiceAnnouncer {
   }
 
   stopAll(): void {
+    this.drainGen += 1;
     this.queue.length = 0;
     this.activeProvider?.stop();
     this.activeProvider = null;
@@ -130,22 +139,25 @@ export class VoiceAnnouncer {
   private async drain(): Promise<void> {
     if (this.speaking) return;
     this.speaking = true;
+    const myGen = ++this.drainGen;
 
     try {
-      while (this.queue.length > 0) {
+      while (this.queue.length > 0 && myGen === this.drainGen) {
         const next = this.queue.shift();
         if (!next) continue;
         this.activePriority = next.opts.priority;
-        await this.speakWithFallback(next);
+        await this.speakWithFallback(next, myGen);
       }
     } finally {
-      this.speaking = false;
-      this.activeProvider = null;
-      this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
+      if (myGen === this.drainGen) {
+        this.speaking = false;
+        this.activeProvider = null;
+        this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
+      }
     }
   }
 
-  private async speakWithFallback(item: QueueItem): Promise<void> {
+  private async speakWithFallback(item: QueueItem, myGen: number): Promise<void> {
     const candidates: VoiceProvider[] = [];
     if (item.opts.audioUrl && this.audioUrlProvider.isSupported()) {
       candidates.push(this.audioUrlProvider);
@@ -157,12 +169,14 @@ export class VoiceAnnouncer {
     }
 
     for (const provider of candidates) {
+      if (myGen !== this.drainGen) return;
       this.activeProvider = provider;
       this.onStateChange?.({ speakingText: item.text, providerId: provider.id });
       try {
         await provider.speak(item.text, item.opts);
         return;
       } catch {
+        if (myGen !== this.drainGen) return;
         // 当前驱动播放失败（如缺少系统语音包或被限制），自动尝试下一个降级驱动
       }
     }

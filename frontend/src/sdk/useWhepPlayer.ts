@@ -30,6 +30,7 @@ export function useWhepPlayer(
   }, []);
 
   useEffect(() => {
+    void nonce;
     let cancelled = false;
     let attempt = 0;
 
@@ -63,19 +64,31 @@ export function useWhepPlayer(
 
       const session = new WhepSession(whepUrl, {
         onStream: (mediaStream) => {
-          if (cancelled) return;
-          // 首帧媒体流到达后归零退避计数，并尝试自动播放（吞掉浏览器自动播放策略异常）
+          if (cancelled || sessionRef.current !== session) return;
+          // 首帧媒体流到达后归零退避计数，并尝试自动播放（若触发自动播放策略拦截则静音重试）
           attempt = 0;
           setErrorText(null);
-          if (videoRef.current) {
-            videoRef.current.srcObject = mediaStream;
-            videoRef.current.play().catch(() => {});
+          const video = videoRef.current;
+          if (video) {
+            video.srcObject = mediaStream;
+            video.play().catch((err: unknown) => {
+              if (err instanceof DOMException && err.name === "NotAllowedError" && !video.muted) {
+                video.muted = true;
+                video.play().catch(() => {});
+              }
+            });
           }
         },
         onStatus: (nextStatus, detail) => {
-          if (cancelled) return;
+          if (cancelled || sessionRef.current !== session) return;
           setStatus(nextStatus);
-          if (nextStatus === "reconnecting") {
+          if (nextStatus === "playing") {
+            setErrorText(null);
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = null;
+            }
+          } else if (nextStatus === "reconnecting") {
             setErrorText(detail ?? t("ui.sdk.whep_disconnected"));
             scheduleRetry();
           }
@@ -86,7 +99,7 @@ export function useWhepPlayer(
       try {
         await session.start();
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || sessionRef.current !== session) return;
         const msg = err instanceof Error ? err.message : String(err);
         setErrorText(msg);
         setStatus("reconnecting");
@@ -119,6 +132,11 @@ export function useWhepPlayer(
     (filename = "snapshot.png") => {
       const video = videoRef.current;
       if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+      const safeFilename =
+        filename
+          .replace(/[/\\?%*:|"<>]/g, "_")
+          .replace(/^\.+/, "")
+          .trim() || "snapshot.png";
       const canvas = document.createElement("canvas");
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
@@ -129,9 +147,11 @@ export function useWhepPlayer(
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.download = filename;
+        link.download = safeFilename;
         link.href = url;
+        document.body.appendChild(link);
         link.click();
+        link.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, "image/png");
     },

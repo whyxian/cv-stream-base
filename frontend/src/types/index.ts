@@ -65,6 +65,15 @@ export interface InferenceServiceConfig {
   output_mode?: "json" | "image";
 }
 
+/** 推流编码器标识（保留常见编码器字面量提示，同时兼容后端动态下发值） */
+export type PublishEncoder =
+  | "auto"
+  | "libx264"
+  | "h264_nvenc"
+  | "h264_videotoolbox"
+  | "h264_qsv"
+  | (string & {});
+
 /** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、绑定的推理服务 ID 与单流后处理规则链） */
 export interface StreamItemConfig {
   stream_id: string;
@@ -83,7 +92,7 @@ export interface StreamItemConfig {
   publish_width: number;
   publish_height: number;
   publish_bitrate: string;
-  publish_encoder: string;
+  publish_encoder: PublishEncoder;
   inference_service_id: string;
   rules: RuleBindingConfig[];
 }

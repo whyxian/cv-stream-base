@@ -30,7 +30,10 @@ export class WhepSession {
   private resourceUrl: string | null = null;
   private closed = false;
   private deliveredStream: MediaStream | null = null;
+  private hasDeliveredVideo = false;
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private handshakeAbort: AbortController | null = null;
+  private cancelIceGathering: (() => void) | null = null;
   private readonly whepUrl: string;
   private readonly callbacks: WhepSessionCallbacks;
 
@@ -49,112 +52,149 @@ export class WhepSession {
     });
     this.pc = pc;
 
-    pc.addTransceiver("video", { direction: "recvonly" });
-    pc.addTransceiver("audio", { direction: "recvonly" });
+    try {
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "recvonly" });
 
-    // 2) 监听远端媒体轨道与连接状态变化：按 MediaStream 去重，避免音视频双轨重复触发播放
-    pc.ontrack = (event) => {
-      if (this.closed) return;
-      const [remoteStream] = event.streams;
-      if (remoteStream && this.deliveredStream !== remoteStream) {
+      // 2) 监听远端媒体轨道与连接状态变化：按 MediaStream 去重，且已交付视频流时不让独立音频流覆盖 srcObject
+      pc.ontrack = (event) => {
+        if (this.closed) return;
+        const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
+        if (this.deliveredStream === remoteStream) return;
+        const isVideoStream =
+          (remoteStream.getVideoTracks?.().length ?? 0) > 0 || event.track?.kind === "video";
+        if (this.hasDeliveredVideo && !isVideoStream) {
+          return;
+        }
+        if (isVideoStream) {
+          this.hasDeliveredVideo = true;
+        }
         this.deliveredStream = remoteStream;
         this.callbacks.onStream(remoteStream);
         this.callbacks.onStatus("playing");
-      }
-    };
+      };
 
-    pc.onconnectionstatechange = () => {
-      if (this.closed) return;
-      const state = pc.connectionState;
-      if (state === "connected") {
-        this.clearDisconnectTimer();
-        this.callbacks.onStatus("playing");
-      } else if (state === "disconnected") {
-        // 短暂网络抖动给予 3s 宽限期，若未恢复再触发重连
-        if (this.disconnectTimer === null) {
-          this.disconnectTimer = globalThis.setTimeout(() => {
-            this.disconnectTimer = null;
-            if (!this.closed && this.pc?.connectionState === "disconnected") {
-              this.callbacks.onStatus("reconnecting", "WebRTC state: disconnected");
-            }
-          }, DISCONNECT_GRACE_MS);
+      pc.onconnectionstatechange = () => {
+        if (this.closed) return;
+        const state = pc.connectionState;
+        if (state === "connected") {
+          this.clearDisconnectTimer();
+          this.callbacks.onStatus("playing");
+        } else if (state === "disconnected") {
+          // 短暂网络抖动给予 3s 宽限期，若未恢复再触发重连
+          if (this.disconnectTimer === null) {
+            this.disconnectTimer = globalThis.setTimeout(() => {
+              this.disconnectTimer = null;
+              if (!this.closed && this.pc?.connectionState === "disconnected") {
+                this.callbacks.onStatus("reconnecting", "WebRTC state: disconnected");
+              }
+            }, DISCONNECT_GRACE_MS);
+          }
+        } else if (state === "failed" || state === "closed") {
+          this.clearDisconnectTimer();
+          this.callbacks.onStatus("reconnecting", `WebRTC state: ${state}`);
         }
-      } else if (state === "failed" || state === "closed") {
-        this.clearDisconnectTimer();
-        this.callbacks.onStatus("reconnecting", `WebRTC state: ${state}`);
+      };
+
+      // 3) 生成本地 SDP Offer 并等待 ICE 候选收集（带 1.5s 超时兜底，避免慢网卡导致握手长时间阻塞）
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await this.waitForIceGathering(pc, 1500);
+
+      if (this.closed) return;
+      const localSdp = pc.localDescription?.sdp;
+      if (!localSdp) {
+        throw new Error("Failed to gather local SDP offer");
       }
-    };
 
-    // 3) 生成本地 SDP Offer 并等待 ICE 候选收集（带 1.5s 超时兜底，避免慢网卡导致握手长时间阻塞）
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await this.waitForIceGathering(pc, 1500);
+      // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch（带 10s 超时）
+      const bridge = getDesktopBridge();
+      let answerSdp: string;
+      let locationHeader: string | null = null;
 
-    if (this.closed) return;
-    const localSdp = pc.localDescription?.sdp;
-    if (!localSdp) {
-      throw new Error("Failed to gather local SDP offer");
-    }
-
-    // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch（带 10s 超时）
-    const bridge = getDesktopBridge();
-    let answerSdp: string;
-    let locationHeader: string | null = null;
-
-    if (bridge?.whepPost) {
-      const res = await bridge.whepPost(this.whepUrl, localSdp);
-      if (!res.ok) {
-        throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
-      }
-      locationHeader = res.location;
-      answerSdp = res.sdp;
-    } else {
-      const controller = new AbortController();
-      const timeoutId = globalThis.setTimeout(() => {
-        controller.abort(new Error("WHEP handshake timeout"));
-      }, WHEP_HANDSHAKE_TIMEOUT_MS);
-      try {
-        const res = await fetch(this.whepUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/sdp" },
-          body: localSdp,
-          signal: controller.signal,
-        });
+      if (bridge?.whepPost) {
+        const res = await bridge.whepPost(this.whepUrl, localSdp);
         if (!res.ok) {
           throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
         }
-        locationHeader = res.headers.get("Location");
-        answerSdp = await res.text();
-      } finally {
-        globalThis.clearTimeout(timeoutId);
+        locationHeader = res.location;
+        answerSdp = res.sdp;
+      } else {
+        const controller = new AbortController();
+        this.handshakeAbort = controller;
+        const timeoutId = globalThis.setTimeout(() => {
+          controller.abort(new Error("WHEP handshake timeout"));
+        }, WHEP_HANDSHAKE_TIMEOUT_MS);
+        try {
+          const res = await fetch(this.whepUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/sdp" },
+            body: localSdp,
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
+          }
+          locationHeader = res.headers.get("Location");
+          answerSdp = await res.text();
+        } finally {
+          globalThis.clearTimeout(timeoutId);
+          if (this.handshakeAbort === controller) {
+            this.handshakeAbort = null;
+          }
+        }
       }
-    }
 
-    // 5) 解析 Location 头保存 WHEP 会话资源 URL；若握手期间已调用 close()，立即补发 DELETE 释放服务端资源
-    const resolvedResourceUrl = locationHeader
-      ? new URL(locationHeader, this.whepUrl).toString()
-      : null;
+      // 5) 解析 Location 头保存 WHEP 会话资源 URL；支持同源相对路径如 /whep/...
+      const baseUrl =
+        typeof window !== "undefined" && window.location?.href
+          ? new URL(this.whepUrl, window.location.href).toString()
+          : this.whepUrl;
+      const resolvedResourceUrl = locationHeader
+        ? new URL(locationHeader, baseUrl).toString()
+        : null;
 
-    if (this.closed) {
+      if (this.closed) {
+        if (resolvedResourceUrl) {
+          this.deleteResource(resolvedResourceUrl);
+        }
+        return;
+      }
+
       if (resolvedResourceUrl) {
-        this.deleteResource(resolvedResourceUrl);
+        this.resourceUrl = resolvedResourceUrl;
       }
-      return;
-    }
 
-    if (resolvedResourceUrl) {
-      this.resourceUrl = resolvedResourceUrl;
+      await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    } catch (err) {
+      this.close();
+      throw err;
     }
-
-    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
   }
 
   close(): void {
-    // 1) 标记已关闭并清理定时器与事件回调，防止异步回调在会话销毁后污染上层状态
+    // 1) 标记已关闭并清理定时器、握手请求与事件回调，防止异步回调在会话销毁后污染上层状态
     this.closed = true;
-    this.deliveredStream = null;
+    this.hasDeliveredVideo = false;
     this.clearDisconnectTimer();
+    if (this.cancelIceGathering) {
+      this.cancelIceGathering();
+      this.cancelIceGathering = null;
+    }
+    if (this.handshakeAbort) {
+      this.handshakeAbort.abort(new Error("WHEP session closed"));
+      this.handshakeAbort = null;
+    }
+    if (this.deliveredStream) {
+      for (const track of this.deliveredStream.getTracks?.() ?? []) {
+        track.stop();
+      }
+      this.deliveredStream = null;
+    }
     if (this.pc) {
+      for (const receiver of this.pc.getReceivers?.() ?? []) {
+        receiver.track?.stop();
+      }
       this.pc.ontrack = null;
       this.pc.onconnectionstatechange = null;
       this.pc.close();
@@ -180,7 +220,15 @@ export class WhepSession {
     if (bridge?.whepDelete) {
       bridge.whepDelete(targetUrl).catch(() => {});
     } else {
-      fetch(targetUrl, { method: "DELETE" }).catch(() => {});
+      const signal =
+        typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+          ? AbortSignal.timeout(5_000)
+          : undefined;
+      fetch(targetUrl, {
+        method: "DELETE",
+        keepalive: true,
+        signal,
+      }).catch(() => {});
     }
   }
 
@@ -193,19 +241,24 @@ export class WhepSession {
       return Promise.resolve();
     }
     return new Promise((resolve) => {
-      const timer = window.setTimeout(() => {
+      const finish = () => {
+        globalThis.clearTimeout(timer);
         pc.removeEventListener("icegatheringstatechange", onStateChange);
+        if (this.cancelIceGathering === finish) {
+          this.cancelIceGathering = null;
+        }
         resolve();
-      }, timeoutMs);
+      };
+
+      const timer = globalThis.setTimeout(finish, timeoutMs);
 
       const onStateChange = () => {
         if (pc.iceGatheringState === "complete") {
-          window.clearTimeout(timer);
-          pc.removeEventListener("icegatheringstatechange", onStateChange);
-          resolve();
+          finish();
         }
       };
 
+      this.cancelIceGathering = finish;
       pc.addEventListener("icegatheringstatechange", onStateChange);
     });
   }

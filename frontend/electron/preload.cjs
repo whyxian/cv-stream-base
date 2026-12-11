@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld("cvDesktop", {
   },
   whepPost: (url, sdp) => ipcRenderer.invoke("whep:post", { url, sdp }),
   whepDelete: (url) => ipcRenderer.invoke("whep:delete", { url }),
-  speak: (text, opts) => ipcRenderer.invoke("tts:speak", { text, ...(opts || {}) }),
+  speak: (text, opts) =>
+    ipcRenderer.invoke("tts:speak", {
+      text,
+      rate: opts?.rate,
+      volume: opts?.volume,
+      locale: opts?.locale,
+    }),
   stopSpeak: () => ipcRenderer.invoke("tts:stop"),
 });

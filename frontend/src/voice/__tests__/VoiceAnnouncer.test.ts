@@ -132,4 +132,95 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
     expect(internal.lastSpokenAt.has("k2")).toBe(true);
     announcer.stopAll();
   });
+
+  it("rejects unsupported audio_url protocols", async () => {
+    const provider = new AudioUrlProvider();
+    await expect(
+      provider.speak("bad", {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "file:///etc/passwd",
+      }),
+    ).rejects.toThrow("Unsupported audio_url protocol");
+  });
+
+  it("does not let previous drain() finally clobber a new drain() after stopAll()", async () => {
+    const states: Array<string | null> = [];
+    const announcer = new VoiceAnnouncer((state) => {
+      states.push(state.speakingText);
+    });
+
+    announcer.enqueue(
+      "first-audio",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/1.mp3",
+      },
+      { cooldownSec: 0 },
+    );
+
+    await Promise.resolve();
+    expect(MockAudio.instances).toHaveLength(1);
+
+    announcer.stopAll();
+    announcer.enqueue(
+      "second-audio",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/2.mp3",
+      },
+      { cooldownSec: 0 },
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(states[states.length - 1]).toBe("second-audio");
+
+    MockAudio.instances[1].onended?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(states[states.length - 1]).toBeNull();
+  });
+
+  it("does not record cooldown when a low-priority item is dropped from full queue", () => {
+    const announcer = new VoiceAnnouncer();
+    const internal = announcer as unknown as { lastSpokenAt: Map<string, unknown> };
+
+    for (let i = 0; i < 4; i++) {
+      announcer.enqueue(
+        `high-${i}`,
+        {
+          locale: "zh-CN",
+          rate: 1,
+          volume: 1,
+          priority: "high",
+          audioUrl: `https://example.com/h${i}.mp3`,
+        },
+        { dedupKey: `h-${i}`, cooldownSec: 10 },
+      );
+    }
+
+    announcer.enqueue(
+      "dropped-low",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "low",
+        audioUrl: "https://example.com/low.mp3",
+      },
+      { dedupKey: "low-key", cooldownSec: 10 },
+    );
+
+    expect(internal.lastSpokenAt.has("low-key")).toBe(false);
+    announcer.stopAll();
+  });
 });

@@ -81,9 +81,13 @@ describe("WhepSession", () => {
 
     await startPromise;
 
-    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8889/cam1/whep/session-123", {
-      method: "DELETE",
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8889/cam1/whep/session-123",
+      expect.objectContaining({
+        method: "DELETE",
+        keepalive: true,
+      }),
+    );
     expect(MockRTCPeerConnection.instances[0].setRemoteDescription).not.toHaveBeenCalled();
   });
 
@@ -126,9 +130,32 @@ describe("WhepSession", () => {
     await session.start();
 
     const pc = MockRTCPeerConnection.instances[0];
-    const sharedStream = { id: "stream-1" } as MediaStream;
-    pc.ontrack?.({ streams: [sharedStream] } as unknown as RTCTrackEvent);
-    pc.ontrack?.({ streams: [sharedStream] } as unknown as RTCTrackEvent);
+    const stopTrack = vi.fn();
+    const sharedStream = {
+      id: "stream-1",
+      getVideoTracks: () => [{ kind: "video", stop: stopTrack }],
+      getTracks: () => [{ kind: "video", stop: stopTrack }],
+    } as unknown as MediaStream;
+    pc.ontrack?.({
+      streams: [sharedStream],
+      track: { kind: "video", stop: stopTrack } as unknown as MediaStreamTrack,
+    } as unknown as RTCTrackEvent);
+    pc.ontrack?.({
+      streams: [sharedStream],
+      track: { kind: "audio", stop: vi.fn() } as unknown as MediaStreamTrack,
+    } as unknown as RTCTrackEvent);
+    expect(onStream).toHaveBeenCalledTimes(1);
+
+    // Separate audio-only MediaStream must not overwrite already delivered video stream
+    const audioOnlyStream = {
+      id: "audio-only",
+      getVideoTracks: () => [],
+      getTracks: () => [{ kind: "audio", stop: vi.fn() }],
+    } as unknown as MediaStream;
+    pc.ontrack?.({
+      streams: [audioOnlyStream],
+      track: { kind: "audio", stop: vi.fn() } as unknown as MediaStreamTrack,
+    } as unknown as RTCTrackEvent);
     expect(onStream).toHaveBeenCalledTimes(1);
 
     // Transient disconnect recovered within 3s should not trigger reconnecting
@@ -149,5 +176,6 @@ describe("WhepSession", () => {
     expect(onStatus).toHaveBeenCalledWith("reconnecting", "WebRTC state: disconnected");
 
     session.close();
+    expect(stopTrack).toHaveBeenCalledTimes(1);
   });
 });

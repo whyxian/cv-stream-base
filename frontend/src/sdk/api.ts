@@ -1,4 +1,4 @@
-import { getCurrentLocale, t } from "../i18n";
+import { getCurrentLocale, t, tDynamic } from "../i18n";
 import type {
   BizLogEntry,
   BizLogLevel,
@@ -24,6 +24,7 @@ export const DEFAULT_API_BASE_URL =
       : "http://127.0.0.1:8000";
 
 const API_TOKEN_STORAGE_KEY = "cv_stream_base_api_token";
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 let memoryApiToken: string | null = null;
 
 export function setApiClientToken(token: string): void {
@@ -32,6 +33,7 @@ export function setApiClientToken(token: string): void {
 
 export function getApiToken(): string {
   if (memoryApiToken !== null) return memoryApiToken;
+  if (typeof window === "undefined") return "";
   try {
     return window.localStorage.getItem(API_TOKEN_STORAGE_KEY)?.trim() ?? "";
   } catch {
@@ -41,6 +43,30 @@ export function getApiToken(): string {
 
 function normalizeBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
+}
+
+/**
+ * 为 fetch 请求附加默认超时控制，并可选合并调用方传入的 AbortSignal。
+ */
+function withTimeoutSignal(
+  signal?: AbortSignal,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  if (signal.aborted) {
+    controller.abort(signal.reason);
+    return controller.signal;
+  }
+  signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  timeoutSignal.addEventListener("abort", () => controller.abort(timeoutSignal.reason), {
+    once: true,
+  });
+  return controller.signal;
 }
 
 // 统一构造带 Accept-Language 与可选 X-API-Key 的请求头，确保后端路由报错与鉴权自动跟随前端状态
@@ -70,6 +96,7 @@ async function parseError(res: Response, fallback: string): Promise<string> {
 export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_streams_failed")));
@@ -81,6 +108,7 @@ export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
 export async function fetchStreamsMeta(baseUrl: string): Promise<StreamsMeta> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/meta`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_meta_failed")));
@@ -94,7 +122,7 @@ export async function fetchStreamConfig(
 ): Promise<StreamItemConfig> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/config`,
-    { headers: apiHeaders() },
+    { headers: apiHeaders(), signal: withTimeoutSignal() },
   );
   if (!res.ok) {
     throw new Error(
@@ -112,6 +140,7 @@ export async function createStreamConfig(
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(config),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.create_stream_failed")));
@@ -129,6 +158,7 @@ export async function updateStreamConfig(
     method: "PUT",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(config),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.update_stream_failed")));
@@ -141,6 +171,7 @@ export async function deleteStreamConfig(baseUrl: string, streamId: string): Pro
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`, {
     method: "DELETE",
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.delete_stream_failed")));
@@ -149,14 +180,20 @@ export async function deleteStreamConfig(baseUrl: string, streamId: string): Pro
 
 // --- RTSP 探测与配置批量导入/导出 ---
 
-export async function probeRtspStream(
+export async function probeRtsp(
   baseUrl: string,
-  params: { rtsp_url: string; transport?: "tcp" | "udp"; timeout_sec?: number },
+  payload: {
+    rtsp_url: string;
+    transport?: "tcp" | "udp";
+    timeout_sec?: number;
+    stream_id?: string;
+  },
 ): Promise<RtspProbeResult> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/probe`, {
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(params),
+    body: JSON.stringify(payload),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.probe_failed")));
@@ -164,9 +201,13 @@ export async function probeRtspStream(
   return (await res.json()) as RtspProbeResult;
 }
 
+/** 兼容旧调用方的别名导出，后续统一收敛为 probeRtsp */
+export const probeRtspStream = probeRtsp;
+
 export async function exportStreamConfigs(baseUrl: string): Promise<StreamItemConfig[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/export`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.export_failed")));
@@ -184,6 +225,7 @@ export async function importStreamConfigs(
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items, replace }),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.import_failed")));
@@ -196,6 +238,7 @@ export async function importStreamConfigs(
 export async function fetchInferenceServices(baseUrl: string): Promise<InferenceServiceConfig[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/services`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_services_failed")));
@@ -212,6 +255,7 @@ export async function saveInferenceServices(
     method: "PUT",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items }),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.save_services_failed")));
@@ -225,6 +269,7 @@ export async function saveInferenceServices(
 export async function fetchMultiStreamRules(baseUrl: string): Promise<MultiStreamRuleConfig[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_multi_rules_failed")));
@@ -241,6 +286,7 @@ export async function saveMultiStreamRules(
     method: "PUT",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items }),
+    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.save_multi_rules_failed")));
@@ -254,21 +300,68 @@ export async function saveMultiStreamRules(
 export async function restartStream(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/restart`,
-    { method: "POST", headers: apiHeaders() },
+    { method: "POST", headers: apiHeaders(), signal: withTimeoutSignal() },
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, `Failed to restart stream ${streamId}`));
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic(
+          "ui.sdk.restart_stream_failed",
+          { stream_id: streamId },
+          t("ui.sdk.update_stream_failed"),
+        ),
+      ),
+    );
   }
 }
 
 export async function stopStream(baseUrl: string, streamId: string): Promise<void> {
   const res = await fetch(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/stop`,
-    { method: "POST", headers: apiHeaders() },
+    { method: "POST", headers: apiHeaders(), signal: withTimeoutSignal() },
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, `Failed to stop stream ${streamId}`));
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic(
+          "ui.sdk.stop_stream_failed",
+          { stream_id: streamId },
+          t("ui.sdk.update_stream_failed"),
+        ),
+      ),
+    );
   }
+}
+
+// --- 鉴权校验 ---
+
+export async function verifyAuth(
+  baseUrl: string,
+  tokenOverride?: string,
+): Promise<{ ok: boolean }> {
+  const headers: Record<string, string> = {
+    "Accept-Language": getCurrentLocale(),
+  };
+  const token = tokenOverride !== undefined ? tokenOverride.trim() : getApiToken();
+  if (token) {
+    headers["X-API-Key"] = token;
+  }
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/auth/verify`, {
+    method: "GET",
+    headers,
+    signal: withTimeoutSignal(),
+  });
+  if (!res.ok) {
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic("ui.sdk.verify_auth_failed", undefined, t("ui.sdk.fetch_streams_failed")),
+      ),
+    );
+  }
+  return (await res.json()) as { ok: boolean };
 }
 
 // --- 业务日志 SSE 实时流与历史复盘查询 ---
@@ -280,12 +373,18 @@ export function buildBizLogSseUrl(baseUrl: string, replay = 150): string {
   return `${normalizeBase(baseUrl)}/api/logs/biz/stream?${qs.toString()}`;
 }
 
-export async function fetchBizLogDates(baseUrl: string): Promise<string[]> {
+export async function fetchBizLogDates(baseUrl: string, signal?: AbortSignal): Promise<string[]> {
   const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/dates`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(signal),
   });
   if (!res.ok) {
-    throw new Error(await parseError(res, "Failed to fetch biz log dates"));
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic("ui.sdk.fetch_biz_log_dates_failed", undefined, t("ui.sdk.fetch_streams_failed")),
+      ),
+    );
   }
   const data = (await res.json()) as { dates: string[] };
   return data.dates ?? [];
@@ -300,6 +399,7 @@ export async function fetchBizLogHistory(
     keyword?: string;
     limit?: number;
   },
+  signal?: AbortSignal,
 ): Promise<BizLogEntry[]> {
   // 仅拼接非空筛选条件，避免向后端传递空参数导致误过滤
   const qs = new URLSearchParams({ date: params.date });
@@ -310,17 +410,60 @@ export async function fetchBizLogHistory(
 
   const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/history?${qs.toString()}`, {
     headers: apiHeaders(),
+    signal: withTimeoutSignal(signal),
   });
   if (!res.ok) {
-    throw new Error(await parseError(res, "Failed to fetch biz log history"));
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic(
+          "ui.sdk.fetch_biz_log_history_failed",
+          undefined,
+          t("ui.sdk.fetch_streams_failed"),
+        ),
+      ),
+    );
   }
   const data = (await res.json()) as { items: BizLogEntry[] };
   return data.items ?? [];
 }
 
+/**
+ * 通过 fetch + X-API-Key 请求下载业务日志文件并触发浏览器 Blob 保存，避免在 URL 中泄露 ?token=。
+ */
+export async function downloadBizLogFile(
+  baseUrl: string,
+  date: string,
+  format?: "log" | "jsonl",
+): Promise<void> {
+  const qs = new URLSearchParams({ date });
+  if (format) qs.set("format", format);
+  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/download?${qs.toString()}`, {
+    headers: apiHeaders(),
+    signal: withTimeoutSignal(),
+  });
+  if (!res.ok) {
+    throw new Error(
+      await parseError(
+        res,
+        tDynamic("ui.sdk.download_biz_log_failed", undefined, t("ui.sdk.export_failed")),
+      ),
+    );
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const safeDate = date.replace(/[/\\?%*:|"<>]/g, "_");
+  link.href = url;
+  link.download = `biz-${safeDate}.${format ?? "log"}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** @deprecated 仅作过渡兼容，请改用 downloadBizLogFile（避免在 URL 中携带凭据） */
 export function buildBizLogDownloadUrl(baseUrl: string, date: string): string {
   const qs = new URLSearchParams({ date });
-  const token = getApiToken();
-  if (token) qs.set("token", token);
   return `${normalizeBase(baseUrl)}/api/logs/biz/download?${qs.toString()}`;
 }

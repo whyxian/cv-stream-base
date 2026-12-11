@@ -47,6 +47,7 @@ interface StreamStoreState {
 
 const initialToken = getInitialApiToken();
 setApiClientToken(initialToken);
+let refreshGen = 0;
 
 export const useStreamStore = create<StreamStoreState>((set, get) => ({
   apiBaseUrl: getInitialApiUrl(),
@@ -83,15 +84,18 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
   setActiveStreamId: (streamId) => set({ activeStreamId: streamId }),
 
   refreshStreams: async () => {
-    const { apiBaseUrl, activeStreamId } = get();
+    const gen = ++refreshGen;
+    const { apiBaseUrl } = get();
     set({ loading: true });
     try {
-      // 1) 拉取后端最新流状态摘要列表
+      // 1) 拉取后端最新流状态摘要列表；若期间已有更新请求发出则丢弃过期响应
       const items = await fetchStreams(apiBaseUrl);
-      // 2) 保持焦点连续性：当前选中流仍在列表中时保留，否则自动回落到第一路流
+      if (gen !== refreshGen) return;
+      // 2) 在 await 后读取最新 activeStreamId，避免并发切换焦点被旧请求覆盖
+      const latestActive = get().activeStreamId;
       const nextActive =
-        activeStreamId && items.some((s) => s.stream_id === activeStreamId)
-          ? activeStreamId
+        latestActive && items.some((s) => s.stream_id === latestActive)
+          ? latestActive
           : (items[0]?.stream_id ?? null);
       set({
         streams: items,
@@ -101,6 +105,7 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
         initialized: true,
       });
     } catch (err) {
+      if (gen !== refreshGen) return;
       set({
         error: err instanceof Error ? err.message : String(err),
         loading: false,

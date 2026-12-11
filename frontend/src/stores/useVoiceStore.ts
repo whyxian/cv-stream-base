@@ -21,8 +21,14 @@ function loadPrefs(): PersistedVoicePrefs {
       const parsed = JSON.parse(raw) as Partial<PersistedVoicePrefs>;
       return {
         enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
-        volume: typeof parsed.volume === "number" ? Math.max(0, Math.min(1, parsed.volume)) : 0.9,
-        rate: typeof parsed.rate === "number" ? Math.max(0.7, Math.min(1.5, parsed.rate)) : 1.05,
+        volume:
+          typeof parsed.volume === "number" && Number.isFinite(parsed.volume)
+            ? Math.max(0, Math.min(1, parsed.volume))
+            : 0.9,
+        rate:
+          typeof parsed.rate === "number" && Number.isFinite(parsed.rate)
+            ? Math.max(0.7, Math.min(1.5, parsed.rate))
+            : 1.05,
         scope: parsed.scope === "focus" ? "focus" : "all",
         mutedStreamIds: Array.isArray(parsed.mutedStreamIds)
           ? parsed.mutedStreamIds.filter((id): id is string => typeof id === "string")
@@ -98,14 +104,14 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   },
 
   setVolume: (volume) => {
-    const clamped = Math.max(0, Math.min(1, volume));
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.9));
     const { enabled, rate, scope, mutedStreamIds } = get();
     savePrefs({ enabled, volume: clamped, rate, scope, mutedStreamIds });
     set({ volume: clamped });
   },
 
   setRate: (rate) => {
-    const clamped = Math.max(0.7, Math.min(1.5, rate));
+    const clamped = Math.max(0.7, Math.min(1.5, Number.isFinite(rate) ? rate : 1.05));
     const { enabled, volume, scope, mutedStreamIds } = get();
     savePrefs({ enabled, volume, rate: clamped, scope, mutedStreamIds });
     set({ rate: clamped });
@@ -158,10 +164,10 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       return;
     }
 
-    // 1) 若设置为“仅播报当前焦点画面”，忽略其他单路流告警（全局跨流告警 stream_id=null 仍播报）
+    // 1) 若设置为“仅播报当前焦点画面”，忽略其他单路流告警；无焦点画面时不播报任何单路流（全局跨流告警 stream_id=null 仍播报）
     if (scope === "focus" && entry.stream_id) {
       const activeId = useStreamStore.getState().activeStreamId;
-      if (activeId && entry.stream_id !== activeId) {
+      if (!activeId || entry.stream_id !== activeId) {
         return;
       }
     }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setApiClientToken } from "../../sdk/api";
 import { useBizLogStore } from "../useBizLogStore";
 
 class MockEventSource {
@@ -120,5 +121,50 @@ describe("useBizLogStore", () => {
     const es3 = MockEventSource.instances[2];
     es3.emit("biz_log", logItem);
     expect(useBizLogStore.getState().entries).toHaveLength(1);
+  });
+
+  it("clears per-stream seenIds in clear(streamId) and seeds seenIds on same-server reconnect", () => {
+    useBizLogStore.getState().connect("http://127.0.0.1:8000");
+    const es1 = MockEventSource.instances[0];
+    const cam1Log = {
+      id: "cam1-1",
+      ts: "2026-01-01T00:00:00Z",
+      stream_id: "cam1",
+      level: "INFO",
+      message: "cam1",
+    };
+    const cam2Log = {
+      id: "cam2-1",
+      ts: "2026-01-01T00:00:01Z",
+      stream_id: "cam2",
+      level: "INFO",
+      message: "cam2",
+    };
+
+    es1.emit("biz_log", cam1Log);
+    es1.emit("biz_log", cam2Log);
+    expect(useBizLogStore.getState().entries).toHaveLength(2);
+
+    // clear("cam1") removes cam1-1 from seenIds so it can be re-ingested
+    useBizLogStore.getState().clear("cam1");
+    expect(useBizLogStore.getState().entries).toHaveLength(1);
+    es1.emit("biz_log", cam1Log);
+    expect(useBizLogStore.getState().entries).toHaveLength(2);
+
+    // Same-server reconnect with new token seeds seenIds from kept entries
+    setApiClientToken("next-token");
+    useBizLogStore.getState().connect("http://127.0.0.1:8000");
+    const es2 = MockEventSource.instances[1];
+    expect(es2.url).toContain("token=next-token");
+
+    // Stale es1 events are ignored
+    es1.emit("biz_log", { ...cam1Log, id: "stale-from-es1" });
+    expect(useBizLogStore.getState().entries).toHaveLength(2);
+
+    // Replayed cam1-1 / cam2-1 on es2 are deduplicated
+    es2.emit("biz_log", cam1Log);
+    es2.emit("biz_log", cam2Log);
+    expect(useBizLogStore.getState().entries).toHaveLength(2);
+    setApiClientToken("");
   });
 });
