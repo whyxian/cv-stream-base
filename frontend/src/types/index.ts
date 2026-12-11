@@ -143,6 +143,7 @@ export interface RuleStateSnapshot {
   scope: "single" | "multi";
   owner_id: string;
   rule_name: string;
+  binding_index?: number;
   rule_label_key: string;
   stream_ids: string[];
   current_state: string;

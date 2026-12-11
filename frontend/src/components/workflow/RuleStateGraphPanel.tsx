@@ -224,6 +224,13 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
             <div className="flex flex-wrap items-center gap-1">
               {activeList.map((item) => {
                 const selected = item.snapshot.state_key === activeItem.snapshot.state_key;
+                const duplicateRuleCount = activeList.filter(
+                  (other) =>
+                    other.snapshot.owner_id === item.snapshot.owner_id &&
+                    other.snapshot.rule_name === item.snapshot.rule_name,
+                ).length;
+                const indexSuffix =
+                  duplicateRuleCount > 1 ? ` #${(item.snapshot.binding_index ?? 0) + 1}` : "";
                 return (
                   <button
                     key={item.snapshot.state_key}
@@ -237,6 +244,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
                     )}
                   >
                     {item.ownerLabel} · {item.ruleMeta.label}
+                    {indexSuffix}
                   </button>
                 );
               })}

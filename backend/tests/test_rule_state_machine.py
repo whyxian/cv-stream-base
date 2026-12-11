@@ -140,6 +140,20 @@ def test_rule_state_hub_dedup_and_api_endpoint(tmp_path: Path) -> None:
     assert hub.publish(snap3) is True
     assert len(hub.list_snapshots(stream_id="cam_01")) == 1
 
+    # 同流绑定两条同名规则时，按 binding_index 独立保存互不覆盖
+    rule_b = ActionSequenceRule({"demo_step_interval_sec": 0.0})
+    rule_b.evaluate(_make_snapshot(frame_id=3, mono_ts=12.0))
+    snap_b = rule_b.get_state_snapshot()
+    assert snap_b is not None
+    snap_b.binding_index = 1
+    assert hub.publish(snap_b) is True
+    all_cam1 = hub.list_snapshots(stream_id="cam_01")
+    assert len(all_cam1) == 2
+    assert {s["state_key"] for s in all_cam1} == {
+        "single:cam_01:action_sequence:0",
+        "single:cam_01:action_sequence:1",
+    }
+
     hub.clear_owner("single", "cam_01")
     assert hub.list_snapshots() == []
 

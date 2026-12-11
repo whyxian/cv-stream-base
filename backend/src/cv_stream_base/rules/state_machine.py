@@ -101,6 +101,7 @@ class RuleStateSnapshot:
     current_state: str
     visited_states: list[str]
     status: Literal["idle", "active", "completed", "fault"] = "active"
+    binding_index: int = 0
     entered_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     cycle_count: int = 0
@@ -110,7 +111,7 @@ class RuleStateSnapshot:
 
     @property
     def state_key(self) -> str:
-        return f"{self.scope}:{self.owner_id}:{self.rule_name}"
+        return f"{self.scope}:{self.owner_id}:{self.rule_name}:{self.binding_index}"
 
     def fingerprint(self) -> tuple[Any, ...]:
         """用于变更去重的核心指纹（忽略仅更新时间戳的稳态帧）。"""
@@ -130,6 +131,7 @@ class RuleStateSnapshot:
             "scope": self.scope,
             "owner_id": self.owner_id,
             "rule_name": self.rule_name,
+            "binding_index": self.binding_index,
             "rule_label_key": self.rule_label_key,
             "stream_ids": list(self.stream_ids),
             "current_state": self.current_state,

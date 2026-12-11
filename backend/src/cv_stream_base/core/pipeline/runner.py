@@ -221,13 +221,14 @@ class StreamPipeline:
                     result=result,
                 )
                 all_alerts: list[AlgoAlert] = list(result.alerts)
-                for rule in self._rules:
+                for binding_idx, rule in enumerate(self._rules):
                     all_alerts.extend(rule.evaluate(snapshot))
                     if self._rule_state_hub is not None:
                         get_state_fn = getattr(rule, "get_state_snapshot", None)
                         if callable(get_state_fn):
                             rule_state = get_state_fn()
                             if isinstance(rule_state, RuleStateSnapshot):
+                                rule_state.binding_index = binding_idx
                                 self._rule_state_hub.publish(rule_state)
 
                 if self._rule_coordinator is not None:
