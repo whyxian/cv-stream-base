@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from cv_stream_base.core.i18n import t
@@ -130,17 +130,29 @@ class RuleCoordinator:
         pending: list[tuple[MultiStreamRuleConfig, AlgoAlert]] = []
         pending_states: list[RuleStateSnapshot] = []
         with self._lock:
-            self._latest[snapshot.stream_id] = snapshot
             if not self._rules:
                 return []
+            # 1) 剥离多 MB 的 rendered_image 避免常驻内存，并在锁内快照最新状态与匹配规则列表
+            if snapshot.result.rendered_image is not None:
+                stripped_result = replace(snapshot.result, rendered_image=None)
+                stored_snapshot = replace(snapshot, result=stripped_result)
+            else:
+                stored_snapshot = snapshot
+            self._latest[snapshot.stream_id] = stored_snapshot
+            latest_view = dict(self._latest)
+            matching_rules = [
+                reg
+                for reg in self._rules.values()
+                if reg.instance is not None and reg.config.enabled and snapshot.stream_id in reg.config.stream_ids
+            ]
 
-            for reg in self._rules.values():
-                if reg.instance is None or not reg.config.enabled:
-                    continue
-                if snapshot.stream_id not in reg.config.stream_ids:
-                    continue
+        # 2) 在锁外逐条执行规则并隔离单条规则异常，避免持锁阻塞或单条规则故障拖垮其余规则
+        for reg in matching_rules:
+            if reg.instance is None:
+                continue
+            try:
                 alerts = reg.instance.evaluate(
-                    self._latest,
+                    latest_view,
                     trigger_stream_id=snapshot.stream_id,
                     stream_ids=reg.config.stream_ids,
                 )
@@ -152,8 +164,17 @@ class RuleCoordinator:
                         rule_state = get_state_fn()
                         if isinstance(rule_state, RuleStateSnapshot):
                             pending_states.append(rule_state)
+            except Exception as exc:
+                if self._log is not None:
+                    self._log.dev_error(
+                        f"Multi-stream rule {reg.config.rule_id} ({reg.config.rule}) evaluation failed",
+                        exc=exc,
+                        rule_id=reg.config.rule_id,
+                        rule=reg.config.rule,
+                        stream_id=snapshot.stream_id,
+                    )
 
-        # 释放锁后再派发状态机快照、日志与异步事件入库，避免持锁阻塞其他流上报
+        # 3) 派发状态机快照、日志与异步事件入库
         if self._rule_state_hub is not None:
             for rule_state in pending_states:
                 self._rule_state_hub.publish(rule_state)
