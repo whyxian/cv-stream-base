@@ -50,20 +50,34 @@ export class AudioUrlProvider implements VoiceProvider {
     this.stop();
     return new Promise((resolve, reject) => {
       const audio = new Audio(parsed.toString());
-      audio.volume = Math.max(0, Math.min(1, opts.volume));
-      audio.playbackRate = Math.max(0.5, Math.min(2.0, opts.rate));
+      audio.volume = Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : 1.0;
+      audio.playbackRate = Number.isFinite(opts.rate)
+        ? Math.max(0.5, Math.min(2.0, opts.rate))
+        : 1.0;
       this.activeAudio = audio;
 
       let settled = false;
-      const loadTimer = globalThis.setTimeout(() => {
+      let loadTimer: ReturnType<typeof globalThis.setTimeout> | null = globalThis.setTimeout(() => {
+        loadTimer = null;
         audio.pause();
         finish(() => reject(new Error(`Audio playback timed out: ${url}`)));
       }, AUDIO_URL_TIMEOUT_MS);
 
+      const clearLoadTimer = () => {
+        if (loadTimer !== null) {
+          globalThis.clearTimeout(loadTimer);
+          loadTimer = null;
+        }
+      };
+
       const cleanup = () => {
-        globalThis.clearTimeout(loadTimer);
+        clearLoadTimer();
         audio.onended = null;
         audio.onerror = null;
+        audio.onplaying = null;
+        audio.oncanplay = null;
+        audio.removeAttribute("src");
+        audio.load();
         if (this.activeAudio === audio) {
           this.activeAudio = null;
           this.activeStop = null;
@@ -81,6 +95,8 @@ export class AudioUrlProvider implements VoiceProvider {
         finish(resolve);
       };
 
+      audio.onplaying = clearLoadTimer;
+      audio.oncanplay = clearLoadTimer;
       audio.onended = () => {
         finish(resolve);
       };
@@ -158,6 +174,7 @@ export class WebSpeechProvider implements VoiceProvider {
       }
 
       let settled = false;
+      let started = false;
       // Chromium 长句防静默保活：每 10s 轻触发一次 pause/resume
       const keepaliveTimer = globalThis.setInterval(() => {
         if (synth.speaking && !synth.paused) {
@@ -166,15 +183,21 @@ export class WebSpeechProvider implements VoiceProvider {
         }
       }, 10_000);
 
-      // 保护定时器：防止某些 Chromium 版本偶发不触发 onend 导致队列永久卡死
+      // 保护定时器：按文本长度动态缩放超时，若从未触发 onstart 则 reject 以便触发原生 TTS / 提示音降级
+      const guardTimeoutMs = Math.max(15_000, text.length * 400);
       const guardTimer = globalThis.setTimeout(() => {
         synth.cancel();
-        finish(resolve);
-      }, 12_000);
+        if (!started) {
+          finish(() => reject(new Error("WebSpeech did not start within timeout")));
+        } else {
+          finish(resolve);
+        }
+      }, guardTimeoutMs);
 
       const cleanup = () => {
         globalThis.clearTimeout(guardTimer);
         globalThis.clearInterval(keepaliveTimer);
+        utter.onstart = null;
         utter.onend = null;
         utter.onerror = null;
         if (this.activeUtterance === utter) {
@@ -197,6 +220,9 @@ export class WebSpeechProvider implements VoiceProvider {
       };
       this.activeResolve = onStop;
 
+      utter.onstart = () => {
+        started = true;
+      };
       utter.onend = () => {
         finish(resolve);
       };
@@ -263,6 +289,7 @@ export class BeepFallbackProvider implements VoiceProvider {
   private activeOscillators: OscillatorNode[] = [];
   private activeTimer: ReturnType<typeof setTimeout> | null = null;
   private activeResolve: (() => void) | null = null;
+  private speakGen = 0;
 
   isSupported(): boolean {
     return (
@@ -282,20 +309,31 @@ export class BeepFallbackProvider implements VoiceProvider {
     if (!AudioCtx) return;
 
     this.stop();
+    const myGen = ++this.speakGen;
 
     if (!this.ctx || this.ctx.state === "closed") {
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === "suspended") {
-      // 超时保护：防止浏览器自动播放策略挂起 resume() 导致调度队列死锁
-      await Promise.race([
-        this.ctx.resume().catch(() => {}),
-        new Promise<void>((r) => {
-          globalThis.setTimeout(r, 500);
-        }),
-      ]);
+      // 超时保护：防止浏览器自动播放策略挂起 resume() 导致调度队列死锁，并在提前 settle 时清理定时器
+      let resumeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+      try {
+        await Promise.race([
+          this.ctx.resume().catch(() => {}),
+          new Promise<void>((r) => {
+            resumeTimer = globalThis.setTimeout(r, 500);
+          }),
+        ]);
+      } finally {
+        if (resumeTimer !== null) {
+          globalThis.clearTimeout(resumeTimer);
+          resumeTimer = null;
+        }
+      }
+      if (myGen !== this.speakGen) return;
       if ((this.ctx.state as AudioContextState) !== "running") return;
     }
+    if (myGen !== this.speakGen) return;
 
     const count = opts.priority === "urgent" ? 3 : 2;
     const freq = opts.priority === "urgent" ? 960 : 740;
@@ -347,6 +385,7 @@ export class BeepFallbackProvider implements VoiceProvider {
   }
 
   stop(): void {
+    this.speakGen += 1;
     for (const osc of this.activeOscillators) {
       try {
         osc.stop();

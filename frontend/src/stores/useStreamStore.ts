@@ -48,6 +48,7 @@ interface StreamStoreState {
 const initialToken = getInitialApiToken();
 setApiClientToken(initialToken);
 let refreshGen = 0;
+let activeRefreshController: AbortController | null = null;
 
 export const useStreamStore = create<StreamStoreState>((set, get) => ({
   apiBaseUrl: getInitialApiUrl(),
@@ -61,12 +62,17 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
   // 1) 规范化并持久化后端 API 地址（保留空字符串以支持同源部署），随后立即刷新流列表以验证连通性
   setApiBaseUrl: (url) => {
     const clean = url.trim().replace(/\/+$/, "");
+    const prev = get().apiBaseUrl.trim().replace(/\/+$/, "");
     try {
       window.localStorage.setItem(STORAGE_KEY, clean);
     } catch {
       // 忽略本地存储写入异常
     }
-    set({ apiBaseUrl: clean });
+    if (clean !== prev) {
+      set({ apiBaseUrl: clean, streams: [], activeStreamId: null, error: null });
+    } else {
+      set({ apiBaseUrl: clean });
+    }
     void get().refreshStreams();
   },
 
@@ -85,11 +91,14 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
 
   refreshStreams: async () => {
     const gen = ++refreshGen;
+    activeRefreshController?.abort();
+    const controller = new AbortController();
+    activeRefreshController = controller;
     const { apiBaseUrl } = get();
     set({ loading: true });
     try {
       // 1) 拉取后端最新流状态摘要列表；若期间已有更新请求发出则丢弃过期响应
-      const items = await fetchStreams(apiBaseUrl);
+      const items = await fetchStreams(apiBaseUrl, controller.signal);
       if (gen !== refreshGen) return;
       // 2) 在 await 后读取最新 activeStreamId，避免并发切换焦点被旧请求覆盖
       const latestActive = get().activeStreamId;
@@ -105,12 +114,16 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
         initialized: true,
       });
     } catch (err) {
-      if (gen !== refreshGen) return;
+      if (gen !== refreshGen || controller.signal.aborted) return;
       set({
         error: err instanceof Error ? err.message : String(err),
         loading: false,
         initialized: true,
       });
+    } finally {
+      if (activeRefreshController === controller) {
+        activeRefreshController = null;
+      }
     }
   },
 

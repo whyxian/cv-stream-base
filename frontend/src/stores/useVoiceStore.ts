@@ -129,6 +129,9 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     const nextMuted = exists
       ? mutedStreamIds.filter((id) => id !== streamId)
       : [...mutedStreamIds, streamId];
+    if (!exists) {
+      getAnnouncer().stopStream(streamId);
+    }
     savePrefs({ enabled, volume, rate, scope, mutedStreamIds: nextMuted });
     set({ mutedStreamIds: nextMuted });
   },
@@ -172,10 +175,13 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       }
     }
 
-    // 2) 按当前界面语言实时翻译 text_key，未命中时回退后端渲染好的默认 text
+    // 2) 按当前界面语言实时翻译 text_key，未命中时仅回退后端渲染好的默认 text（避免把原始 key 念出声）
     const locale = getCurrentLocale();
-    const resolvedText =
-      (voice.text_key ? tDynamic(voice.text_key, voice.text_params, voice.text) : voice.text) || "";
+    const missingSentinel = "\0__VOICE_KEY_MISSING__";
+    const fromKey = voice.text_key
+      ? tDynamic(voice.text_key, voice.text_params, missingSentinel)
+      : missingSentinel;
+    const resolvedText = (fromKey !== missingSentinel ? fromKey : voice.text) || "";
     if (!resolvedText && !voice.audio_url) return;
 
     getAnnouncer().enqueue(
@@ -191,6 +197,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
         interrupt: Boolean(voice.interrupt),
         dedupKey: voice.dedup_key ?? `${entry.stream_id ?? "global"}:${resolvedText}`,
         cooldownSec: voice.cooldown_sec ?? 5,
+        streamId: entry.stream_id ?? null,
       },
     );
   },

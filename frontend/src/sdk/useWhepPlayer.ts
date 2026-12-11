@@ -83,6 +83,7 @@ export function useWhepPlayer(
           if (cancelled || sessionRef.current !== session) return;
           setStatus(nextStatus);
           if (nextStatus === "playing") {
+            attempt = 0;
             setErrorText(null);
             if (retryTimerRef.current !== null) {
               window.clearTimeout(retryTimerRef.current);
@@ -118,11 +119,17 @@ export function useWhepPlayer(
       }, delayMs);
     };
 
+    const handlePageHide = () => {
+      sessionRef.current?.close();
+    };
+    window.addEventListener("pagehide", handlePageHide);
+
     void connect();
 
     // 5) 组件卸载或 whepUrl/nonce 变更时置 cancelled，防止旧会话异步回调污染新连接
     return () => {
       cancelled = true;
+      window.removeEventListener("pagehide", handlePageHide);
       cleanup();
     };
   }, [whepUrl, videoRef, nonce]);
@@ -142,18 +149,22 @@ export function useWhepPlayer(
       canvas.height = video.videoHeight;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.download = safeFilename;
-        link.href = url;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }, "image/png");
+      try {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.download = safeFilename;
+          link.href = url;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }, "image/png");
+      } catch {
+        // 忽略画布绘制或导出失败
+      }
     },
     [videoRef],
   );

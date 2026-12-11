@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AudioUrlProvider } from "../providers";
+import { AudioUrlProvider, BeepFallbackProvider, WebSpeechProvider } from "../providers";
 import { VoiceAnnouncer } from "../VoiceAnnouncer";
 
 class MockAudio {
@@ -8,7 +8,9 @@ class MockAudio {
   currentTime = 0;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  readonly src: string;
+  onplaying: (() => void) | null = null;
+  oncanplay: (() => void) | null = null;
+  src: string;
   static instances: MockAudio[] = [];
 
   constructor(src: string) {
@@ -23,6 +25,14 @@ class MockAudio {
   pause(): void {
     // pause() does not fire onended in real browsers
   }
+
+  removeAttribute(name: string): void {
+    if (name === "src") {
+      this.src = "";
+    }
+  }
+
+  load(): void {}
 }
 
 describe("AudioUrlProvider & VoiceAnnouncer", () => {
@@ -56,12 +66,38 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
         resolved = true;
       });
 
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(resolved).toBe(false);
 
     provider.stop();
     await speakPromise;
     expect(resolved).toBe(true);
+  });
+
+  it("does not abort AudioUrlProvider clips longer than 15s once playback starts", async () => {
+    const provider = new AudioUrlProvider();
+    let settled = false;
+
+    const speakPromise = provider
+      .speak("long-clip", {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/long.mp3",
+      })
+      .then(() => {
+        settled = true;
+      });
+
+    const audio = MockAudio.instances[0];
+    audio.onplaying?.();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(settled).toBe(false);
+
+    audio.onended?.();
+    await speakPromise;
+    expect(settled).toBe(true);
   });
 
   it("does not deadlock VoiceAnnouncer.drain() when interrupting an active AudioUrlProvider", async () => {
@@ -82,8 +118,7 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       { cooldownSec: 0 },
     );
 
-    await Promise.resolve();
-    expect(MockAudio.instances).toHaveLength(1);
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(1));
 
     announcer.enqueue(
       "urgent-audio",
@@ -97,39 +132,64 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       { interrupt: true, cooldownSec: 0 },
     );
 
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(MockAudio.instances).toHaveLength(2);
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(2));
     expect(MockAudio.instances[1].src).toBe("https://example.com/2.mp3");
 
     MockAudio.instances[1].onended?.();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(states[states.length - 1]).toBeNull();
+    await vi.waitFor(() => expect(states[states.length - 1]).toBeNull());
   });
 
-  it("prunes expired cooldown entries in lastSpokenAt", () => {
-    const announcer = new VoiceAnnouncer();
-    const internal = announcer as unknown as { lastSpokenAt: Map<string, unknown> };
+  it("prunes expired cooldown entries and allows speaking again after cooldown", async () => {
+    const spoken: string[] = [];
+    const announcer = new VoiceAnnouncer((state) => {
+      if (state.speakingText) spoken.push(state.speakingText);
+    });
 
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
     announcer.enqueue(
       "expired-alert",
-      { locale: "zh-CN", rate: 1, volume: 1, priority: "normal" },
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/1.mp3",
+      },
       { dedupKey: "k1", cooldownSec: 5 },
     );
-    expect(internal.lastSpokenAt.size).toBe(1);
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(1));
+    MockAudio.instances[0].onended?.();
+    await vi.advanceTimersByTimeAsync(0);
 
-    // Advance past 5s cooldown
+    // Within 5s cooldown -> deduplicated
+    announcer.enqueue(
+      "expired-alert",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/1.mp3",
+      },
+      { dedupKey: "k1", cooldownSec: 5 },
+    );
+    expect(MockAudio.instances).toHaveLength(1);
+
+    // Advance past 5s cooldown -> allowed again
     vi.advanceTimersByTime(6000);
     announcer.enqueue(
-      "fresh-alert",
-      { locale: "zh-CN", rate: 1, volume: 1, priority: "normal" },
-      { dedupKey: "k2", cooldownSec: 5 },
+      "expired-alert-again",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/2.mp3",
+      },
+      { dedupKey: "k1", cooldownSec: 5 },
     );
-
-    expect(internal.lastSpokenAt.has("k1")).toBe(false);
-    expect(internal.lastSpokenAt.has("k2")).toBe(true);
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(2));
+    expect(spoken).toContain("expired-alert-again");
     announcer.stopAll();
   });
 
@@ -164,8 +224,7 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       { cooldownSec: 0 },
     );
 
-    await Promise.resolve();
-    expect(MockAudio.instances).toHaveLength(1);
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(1));
 
     announcer.stopAll();
     announcer.enqueue(
@@ -180,19 +239,15 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       { cooldownSec: 0 },
     );
 
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(2));
     expect(states[states.length - 1]).toBe("second-audio");
 
     MockAudio.instances[1].onended?.();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(states[states.length - 1]).toBeNull();
+    await vi.waitFor(() => expect(states[states.length - 1]).toBeNull());
   });
 
-  it("does not record cooldown when a low-priority item is dropped from full queue", () => {
+  it("does not record cooldown when a low-priority item is dropped from full queue", async () => {
     const announcer = new VoiceAnnouncer();
-    const internal = announcer as unknown as { lastSpokenAt: Map<string, unknown> };
 
     for (let i = 0; i < 4; i++) {
       announcer.enqueue(
@@ -220,7 +275,178 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       { dedupKey: "low-key", cooldownSec: 10 },
     );
 
-    expect(internal.lastSpokenAt.has("low-key")).toBe(false);
+    // Clear queue and re-enqueue with same dedupKey; since it was dropped, cooldown must not block it
     announcer.stopAll();
+    announcer.enqueue(
+      "retried-low",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "low",
+        audioUrl: "https://example.com/low-retry.mp3",
+      },
+      { dedupKey: "low-key", cooldownSec: 10 },
+    );
+
+    await vi.waitFor(() =>
+      expect(MockAudio.instances.some((a) => a.src === "https://example.com/low-retry.mp3")).toBe(
+        true,
+      ),
+    );
+    announcer.stopAll();
+  });
+
+  it("never evicts newly unshifted urgent item at index 0 on queue overflow", async () => {
+    const spoken: string[] = [];
+    const announcer = new VoiceAnnouncer((state) => {
+      if (state.speakingText) spoken.push(state.speakingText);
+    });
+
+    // Active item
+    announcer.enqueue(
+      "active-normal",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/active.mp3",
+      },
+      { cooldownSec: 0 },
+    );
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(1));
+
+    // Fill queue with 3 urgent items
+    for (let i = 0; i < 3; i++) {
+      announcer.enqueue(
+        `queued-urgent-${i}`,
+        {
+          locale: "zh-CN",
+          rate: 1,
+          volume: 1,
+          priority: "urgent",
+          audioUrl: `https://example.com/qu${i}.mp3`,
+        },
+        { cooldownSec: 0 },
+      );
+    }
+
+    // New urgent interrupt must stay at index 0 and be spoken next
+    announcer.enqueue(
+      "newest-urgent",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "urgent",
+        audioUrl: "https://example.com/newest-urgent.mp3",
+      },
+      { interrupt: true, cooldownSec: 0 },
+    );
+
+    await vi.waitFor(() =>
+      expect(
+        MockAudio.instances.some((a) => a.src === "https://example.com/newest-urgent.mp3"),
+      ).toBe(true),
+    );
+    expect(spoken).toContain("newest-urgent");
+    announcer.stopAll();
+  });
+
+  it("rejects WebSpeechProvider when onstart never fires so fallback provider runs", async () => {
+    const synthMock = {
+      speaking: false,
+      paused: false,
+      getVoices: () => [],
+      cancel: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      speak: vi.fn(),
+      addEventListener: vi.fn(),
+    };
+    const originalSynth = window.speechSynthesis;
+    const originalUtterance = globalThis.SpeechSynthesisUtterance;
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        text: string;
+        lang = "";
+        rate = 1;
+        volume = 1;
+        voice: unknown = null;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: ((ev: { error: string }) => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    );
+    Object.defineProperty(window, "speechSynthesis", {
+      value: synthMock,
+      configurable: true,
+    });
+
+    try {
+      const provider = new WebSpeechProvider();
+      const promise = provider.speak("hello", {
+        locale: "en-US",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+      });
+      const caught = promise.catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const err = await caught;
+      expect(err).toBeInstanceOf(Error);
+      expect(synthMock.cancel).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "speechSynthesis", {
+        value: originalSynth,
+        configurable: true,
+      });
+      vi.stubGlobal("SpeechSynthesisUtterance", originalUtterance);
+    }
+  });
+
+  it("guards BeepFallbackProvider against stop() during await ctx.resume()", async () => {
+    let resolveResume!: () => void;
+    const createOscillator = vi.fn();
+    class MockAudioContext {
+      state: AudioContextState = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveResume = () => {
+              this.state = "running";
+              resolve();
+            };
+          }),
+      );
+      createOscillator = createOscillator;
+      createGain = vi.fn();
+    }
+    const originalAudioCtx = window.AudioContext;
+    vi.stubGlobal("AudioContext", MockAudioContext);
+
+    try {
+      const provider = new BeepFallbackProvider();
+      const speakPromise = provider.speak("beep", {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      provider.stop();
+      resolveResume();
+      await speakPromise;
+      expect(createOscillator).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal("AudioContext", originalAudioCtx);
+    }
   });
 });

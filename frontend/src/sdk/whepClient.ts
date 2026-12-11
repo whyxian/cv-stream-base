@@ -43,7 +43,7 @@ export class WhepSession {
   }
 
   async start(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || this.pc) return;
     this.callbacks.onStatus("connecting");
 
     // 1) 创建仅接收（recvonly）音视频轨道的 PeerConnection；内网直连 MediaMTX 无需配置外部 STUN/TURN
@@ -56,22 +56,52 @@ export class WhepSession {
       pc.addTransceiver("video", { direction: "recvonly" });
       pc.addTransceiver("audio", { direction: "recvonly" });
 
-      // 2) 监听远端媒体轨道与连接状态变化：按 MediaStream 去重，且已交付视频流时不让独立音频流覆盖 srcObject
+      // 2) 监听远端媒体轨道与连接状态变化：合并先到/后到的独立音视频轨道，避免覆盖或丢失轨道
       pc.ontrack = (event) => {
         if (this.closed) return;
         const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
-        if (this.deliveredStream === remoteStream) return;
         const isVideoStream =
           (remoteStream.getVideoTracks?.().length ?? 0) > 0 || event.track?.kind === "video";
-        if (this.hasDeliveredVideo && !isVideoStream) {
-          return;
+
+        if (this.deliveredStream) {
+          if (this.deliveredStream === remoteStream) {
+            if (isVideoStream && !this.hasDeliveredVideo) {
+              this.hasDeliveredVideo = true;
+            }
+            return;
+          }
+          if (this.hasDeliveredVideo && !isVideoStream) {
+            if (
+              event.track &&
+              !this.deliveredStream.getTracks?.().some((track) => track.id === event.track.id)
+            ) {
+              this.deliveredStream.addTrack?.(event.track);
+            }
+            return;
+          }
+          if (!this.hasDeliveredVideo && isVideoStream) {
+            for (const existingTrack of this.deliveredStream.getTracks?.() ?? []) {
+              if (!remoteStream.getTracks?.().some((track) => track.id === existingTrack.id)) {
+                remoteStream.addTrack?.(existingTrack);
+              }
+            }
+          }
         }
+
         if (isVideoStream) {
           this.hasDeliveredVideo = true;
         }
         this.deliveredStream = remoteStream;
         this.callbacks.onStream(remoteStream);
         this.callbacks.onStatus("playing");
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (this.closed) return;
+        if (pc.iceConnectionState === "failed") {
+          this.clearDisconnectTimer();
+          this.callbacks.onStatus("reconnecting", "WebRTC ICE state: failed");
+        }
       };
 
       pc.onconnectionstatechange = () => {
@@ -197,6 +227,7 @@ export class WhepSession {
       }
       this.pc.ontrack = null;
       this.pc.onconnectionstatechange = null;
+      this.pc.oniceconnectionstatechange = null;
       this.pc.close();
       this.pc = null;
     }

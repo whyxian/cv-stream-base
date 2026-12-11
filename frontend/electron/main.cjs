@@ -76,7 +76,8 @@ function assertValidWhepUrl(rawUrl) {
   if (
     host.startsWith("169.254.") ||
     host.startsWith("::ffff:169.254.") ||
-    host.startsWith("fe80:")
+    host.startsWith("::ffff:a9fe:") ||
+    /^fe[89ab][0-9a-f]:/i.test(host)
   ) {
     throw new Error("WHEP URL cannot target link-local addresses");
   }
@@ -227,7 +228,7 @@ function registerTtsIpc() {
         const script =
           "Add-Type -AssemblyName System.Speech; " +
           "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
-          "if ($env:CV_TTS_LOCALE) { try { $s.SelectVoiceByHints([System.Globalization.CultureInfo]::GetCultureInfo($env:CV_TTS_LOCALE)) } catch {} }; " +
+          "if ($env:CV_TTS_LOCALE) { try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo($env:CV_TTS_LOCALE)) } catch {} }; " +
           `$s.Rate = ${sapiRate}; $s.Volume = ${sapiVol}; ` +
           "$s.Speak($env:CV_TTS_TEXT);";
         launch("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script], {
@@ -237,33 +238,49 @@ function registerTtsIpc() {
       } else {
         const wpm = String(Math.round(160 * safeRate));
         const amp = String(Math.round(safeVol * 200));
-        const voiceArgs = langPrefix ? ["-v", langPrefix] : [];
+        const spdBaseArgs = [
+          "-w",
+          "-r",
+          String(Math.round((safeRate - 1.0) * 50)),
+          "-i",
+          String(Math.round((safeVol - 1.0) * 100)),
+        ];
         const linuxCandidates = [
-          { cmd: "espeak-ng", args: [...voiceArgs, "-s", wpm, "-a", amp, "--", cleaned] },
-          { cmd: "espeak", args: [...voiceArgs, "-s", wpm, "-a", amp, "--", cleaned] },
-          {
-            cmd: "spd-say",
-            args: [
-              "-w",
-              "-r",
-              String(Math.round((safeRate - 1.0) * 50)),
-              "-i",
-              String(Math.round((safeVol - 1.0) * 100)),
-              ...(langPrefix ? ["-l", langPrefix] : []),
-              "--",
-              cleaned,
-            ],
-          },
+          ...(langPrefix
+            ? [{ cmd: "espeak-ng", args: ["-v", langPrefix, "-s", wpm, "-a", amp, "--", cleaned] }]
+            : []),
+          { cmd: "espeak-ng", args: ["-s", wpm, "-a", amp, "--", cleaned] },
+          ...(langPrefix
+            ? [{ cmd: "espeak", args: ["-v", langPrefix, "-s", wpm, "-a", amp, "--", cleaned] }]
+            : []),
+          { cmd: "espeak", args: ["-s", wpm, "-a", amp, "--", cleaned] },
+          ...(langPrefix
+            ? [{ cmd: "spd-say", args: [...spdBaseArgs, "-l", langPrefix, "--", cleaned] }]
+            : []),
+          { cmd: "spd-say", args: [...spdBaseArgs, "--", cleaned] },
         ];
         const tryCandidate = (idx) => {
           const cand = linuxCandidates[idx];
-          launch(cand.cmd, cand.args, undefined, (err) => {
-            if (idx + 1 < linuxCandidates.length) {
-              tryCandidate(idx + 1);
-            } else {
-              resolve({ ok: false, error: err.message });
+          const nextOrFail = (errMsg, skipSameCmd) => {
+            let nextIdx = idx + 1;
+            if (skipSameCmd) {
+              while (nextIdx < linuxCandidates.length && linuxCandidates[nextIdx].cmd === cand.cmd) {
+                nextIdx++;
+              }
             }
-          });
+            if (nextIdx < linuxCandidates.length) {
+              tryCandidate(nextIdx);
+            } else {
+              resolve({ ok: false, error: errMsg });
+            }
+          };
+          launch(
+            cand.cmd,
+            cand.args,
+            undefined,
+            (err) => nextOrFail(err.message, true),
+            (code) => nextOrFail(`${cand.cmd} exited with code ${code}`, false),
+          );
         };
         tryCandidate(0);
       }
@@ -278,8 +295,18 @@ function registerTtsIpc() {
  */
 function registerWhepIpc() {
   // 1) 代发 WHEP SDP Offer 握手请求，并将状态码、Location 资源头与 Answer SDP 透传回渲染进程
-  ipcMain.handle("whep:post", async (event, { url, sdp }) => {
+  ipcMain.handle("whep:post", async (event, payload) => {
     assertMainFrame(event);
+    if (!payload || typeof payload !== "object") {
+      throw new Error("Invalid WHEP post payload");
+    }
+    const { url, sdp } = payload;
+    if (typeof sdp !== "string") {
+      throw new Error("Invalid WHEP SDP payload");
+    }
+    if (Buffer.byteLength(sdp, "utf8") > MAX_WHEP_SDP_BYTES) {
+      throw new Error(`WHEP SDP request exceeds ${MAX_WHEP_SDP_BYTES} bytes`);
+    }
     const validUrl = assertValidWhepUrl(url);
     const res = await fetch(validUrl, {
       method: "POST",
@@ -298,8 +325,12 @@ function registerWhepIpc() {
   });
 
   // 2) 代发 WHEP 会话释放请求（DELETE），在播放器关闭或重连时通知 MediaMTX 清理服务端资源
-  ipcMain.handle("whep:delete", async (event, { url }) => {
+  ipcMain.handle("whep:delete", async (event, payload) => {
     assertMainFrame(event);
+    if (!payload || typeof payload !== "object") {
+      throw new Error("Invalid WHEP delete payload");
+    }
+    const { url } = payload;
     const validUrl = assertValidWhepUrl(url);
     try {
       await fetch(validUrl, {
@@ -361,30 +392,40 @@ function createWindow() {
 
   // 3) 开发态直连 Vite Dev Server，生产打包态加载本地构建产物 dist/index.html
   if (devServerUrl) {
-    win.loadURL(devServerUrl);
+    win.loadURL(devServerUrl).catch((err) => {
+      console.error("Failed to load dev server URL:", err);
+    });
   } else {
-    win.loadFile(path.join(__dirname, "../dist/index.html"));
+    win.loadFile(path.join(__dirname, "../dist/index.html")).catch((err) => {
+      console.error("Failed to load dist/index.html:", err);
+    });
   }
 }
 
-app.whenReady().then(() => {
-  // 默认拒绝所有敏感权限请求与权限检查，遵循最小权限原则
-  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
-  });
-  session.defaultSession.setPermissionCheckHandler(() => false);
+app
+  .whenReady()
+  .then(() => {
+    // 默认拒绝所有敏感权限请求与权限检查，遵循最小权限原则
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false);
+    });
+    session.defaultSession.setPermissionCheckHandler(() => false);
 
-  // 1) 先注册 IPC 再建窗，确保渲染进程首帧即可调用 window.cvDesktop 桥接能力
-  registerWhepIpc();
-  registerTtsIpc();
-  createWindow();
-  // 2) macOS 惯例：点击 Dock 图标且无打开窗口时重建主窗口
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
+    // 1) 先注册 IPC 再建窗，确保渲染进程首帧即可调用 window.cvDesktop 桥接能力
+    registerWhepIpc();
+    registerTtsIpc();
+    createWindow();
+    // 2) macOS 惯例：点击 Dock 图标且无打开窗口时重建主窗口
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  })
+  .catch((err) => {
+    console.error("Electron app initialization failed:", err);
+    app.quit();
   });
-});
 
 app.on("before-quit", () => {
   stopActiveTts();

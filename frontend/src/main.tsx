@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { getCurrentLocale, tDynamic } from "./i18n";
 import "./index.css";
 
 interface ErrorBoundaryState {
@@ -23,22 +24,34 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
   render() {
     if (this.state.error) {
+      const isEn = getCurrentLocale() === "en-US";
+      const title = tDynamic(
+        "ui.error.runtime_title",
+        undefined,
+        isEn ? "RUNTIME ERROR" : "运行时异常",
+      );
+      const fallbackDesc = tDynamic(
+        "ui.error.runtime_desc",
+        undefined,
+        isEn ? "Unexpected rendering failure." : "页面渲染发生未预期异常。",
+      );
+      const reloadLabel = tDynamic("ui.error.reload", undefined, isEn ? "Reload" : "重新加载");
       return (
         <div className="min-h-screen w-full bg-[#141619] text-[#ffffff] flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-[#1e2124] border border-[#ff4136]/60 rounded-[3px] p-5 space-y-4">
             <div className="flex items-center gap-2 text-[#ff4136] text-xs font-semibold tracking-wider uppercase">
               <span className="inline-block w-2 h-2 rounded-full bg-[#ff4136]" />
-              <span>RUNTIME ERROR</span>
+              <span>{title}</span>
             </div>
             <p className="text-sm text-[#aaaaaa] break-words">
-              {this.state.error.message || "Unexpected rendering failure."}
+              {this.state.error.message || fallbackDesc}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="px-3 py-1.5 text-xs font-medium bg-[#2b5945] hover:bg-[#3d8b68] text-[#ffffff] border border-[#3d8b68] rounded-[3px] transition-colors cursor-pointer"
             >
-              Reload
+              {reloadLabel}
             </button>
           </div>
         </div>

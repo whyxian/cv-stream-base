@@ -101,13 +101,15 @@ describe("useBizLogStore", () => {
     es1.emit("biz_log", logItem);
     expect(useBizLogStore.getState().entries).toHaveLength(1);
 
-    // clear() resets seenIds so log-1 can be ingested again
+    // clear() records cleared IDs so log-1 is not resurrected, while new log-2 is ingested
     useBizLogStore.getState().clear();
     expect(useBizLogStore.getState().entries).toHaveLength(0);
     es1.emit("biz_log", logItem);
+    expect(useBizLogStore.getState().entries).toHaveLength(0);
+    es1.emit("biz_log", { ...logItem, id: "log-2" });
     expect(useBizLogStore.getState().entries).toHaveLength(1);
 
-    // Server switch clears entries and seenIds
+    // Server switch clears entries, seenIds, and clearedIds
     useBizLogStore.getState().connect("http://127.0.0.1:8001");
     expect(useBizLogStore.getState().entries).toHaveLength(0);
     const es2 = MockEventSource.instances[1];
@@ -145,26 +147,48 @@ describe("useBizLogStore", () => {
     es1.emit("biz_log", cam2Log);
     expect(useBizLogStore.getState().entries).toHaveLength(2);
 
-    // clear("cam1") removes cam1-1 from seenIds so it can be re-ingested
+    // clear("cam1") removes cam1-1 and prevents resurrecting it, while new cam1-2 is ingested
     useBizLogStore.getState().clear("cam1");
     expect(useBizLogStore.getState().entries).toHaveLength(1);
     es1.emit("biz_log", cam1Log);
+    expect(useBizLogStore.getState().entries).toHaveLength(1);
+    es1.emit("biz_log", { ...cam1Log, id: "cam1-2" });
     expect(useBizLogStore.getState().entries).toHaveLength(2);
 
-    // Same-server reconnect with new token seeds seenIds from kept entries
+    // Same-server reconnect with new token seeds seenIds from kept entries and sanitizes connectedUrl
     setApiClientToken("next-token");
     useBizLogStore.getState().connect("http://127.0.0.1:8000");
     const es2 = MockEventSource.instances[1];
     expect(es2.url).toContain("token=next-token");
+    expect(useBizLogStore.getState().connectedUrl).not.toContain("token=");
 
     // Stale es1 events are ignored
     es1.emit("biz_log", { ...cam1Log, id: "stale-from-es1" });
     expect(useBizLogStore.getState().entries).toHaveLength(2);
 
-    // Replayed cam1-1 / cam2-1 on es2 are deduplicated
-    es2.emit("biz_log", cam1Log);
+    // Replayed cam1-2 / cam2-1 on es2 are deduplicated
+    es2.emit("biz_log", { ...cam1Log, id: "cam1-2" });
     es2.emit("biz_log", cam2Log);
     expect(useBizLogStore.getState().entries).toHaveLength(2);
     setApiClientToken("");
+  });
+
+  it("stops reconnecting after consecutive fast SSE failures", () => {
+    useBizLogStore.getState().connect("http://127.0.0.1:8000");
+    for (let i = 0; i < 4; i++) {
+      const es = MockEventSource.instances[i];
+      es.readyState = MockEventSource.CLOSED;
+      es.onerror?.(new Event("error"));
+      vi.advanceTimersByTime(1000 * 2 ** i);
+    }
+    expect(MockEventSource.instances).toHaveLength(5);
+
+    const es5 = MockEventSource.instances[4];
+    es5.readyState = MockEventSource.CLOSED;
+    es5.onerror?.(new Event("error"));
+    vi.advanceTimersByTime(60_000);
+    expect(MockEventSource.instances).toHaveLength(5);
+    expect(useBizLogStore.getState().sseStatus).toBe("disconnected");
+    expect(useBizLogStore.getState().connectedUrl).toBeNull();
   });
 });

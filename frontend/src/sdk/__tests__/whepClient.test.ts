@@ -7,6 +7,8 @@ class MockRTCPeerConnection {
   localDescription: RTCSessionDescription | null = null;
   ontrack: ((ev: RTCTrackEvent) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
+  oniceconnectionstatechange: (() => void) | null = null;
+  iceConnectionState: RTCIceConnectionState = "new";
   setRemoteDescription = vi.fn().mockResolvedValue(undefined);
   close = vi.fn();
   static instances: MockRTCPeerConnection[] = [];
@@ -66,9 +68,12 @@ describe("WhepSession", () => {
     });
 
     const startPromise = session.start();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8889/cam1/whep",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
 
     session.close();
 
@@ -131,32 +136,42 @@ describe("WhepSession", () => {
 
     const pc = MockRTCPeerConnection.instances[0];
     const stopTrack = vi.fn();
+    const addedTracks: MediaStreamTrack[] = [];
     const sharedStream = {
       id: "stream-1",
-      getVideoTracks: () => [{ kind: "video", stop: stopTrack }],
-      getTracks: () => [{ kind: "video", stop: stopTrack }],
+      getVideoTracks: () => [{ id: "v1", kind: "video", stop: stopTrack }],
+      getTracks: () => [{ id: "v1", kind: "video", stop: stopTrack }, ...addedTracks],
+      addTrack: vi.fn((track: MediaStreamTrack) => {
+        addedTracks.push(track);
+      }),
     } as unknown as MediaStream;
     pc.ontrack?.({
       streams: [sharedStream],
-      track: { kind: "video", stop: stopTrack } as unknown as MediaStreamTrack,
+      track: { id: "v1", kind: "video", stop: stopTrack } as unknown as MediaStreamTrack,
     } as unknown as RTCTrackEvent);
     pc.ontrack?.({
       streams: [sharedStream],
-      track: { kind: "audio", stop: vi.fn() } as unknown as MediaStreamTrack,
+      track: { id: "a1", kind: "audio", stop: vi.fn() } as unknown as MediaStreamTrack,
     } as unknown as RTCTrackEvent);
     expect(onStream).toHaveBeenCalledTimes(1);
 
-    // Separate audio-only MediaStream must not overwrite already delivered video stream
+    // Separate audio-only MediaStream adds audio track to deliveredStream without overwriting video
+    const separateAudioTrack = {
+      id: "a2",
+      kind: "audio",
+      stop: vi.fn(),
+    } as unknown as MediaStreamTrack;
     const audioOnlyStream = {
       id: "audio-only",
       getVideoTracks: () => [],
-      getTracks: () => [{ kind: "audio", stop: vi.fn() }],
+      getTracks: () => [separateAudioTrack],
     } as unknown as MediaStream;
     pc.ontrack?.({
       streams: [audioOnlyStream],
-      track: { kind: "audio", stop: vi.fn() } as unknown as MediaStreamTrack,
+      track: separateAudioTrack,
     } as unknown as RTCTrackEvent);
     expect(onStream).toHaveBeenCalledTimes(1);
+    expect(sharedStream.addTrack).toHaveBeenCalledWith(separateAudioTrack);
 
     // Transient disconnect recovered within 3s should not trigger reconnecting
     pc.connectionState = "disconnected";
@@ -175,7 +190,68 @@ describe("WhepSession", () => {
     vi.advanceTimersByTime(3000);
     expect(onStatus).toHaveBeenCalledWith("reconnecting", "WebRTC state: disconnected");
 
+    // ICE failed triggers reconnecting immediately
+    pc.iceConnectionState = "failed";
+    pc.oniceconnectionstatechange?.();
+    expect(onStatus).toHaveBeenCalledWith("reconnecting", "WebRTC ICE state: failed");
+
     session.close();
     expect(stopTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("combines audio track arrived before video and guards re-entrant start()", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("v=0\r\nmock-answer", {
+        status: 201,
+        headers: { Location: "/cam1/whep/s2" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onStream = vi.fn();
+    const session = new WhepSession("http://127.0.0.1:8889/cam1/whep", {
+      onStream,
+      onStatus: vi.fn(),
+    });
+
+    await session.start();
+    // Re-entrant start() must be a no-op
+    await session.start();
+    expect(MockRTCPeerConnection.instances).toHaveLength(1);
+
+    const pc = MockRTCPeerConnection.instances[0];
+    const audioTrack = {
+      id: "a-first",
+      kind: "audio",
+      stop: vi.fn(),
+    } as unknown as MediaStreamTrack;
+    const videoTrack = {
+      id: "v-second",
+      kind: "video",
+      stop: vi.fn(),
+    } as unknown as MediaStreamTrack;
+    const audioStream = {
+      id: "audio-stream",
+      getVideoTracks: () => [],
+      getTracks: () => [audioTrack],
+    } as unknown as MediaStream;
+    const videoTracks = [videoTrack];
+    const videoStream = {
+      id: "video-stream",
+      getVideoTracks: () => [videoTrack],
+      getTracks: () => videoTracks,
+      addTrack: vi.fn((t: MediaStreamTrack) => {
+        videoTracks.push(t);
+      }),
+    } as unknown as MediaStream;
+
+    pc.ontrack?.({ streams: [audioStream], track: audioTrack } as unknown as RTCTrackEvent);
+    expect(onStream).toHaveBeenCalledWith(audioStream);
+
+    pc.ontrack?.({ streams: [videoStream], track: videoTrack } as unknown as RTCTrackEvent);
+    expect(videoStream.addTrack).toHaveBeenCalledWith(audioTrack);
+    expect(onStream).toHaveBeenCalledWith(videoStream);
+
+    session.close();
   });
 });

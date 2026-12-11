@@ -27,18 +27,34 @@ export const useRuleStateStore = create<RuleStateStore>((set) => ({
   replaceAll: (snapshots) => {
     const next: Record<string, RuleStateSnapshot> = {};
     for (const snap of snapshots) {
-      next[snap.state_key] = snap;
+      if (snap && typeof snap.state_key === "string" && snap.state_key) {
+        next[snap.state_key] = snap;
+      }
     }
     set({ statesByKey: next });
   },
 
   upsert: (snapshot) => {
-    set((state) => ({
-      statesByKey: {
-        ...state.statesByKey,
-        [snapshot.state_key]: snapshot,
-      },
-    }));
+    if (!snapshot || typeof snapshot.state_key !== "string" || !snapshot.state_key) {
+      return;
+    }
+    set((state) => {
+      const existing = state.statesByKey[snapshot.state_key];
+      if (
+        existing &&
+        typeof existing.updated_at === "number" &&
+        typeof snapshot.updated_at === "number" &&
+        snapshot.updated_at < existing.updated_at
+      ) {
+        return state;
+      }
+      return {
+        statesByKey: {
+          ...state.statesByKey,
+          [snapshot.state_key]: snapshot,
+        },
+      };
+    });
   },
 
   clear: () => {

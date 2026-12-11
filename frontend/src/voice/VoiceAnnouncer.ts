@@ -10,6 +10,7 @@ interface QueueItem {
   text: string;
   opts: VoiceSpeakOptions;
   interrupt: boolean;
+  streamId: string | null;
 }
 
 const PRIORITY_WEIGHT: Record<VoicePriority, number> = {
@@ -38,6 +39,7 @@ export class VoiceAnnouncer {
   private drainGen = 0;
   private activeProvider: VoiceProvider | null = null;
   private activePriority: VoicePriority = "low";
+  private activeStreamId: string | null = null;
   private onStateChange?: (state: {
     speakingText: string | null;
     providerId: VoiceProviderId | null;
@@ -66,7 +68,12 @@ export class VoiceAnnouncer {
   enqueue(
     text: string,
     opts: VoiceSpeakOptions,
-    meta?: { interrupt?: boolean; dedupKey?: string | null; cooldownSec?: number },
+    meta?: {
+      interrupt?: boolean;
+      dedupKey?: string | null;
+      cooldownSec?: number;
+      streamId?: string | null;
+    },
   ): void {
     const cleaned = text.trim();
     if (!cleaned && !opts.audioUrl) return;
@@ -88,23 +95,36 @@ export class VoiceAnnouncer {
     }
 
     const shouldInterrupt = Boolean(meta?.interrupt || opts.priority === "urgent");
-    const item: QueueItem = { text: cleaned, opts, interrupt: shouldInterrupt };
+    const item: QueueItem = {
+      text: cleaned,
+      opts,
+      interrupt: shouldInterrupt,
+      streamId: meta?.streamId ?? null,
+    };
 
-    // 2) 高优先级打断：仅当新播报优先级 >= 当前播报时打断并插队到队首
+    // 2) 高优先级打断插队到队首；非打断条目按优先级插入（同优先级保持 FIFO）
     if (shouldInterrupt) {
       if (this.speaking && PRIORITY_WEIGHT[opts.priority] >= PRIORITY_WEIGHT[this.activePriority]) {
         this.activeProvider?.stop();
       }
       this.queue.unshift(item);
     } else {
-      this.queue.push(item);
+      let insertIdx = this.queue.length;
+      for (let i = 0; i < this.queue.length; i++) {
+        if (PRIORITY_WEIGHT[this.queue[i].opts.priority] < PRIORITY_WEIGHT[opts.priority]) {
+          insertIdx = i;
+          break;
+        }
+      }
+      this.queue.splice(insertIdx, 0, item);
     }
 
-    // 3) 队列上限保护：超出 MAX_QUEUE_SIZE 时丢弃最旧的低优先级条目；仅当当前条目保留在队列中才记录冷却时间
+    // 3) 队列上限保护：超出 MAX_QUEUE_SIZE 时淘汰最旧的低优先级条目（打断插队到队首的条目绝不自淘汰）
     let wasDropped = false;
     while (this.queue.length > MAX_QUEUE_SIZE) {
-      let dropIdx = 0;
-      for (let i = 1; i < this.queue.length; i++) {
+      const startIdx = shouldInterrupt ? 1 : 0;
+      let dropIdx = startIdx;
+      for (let i = startIdx + 1; i < this.queue.length; i++) {
         if (
           PRIORITY_WEIGHT[this.queue[i].opts.priority] <
           PRIORITY_WEIGHT[this.queue[dropIdx].opts.priority]
@@ -127,11 +147,23 @@ export class VoiceAnnouncer {
     }
   }
 
+  stopStream(streamId: string): void {
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (this.queue[i].streamId === streamId) {
+        this.queue.splice(i, 1);
+      }
+    }
+    if (this.speaking && this.activeStreamId === streamId) {
+      this.activeProvider?.stop();
+    }
+  }
+
   stopAll(): void {
     this.drainGen += 1;
     this.queue.length = 0;
     this.activeProvider?.stop();
     this.activeProvider = null;
+    this.activeStreamId = null;
     this.speaking = false;
     this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
   }
@@ -146,12 +178,14 @@ export class VoiceAnnouncer {
         const next = this.queue.shift();
         if (!next) continue;
         this.activePriority = next.opts.priority;
+        this.activeStreamId = next.streamId;
         await this.speakWithFallback(next, myGen);
       }
     } finally {
       if (myGen === this.drainGen) {
         this.speaking = false;
         this.activeProvider = null;
+        this.activeStreamId = null;
         this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
       }
     }

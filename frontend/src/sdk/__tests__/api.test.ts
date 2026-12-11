@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { downloadBizLogFile, fetchStreams, probeRtsp, setApiClientToken, verifyAuth } from "../api";
+
+describe("sdk/api", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    setApiClientToken("");
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    setApiClientToken("");
+    vi.useRealTimers();
+    vi.stubGlobal("fetch", originalFetch);
+    vi.restoreAllMocks();
+  });
+
+  it("verifyAuth sends X-API-Key override and returns parsed ok payload", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await verifyAuth("http://127.0.0.1:8000/", "  secret-key  ");
+    expect(res).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/auth/verify",
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({
+          "X-API-Key": "secret-key",
+        }),
+      }),
+    );
+  });
+
+  it("parseError extracts FastAPI detail string or array and falls back to HTTP status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: "Unauthorized token" }), { status: 401 }),
+        ),
+    );
+    await expect(fetchStreams("http://127.0.0.1:8000")).rejects.toThrow("Unauthorized token");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 })),
+    );
+    await expect(fetchStreams("http://127.0.0.1:8000")).rejects.toThrow("(HTTP 502)");
+  });
+
+  it("probeRtsp scales request timeout based on payload.timeout_sec", async () => {
+    const abortSpy = vi.spyOn(AbortSignal, "timeout");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            width: 1920,
+            height: 1080,
+            fps: 25,
+            codec: "h264",
+            transport: "tcp",
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await probeRtsp("http://127.0.0.1:8000", {
+      rtsp_url: "rtsp://127.0.0.1:8554/cam1",
+      timeout_sec: 20,
+    });
+    expect(abortSpy).toHaveBeenCalledWith(25_000);
+  });
+
+  it("downloadBizLogFile uses 120s timeout and defers URL.revokeObjectURL to 5000ms", async () => {
+    const abortSpy = vi.spyOn(AbortSignal, "timeout");
+    const createObjectURL = vi.fn(() => "blob:mock-biz-log");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("line1\nline2", { status: 200 })),
+    );
+
+    await downloadBizLogFile("http://127.0.0.1:8000", "2026-12-12", "jsonl");
+
+    expect(abortSpy).toHaveBeenCalledWith(120_000);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(4999);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-biz-log");
+  });
+});

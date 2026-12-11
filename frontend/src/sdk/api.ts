@@ -25,6 +25,7 @@ export const DEFAULT_API_BASE_URL =
 
 const API_TOKEN_STORAGE_KEY = "cv_stream_base_api_token";
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DOWNLOAD_REQUEST_TIMEOUT_MS = 120_000;
 let memoryApiToken: string | null = null;
 
 export function setApiClientToken(token: string): void {
@@ -49,24 +50,67 @@ function normalizeBase(baseUrl: string): string {
  * 为 fetch 请求附加默认超时控制，并可选合并调用方传入的 AbortSignal。
  */
 function withTimeoutSignal(
-  signal?: AbortSignal,
+  externalSignal?: AbortSignal,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
-): AbortSignal {
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  if (!signal) return timeoutSignal;
-  if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, timeoutSignal]);
-  }
+): { signal: AbortSignal; cleanup: () => void } {
   const controller = new AbortController();
-  if (signal.aborted) {
-    controller.abort(signal.reason);
-    return controller.signal;
+  let timerId: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let onTimeoutAbort: (() => void) | null = null;
+  let onExternalAbort: (() => void) | null = null;
+  let timeoutSignal: AbortSignal | null = null;
+
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    timeoutSignal = AbortSignal.timeout(timeoutMs);
+    if (!externalSignal) {
+      return { signal: timeoutSignal, cleanup: () => {} };
+    }
+    if (typeof AbortSignal.any === "function") {
+      return { signal: AbortSignal.any([externalSignal, timeoutSignal]), cleanup: () => {} };
+    }
+    onTimeoutAbort = () => controller.abort(timeoutSignal?.reason);
+    timeoutSignal.addEventListener("abort", onTimeoutAbort, { once: true });
+  } else {
+    timerId = globalThis.setTimeout(() => {
+      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    }, timeoutMs);
   }
-  signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
-  timeoutSignal.addEventListener("abort", () => controller.abort(timeoutSignal.reason), {
-    once: true,
-  });
-  return controller.signal;
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      onExternalAbort = () => controller.abort(externalSignal.reason);
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const cleanup = () => {
+    if (timerId !== null) {
+      globalThis.clearTimeout(timerId);
+      timerId = null;
+    }
+    if (timeoutSignal && onTimeoutAbort) {
+      timeoutSignal.removeEventListener("abort", onTimeoutAbort);
+    }
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  };
+
+  return { signal: controller.signal, cleanup };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const { signal, cleanup } = withTimeoutSignal(init.signal ?? undefined, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal });
+  } finally {
+    cleanup();
+  }
 }
 
 // 统一构造带 Accept-Language 与可选 X-API-Key 的请求头，确保后端路由报错与鉴权自动跟随前端状态
@@ -93,10 +137,13 @@ async function parseError(res: Response, fallback: string): Promise<string> {
 
 // --- 视频流状态查询与全量配置 CRUD ---
 
-export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`, {
+export async function fetchStreams(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<StreamSummary[]> {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(),
+    signal,
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_streams_failed")));
@@ -106,9 +153,8 @@ export async function fetchStreams(baseUrl: string): Promise<StreamSummary[]> {
 }
 
 export async function fetchStreamsMeta(baseUrl: string): Promise<StreamsMeta> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/meta`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/meta`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_meta_failed")));
@@ -120,9 +166,9 @@ export async function fetchStreamConfig(
   baseUrl: string,
   streamId: string,
 ): Promise<StreamItemConfig> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/config`,
-    { headers: apiHeaders(), signal: withTimeoutSignal() },
+    { headers: apiHeaders() },
   );
   if (!res.ok) {
     throw new Error(
@@ -136,11 +182,10 @@ export async function createStreamConfig(
   baseUrl: string,
   config: StreamItemConfig,
 ): Promise<StreamSummary> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams`, {
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(config),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.create_stream_failed")));
@@ -154,12 +199,14 @@ export async function updateStreamConfig(
   streamId: string,
   config: StreamItemConfig,
 ): Promise<StreamSummary> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`, {
-    method: "PUT",
-    headers: apiHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(config),
-    signal: withTimeoutSignal(),
-  });
+  const res = await fetchWithTimeout(
+    `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
+    {
+      method: "PUT",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(config),
+    },
+  );
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.update_stream_failed")));
   }
@@ -168,11 +215,13 @@ export async function updateStreamConfig(
 }
 
 export async function deleteStreamConfig(baseUrl: string, streamId: string): Promise<void> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-    signal: withTimeoutSignal(),
-  });
+  const res = await fetchWithTimeout(
+    `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}`,
+    {
+      method: "DELETE",
+      headers: apiHeaders(),
+    },
+  );
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.delete_stream_failed")));
   }
@@ -189,12 +238,16 @@ export async function probeRtsp(
     stream_id?: string;
   },
 ): Promise<RtspProbeResult> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/probe`, {
-    method: "POST",
-    headers: apiHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
-    signal: withTimeoutSignal(),
-  });
+  const timeoutMs = Math.max(15_000, (payload.timeout_sec ?? 5) * 1000 + 5_000);
+  const res = await fetchWithTimeout(
+    `${normalizeBase(baseUrl)}/api/streams/probe`,
+    {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    },
+    timeoutMs,
+  );
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.probe_failed")));
   }
@@ -205,9 +258,8 @@ export async function probeRtsp(
 export const probeRtspStream = probeRtsp;
 
 export async function exportStreamConfigs(baseUrl: string): Promise<StreamItemConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/export`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/export`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.export_failed")));
@@ -221,11 +273,10 @@ export async function importStreamConfigs(
   items: StreamItemConfig[],
   replace = false,
 ): Promise<{ imported: number; stream_ids: string[] }> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/import`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/import`, {
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items, replace }),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.import_failed")));
@@ -236,9 +287,8 @@ export async function importStreamConfigs(
 // --- 推理服务实例配置读写与零中断热重载 ---
 
 export async function fetchInferenceServices(baseUrl: string): Promise<InferenceServiceConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/services`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/services`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_services_failed")));
@@ -251,11 +301,10 @@ export async function saveInferenceServices(
   baseUrl: string,
   items: InferenceServiceConfig[],
 ): Promise<InferenceServiceConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/services`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/services`, {
     method: "PUT",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items }),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.save_services_failed")));
@@ -267,9 +316,8 @@ export async function saveInferenceServices(
 // --- 跨摄像头联合规则配置读写与热重载 ---
 
 export async function fetchMultiStreamRules(baseUrl: string): Promise<MultiStreamRuleConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.fetch_multi_rules_failed")));
@@ -282,11 +330,10 @@ export async function saveMultiStreamRules(
   baseUrl: string,
   items: MultiStreamRuleConfig[],
 ): Promise<MultiStreamRuleConfig[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/streams/rules/multi`, {
     method: "PUT",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ items }),
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(await parseError(res, t("ui.sdk.save_multi_rules_failed")));
@@ -298,9 +345,9 @@ export async function saveMultiStreamRules(
 // --- 单路视频流运行时控制（重启 / 停止） ---
 
 export async function restartStream(baseUrl: string, streamId: string): Promise<void> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/restart`,
-    { method: "POST", headers: apiHeaders(), signal: withTimeoutSignal() },
+    { method: "POST", headers: apiHeaders() },
   );
   if (!res.ok) {
     throw new Error(
@@ -317,9 +364,9 @@ export async function restartStream(baseUrl: string, streamId: string): Promise<
 }
 
 export async function stopStream(baseUrl: string, streamId: string): Promise<void> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${normalizeBase(baseUrl)}/api/streams/${encodeURIComponent(streamId)}/stop`,
-    { method: "POST", headers: apiHeaders(), signal: withTimeoutSignal() },
+    { method: "POST", headers: apiHeaders() },
   );
   if (!res.ok) {
     throw new Error(
@@ -348,10 +395,9 @@ export async function verifyAuth(
   if (token) {
     headers["X-API-Key"] = token;
   }
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/auth/verify`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/auth/verify`, {
     method: "GET",
     headers,
-    signal: withTimeoutSignal(),
   });
   if (!res.ok) {
     throw new Error(
@@ -374,9 +420,9 @@ export function buildBizLogSseUrl(baseUrl: string, replay = 150): string {
 }
 
 export async function fetchBizLogDates(baseUrl: string, signal?: AbortSignal): Promise<string[]> {
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/dates`, {
+  const res = await fetchWithTimeout(`${normalizeBase(baseUrl)}/api/logs/biz/dates`, {
     headers: apiHeaders(),
-    signal: withTimeoutSignal(signal),
+    signal,
   });
   if (!res.ok) {
     throw new Error(
@@ -408,10 +454,13 @@ export async function fetchBizLogHistory(
   if (params.keyword) qs.set("keyword", params.keyword);
   if (params.limit) qs.set("limit", String(params.limit));
 
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/history?${qs.toString()}`, {
-    headers: apiHeaders(),
-    signal: withTimeoutSignal(signal),
-  });
+  const res = await fetchWithTimeout(
+    `${normalizeBase(baseUrl)}/api/logs/biz/history?${qs.toString()}`,
+    {
+      headers: apiHeaders(),
+      signal,
+    },
+  );
   if (!res.ok) {
     throw new Error(
       await parseError(
@@ -438,10 +487,13 @@ export async function downloadBizLogFile(
 ): Promise<void> {
   const qs = new URLSearchParams({ date });
   if (format) qs.set("format", format);
-  const res = await fetch(`${normalizeBase(baseUrl)}/api/logs/biz/download?${qs.toString()}`, {
-    headers: apiHeaders(),
-    signal: withTimeoutSignal(),
-  });
+  const res = await fetchWithTimeout(
+    `${normalizeBase(baseUrl)}/api/logs/biz/download?${qs.toString()}`,
+    {
+      headers: apiHeaders(),
+    },
+    DOWNLOAD_REQUEST_TIMEOUT_MS,
+  );
   if (!res.ok) {
     throw new Error(
       await parseError(
@@ -459,7 +511,7 @@ export async function downloadBizLogFile(
   document.body.appendChild(link);
   link.click();
   link.remove();
-  globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 /** @deprecated 仅作过渡兼容，请改用 downloadBizLogFile（避免在 URL 中携带凭据） */
