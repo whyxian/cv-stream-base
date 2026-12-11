@@ -7,7 +7,12 @@ from pydantic import BaseModel, Field
 from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.core.pipeline.models import AlgoAlert, Detection, VoicePayload
 from cv_stream_base.rules.models import FrameInferenceSnapshot
-from cv_stream_base.rules.state_machine import RuleStateSnapshot, StateMachineSpec, StateNodeSpec
+from cv_stream_base.rules.state_machine import (
+    RuleStateSnapshot,
+    StateMachineSpec,
+    StateNodeSpec,
+    StateTransitionSpec,
+)
 from cv_stream_base.rules.temporal import SlidingWindowCounter
 
 
@@ -352,4 +357,147 @@ class ActionSequenceRule:
         self._timeout_alerted = False
         self._cycle_count = 0
         self._status = "idle"
+        self._last_snapshot = None
+
+
+# 复杂分支 + 异常返工回退状态机（6 节点 / 2 分支 / 1 回退弧线），用于验证前端 DAG 布局与多状态机切换
+QC_BRANCH_STATE_MACHINE = StateMachineSpec(
+    nodes=(
+        StateNodeSpec(id="A", label_key="api.fsm.qc_load", kind="start"),
+        StateNodeSpec(id="B", label_key="api.fsm.qc_inspect", kind="normal"),
+        StateNodeSpec(id="C1", label_key="api.fsm.qc_pack", kind="normal"),
+        StateNodeSpec(id="C2", label_key="api.fsm.qc_rework", kind="normal"),
+        StateNodeSpec(id="D1", label_key="api.fsm.qc_dispatch", kind="end"),
+        StateNodeSpec(id="D2", label_key="api.fsm.qc_reject", kind="error"),
+    ),
+    transitions=(
+        StateTransitionSpec(from_id="A", to_id="B", kind="forward"),
+        StateTransitionSpec(from_id="B", to_id="C1", label_key="api.fsm.edge_pass", kind="branch"),
+        StateTransitionSpec(from_id="B", to_id="C2", label_key="api.fsm.edge_defect", kind="branch"),
+        StateTransitionSpec(from_id="C1", to_id="D1", kind="forward"),
+        StateTransitionSpec(from_id="C2", to_id="B", label_key="api.fsm.edge_recheck", kind="rollback"),
+        StateTransitionSpec(from_id="C2", to_id="D2", label_key="api.fsm.edge_scrap", kind="branch"),
+    ),
+)
+
+# 演示模式下的三条典型工业轨迹：直通合格 / 返工复检回退后合格 / 不可修复剔除报废
+_QC_DEMO_SCENARIOS: tuple[tuple[str, ...], ...] = (
+    ("A", "B", "C1", "D1"),
+    ("A", "B", "C2", "B", "C1", "D1"),
+    ("A", "B", "C2", "D2"),
+)
+
+
+class QcBranchFlowParams(BaseModel):
+    """质检分流与返工状态机参数（含条件分支与回退弧线）。"""
+
+    demo_step_interval_sec: float = Field(
+        default=2.5,
+        ge=0.5,
+        le=60.0,
+        json_schema_extra=i18n_field_extra("api.rule.qc_demo_interval_title", "api.rule.qc_demo_interval_desc"),
+    )
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
+    )
+
+
+class QcBranchFlowRule:
+    """
+    复杂分支与返工回退状态机测试规则（同时兼容 json / image 模式）：
+    循环演进三条质检路径（直通合格、返工回退 B 复检、不良品剔除 D2 并触发异常告警），
+    方便验证前端 DAG 分层布局、回退虚线弧、已走路径高亮及同流多状态机切换。
+    """
+
+    def __init__(self, params: dict[str, Any] | None = None) -> None:
+        cfg = QcBranchFlowParams.model_validate(params or {})
+        self._step_interval = cfg.demo_step_interval_sec
+        self._voice_enabled = cfg.voice_enabled
+
+        self._scenario_idx = 0
+        self._step_idx = 0
+        self._entered_mono = 0.0
+        self._entered_wall = 0.0
+        self._cycle_count = 0
+        self._last_snapshot: RuleStateSnapshot | None = None
+
+    def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
+        alerts: list[AlgoAlert] = []
+        now_mono = snapshot.mono_ts
+        now_wall = snapshot.wall_ts
+
+        if self._entered_mono <= 0.0:
+            self._entered_mono = now_mono
+            self._entered_wall = now_wall
+
+        scenario = _QC_DEMO_SCENARIOS[self._scenario_idx]
+        elapsed = max(0.0, now_mono - self._entered_mono)
+
+        if elapsed >= self._step_interval:
+            if self._step_idx >= len(scenario) - 1:
+                # 当前轨迹结束，轮次 +1 并切换到下一条分支/回退演示轨迹
+                self._cycle_count += 1
+                self._scenario_idx = (self._scenario_idx + 1) % len(_QC_DEMO_SCENARIOS)
+                self._step_idx = 0
+                scenario = _QC_DEMO_SCENARIOS[self._scenario_idx]
+            else:
+                self._step_idx += 1
+            self._entered_mono = now_mono
+            self._entered_wall = now_wall
+
+            # 进入 D2（不良品剔除）时产生业务告警与可选语音播报
+            if scenario[self._step_idx] == "D2":
+                voice = (
+                    VoicePayload(
+                        text_key="log.voice.rule_qc_scrap",
+                        text_params={"stream": snapshot.stream_name or snapshot.stream_id},
+                        priority="high",
+                        dedup_key=f"{snapshot.stream_id}:qc_branch:scrap",
+                        cooldown_sec=max(5.0, self._step_interval * 2),
+                    )
+                    if self._voice_enabled
+                    else None
+                )
+                alerts.append(
+                    AlgoAlert(
+                        message_key="log.biz.rule_qc_scrap",
+                        message_params={"cycle": self._cycle_count + 1},
+                        level="WARNING",
+                        detail={
+                            "rule": "qc_branch_flow",
+                            "state": "D2",
+                            "cycle_count": self._cycle_count + 1,
+                        },
+                        voice=voice,
+                    )
+                )
+
+        current_state = scenario[self._step_idx]
+        visited = list(scenario[: self._step_idx + 1])
+        status = "fault" if current_state == "D2" else "completed" if current_state == "D1" else "active"
+        self._last_snapshot = RuleStateSnapshot(
+            scope="single",
+            owner_id=snapshot.stream_id,
+            rule_name="qc_branch_flow",
+            rule_label_key="api.rule.qc_branch_flow_label",
+            stream_ids=[snapshot.stream_id],
+            current_state=current_state,
+            visited_states=visited,
+            status=status,
+            entered_at=self._entered_wall,
+            updated_at=now_wall,
+            cycle_count=self._cycle_count,
+        )
+        return alerts
+
+    def get_state_snapshot(self) -> RuleStateSnapshot | None:
+        return self._last_snapshot
+
+    def reset(self) -> None:
+        self._scenario_idx = 0
+        self._step_idx = 0
+        self._entered_mono = 0.0
+        self._entered_wall = 0.0
+        self._cycle_count = 0
         self._last_snapshot = None

@@ -4,12 +4,15 @@ from cv_stream_base.rules.base import MultiStreamRule, StreamRule
 from cv_stream_base.rules.builtin_multi import MultiCamCoAlertParams, MultiCamCoAlertRule
 from cv_stream_base.rules.builtin_single import (
     ACTION_SEQUENCE_STATE_MACHINE,
+    QC_BRANCH_STATE_MACHINE,
     ActionSequenceParams,
     ActionSequenceRule,
     ConsecutiveAlertParams,
     ConsecutiveAlertRule,
     DefectFlagParams,
     DefectFlagRule,
+    QcBranchFlowParams,
+    QcBranchFlowRule,
 )
 from cv_stream_base.rules.coordinator import RuleCoordinator
 from cv_stream_base.rules.models import (
@@ -58,6 +61,16 @@ BUILTIN_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
         supported_modes=("json",),
         state_machine=ACTION_SEQUENCE_STATE_MACHINE,
     ),
+    "qc_branch_flow": RuleSpec(
+        name="qc_branch_flow",
+        scope="single",
+        label_key="api.rule.qc_branch_flow_label",
+        description_key="api.rule.qc_branch_flow_desc",
+        params_model=QcBranchFlowParams,
+        factory=lambda params: QcBranchFlowRule(params),
+        supported_modes=("json", "image"),
+        state_machine=QC_BRANCH_STATE_MACHINE,
+    ),
 }
 
 # 内置跨摄像头联合规则注册表（挂载在全局 RuleCoordinator 内，对齐多路流推理快照）
@@ -77,6 +90,7 @@ __all__ = [
     "ACTION_SEQUENCE_STATE_MACHINE",
     "BUILTIN_MULTI_RULE_SPECS",
     "BUILTIN_SINGLE_RULE_SPECS",
+    "QC_BRANCH_STATE_MACHINE",
     "ActionSequenceParams",
     "ActionSequenceRule",
     "ConsecutiveAlertParams",
@@ -88,6 +102,8 @@ __all__ = [
     "MultiCamCoAlertRule",
     "MultiStreamRule",
     "MultiStreamRuleConfig",
+    "QcBranchFlowParams",
+    "QcBranchFlowRule",
     "RuleBindingConfig",
     "RuleCoordinator",
     "RuleSpec",

@@ -275,6 +275,7 @@ export const zhCN = {
   "log.biz.multi_rules_updated": "已更新并热加载 {count} 条跨摄像头联动规则",
   "log.biz.services_updated": "已更新并零中断热加载 {count} 个推理服务",
   "log.biz.rule_step_timeout": "动作流步骤 {step} 停留已达 {seconds} 秒，超出预期时限",
+  "log.biz.rule_qc_scrap": "第 {cycle} 轮质检发现不可修复缺陷，已分流至不良品剔除通道（D2）",
 
   // --- ui.fsm: 后处理状态机面板与进度条 ---
   "ui.fsm.panel_title": "后处理状态机",
@@ -295,6 +296,7 @@ export const zhCN = {
   "log.voice.rule_defect_flag": "{stream}，检测到表面缺陷，请注意排查",
   "log.voice.rule_multi_cam_alert": "紧急联动告警，{streams} 同时发生异常，请立即核查",
   "log.voice.rule_step_timeout": "{stream}，动作步骤 {step} 超时，请注意核查",
+  "log.voice.rule_qc_scrap": "{stream}，质检判定不良品已剔除，请复核",
 
   // --- log.err: 与后端共享的错误码排查建议 ---
   "log.err.e_rtsp_001_hint": "请检查摄像头供电、网线连接、RTSP地址及账号密码",

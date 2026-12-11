@@ -288,6 +288,7 @@ export const enUS = {
   "log.biz.services_updated":
     "Updated and hot-reloaded {count} inference services with zero stream downtime",
   "log.biz.rule_step_timeout": "Action flow step {step} stayed for {seconds}s, exceeding timeout",
+  "log.biz.rule_qc_scrap": "QC cycle #{cycle} detected unrecoverable defect, routed to Reject (D2)",
 
   // --- ui.fsm: Post-processing state machine panel & stepper ---
   "ui.fsm.panel_title": "Rule State Machine",
@@ -308,6 +309,7 @@ export const enUS = {
   "log.voice.rule_defect_flag": "{stream}, surface defect detected, please inspect",
   "log.voice.rule_multi_cam_alert": "Urgent joint alert, simultaneous anomaly on {streams}",
   "log.voice.rule_step_timeout": "{stream}, action step {step} timed out, please check",
+  "log.voice.rule_qc_scrap": "{stream}, defective unit rejected, please review",
 
   // --- log.err: Shared error code troubleshooting hints ---
   "log.err.e_rtsp_001_hint": "Check camera power, Ethernet cable, RTSP URL, and credentials",

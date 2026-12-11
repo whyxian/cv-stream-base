@@ -9,8 +9,10 @@ from cv_stream_base.core.pipeline.models import AlgoResult, Detection
 from cv_stream_base.main import create_app
 from cv_stream_base.rules import (
     ACTION_SEQUENCE_STATE_MACHINE,
+    QC_BRANCH_STATE_MACHINE,
     ActionSequenceRule,
     FrameInferenceSnapshot,
+    QcBranchFlowRule,
     RuleStateHub,
     StateMachineSpec,
     StateNodeSpec,
@@ -216,3 +218,21 @@ def test_rule_state_hub_dedup_and_api_endpoint(tmp_path: Path) -> None:
             },
         )
         assert dup_multi_resp.status_code == 400
+
+
+def test_qc_branch_flow_rule_cycles_through_pass_rollback_and_scrap() -> None:
+    assert QC_BRANCH_STATE_MACHINE.is_linear() is False
+    rule = QcBranchFlowRule({"demo_step_interval_sec": 1.0, "voice_enabled": True})
+
+    seen_states: list[str] = []
+    scrap_alerts = 0
+    for step in range(15):
+        alerts = rule.evaluate(_make_snapshot(frame_id=step + 1, mono_ts=10.0 + step * 1.1))
+        scrap_alerts += sum(1 for a in alerts if a.message_key == "log.biz.rule_qc_scrap")
+        snap = rule.get_state_snapshot()
+        assert snap is not None
+        seen_states.append(snap.current_state)
+
+    # 覆盖直通(C1->D1)、返工回退(C2->B)与报废剔除(D2)全部分支节点
+    assert {"A", "B", "C1", "C2", "D1", "D2"}.issubset(set(seen_states))
+    assert scrap_alerts >= 1
