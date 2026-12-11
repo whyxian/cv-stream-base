@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -171,7 +172,7 @@ def test_loghub_dedup_before_l2_l3_and_preserves_repeat_count_on_prune(tmp_path:
         # 2) 模拟窗口过期且触发 _last_dedup_prune 清理：repeat_count 仍应保留为 5
         with hub._lock:
             hub._last_dedup_prune = time.monotonic() - 120.0
-            key = ("cam_1", "E100", "dup_err")
+            key = ("cam_1", "WARNING", "E100", "dup_err")
             ts, cnt = hub._dedup_state[key]
             hub._dedup_state[key] = (ts - 20.0, cnt)
 
@@ -196,7 +197,7 @@ def test_loghub_query_history_limit_midnight_skew_flush_close_and_rollover(tmp_p
             if isinstance(h, _CompressingRotatingFileHandler):
                 assert h.backupCount <= 30
 
-        # 2) 验证按 entry.ts[:10] 归档（防止跨午夜写错文件）
+        # 2) 验证按 entry.ts 转换后的本地日历日期归档（防止跨午夜写错文件）
         old_entry = BizLogEntry(
             id="old1",
             ts="2025-01-01T23:59:59.900+00:00",
@@ -204,9 +205,10 @@ def test_loghub_query_history_limit_midnight_skew_flush_close_and_rollover(tmp_p
             stream_id="cam_1",
             message="midnight-entry",
         )
+        expected_day = datetime.fromisoformat(old_entry.ts).astimezone().strftime("%Y-%m-%d")
         hub._enqueue(("biz", old_entry))
         assert hub.flush(timeout=3.0) is True
-        assert (tmp_path / "logs" / "biz" / "2025-01-01.jsonl").exists()
+        assert (tmp_path / "logs" / "biz" / f"{expected_day}.jsonl").exists()
 
         # 3) 验证 query_biz_history 流式有界返回最新 limit 条
         for i in range(10):
@@ -340,8 +342,8 @@ def test_coordinator_strips_rendered_image_skips_empty_and_isolates_rule_errors(
     # 2) 配置规则后，失败规则不影响成功规则，且调用方原 snapshot.result.rendered_image 未被篡改
     coord.configure(
         [
-            MultiStreamRuleConfig(rule_id="r_fail", name="Fail", rule="fail_rule", stream_ids=["cam_01"]),
-            MultiStreamRuleConfig(rule_id="r_ok", name="Ok", rule="ok_rule", stream_ids=["cam_01"]),
+            MultiStreamRuleConfig(rule_id="r_fail", name="Fail", rule="fail_rule", stream_ids=["cam_01", "cam_02"]),
+            MultiStreamRuleConfig(rule_id="r_ok", name="Ok", rule="ok_rule", stream_ids=["cam_01", "cam_02"]),
         ]
     )
     alerts = coord.publish(snap)

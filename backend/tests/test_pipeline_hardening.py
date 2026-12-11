@@ -394,8 +394,8 @@ def test_renderer_roi_and_single_pil_roundtrip() -> None:
     ) as mock_fromarray:
         out = renderer.render(packet, result, stream_name="1号工位")
         assert out.shape == frame.shape
-        # 跨 BBoxLayer + HudLayer 的中文渲染最多仅做 1 次 BGR->PIL 转换
-        assert mock_fromarray.call_count <= 1
+        # BBoxLayer 与 HudLayer 各自按紧致 ROI 渲染中文以保证图层 Z-order，合计最多 2 次小 ROI 转换
+        assert mock_fromarray.call_count <= 2
 
 
 def test_security_ssrf_auth_export_health_and_metrics(tmp_path: Path) -> None:
