@@ -434,7 +434,8 @@ def test_security_ssrf_auth_export_health_and_metrics(tmp_path: Path) -> None:
         assert h_json["db_ok"] is True
         assert h_json["log_writer_alive"] is True
 
-        metrics_res = client.get("/api/metrics")
+        assert client.get("/api/metrics").status_code == 401
+        metrics_res = client.get("/api/metrics", headers={"X-API-Key": "top-secret-token"})
         assert metrics_res.status_code == 200
         assert "cv_db_healthy 1" in metrics_res.text
         assert "cv_streams_configured" in metrics_res.text
