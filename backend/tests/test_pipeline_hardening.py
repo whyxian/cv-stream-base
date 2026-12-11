@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import threading
-import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -233,10 +232,12 @@ def test_stream_pipeline_run_loop_and_error_classification(tmp_path: Path) -> No
 
 def test_video_publisher_runtime_mock_popen() -> None:
     written_chunks: list[bytes] = []
+    first_write = threading.Event()
 
     class FakeStdin(io.BytesIO):
         def write(self, b: Any) -> int:
             written_chunks.append(bytes(b))
+            first_write.set()
             return super().write(b)
 
     fake_proc = MagicMock()
@@ -258,7 +259,7 @@ def test_video_publisher_runtime_mock_popen() -> None:
         )
         frame = np.zeros((120, 160, 3), dtype=np.uint8)
         assert pub.push(frame) is True
-        time.sleep(0.25)
+        assert first_write.wait(timeout=2.0)
         pub.stop(timeout=2.0)
 
         metrics = pub.get_metrics()
@@ -460,7 +461,8 @@ def test_security_ssrf_auth_export_health_and_metrics(tmp_path: Path) -> None:
 
         # /api/streams/probe 拒绝非 rtsp:// 协议
         probe_bad = client.post(
-            "/api/streams/probe?token=top-secret-token",
+            "/api/streams/probe",
+            headers={"X-API-Key": "top-secret-token"},
             json={"rtsp_url": "http://169.254.169.254/latest/meta-data/"},
         )
         assert probe_bad.status_code == 422

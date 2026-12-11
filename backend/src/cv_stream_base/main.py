@@ -208,15 +208,12 @@ def create_app(
             "# HELP cv_streams_running Currently running camera stream pipelines.",
             "# TYPE cv_streams_running gauge",
             f"cv_streams_running {streams_running}",
-            "# HELP cv_stream_processed_frames_total Processed frames per stream.",
-            "# TYPE cv_stream_processed_frames_total counter",
-            "# HELP cv_stream_algo_errors_total Algorithm inference errors per stream.",
-            "# TYPE cv_stream_algo_errors_total counter",
-            "# HELP cv_stream_avg_algo_ms Exponential moving average algorithm latency in ms.",
-            "# TYPE cv_stream_avg_algo_ms gauge",
-            "# HELP cv_stream_ingest_dropped_frames_total Ingest dropped frames per stream.",
-            "# TYPE cv_stream_ingest_dropped_frames_total counter",
         ]
+
+        processed_samples: list[str] = []
+        algo_error_samples: list[str] = []
+        avg_algo_ms_samples: list[str] = []
+        ingest_dropped_samples: list[str] = []
 
         for item in streams:
             sid = str(item.get("stream_id", "")).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -232,10 +229,29 @@ def create_app(
                 algo_errors = 0
                 avg_algo_ms = float(item.get("avg_algo_ms", 0.0))
                 ingest_dropped = 0
-            lines.append(f'cv_stream_processed_frames_total{{stream_id="{sid}"}} {processed}')
-            lines.append(f'cv_stream_algo_errors_total{{stream_id="{sid}"}} {algo_errors}')
-            lines.append(f'cv_stream_avg_algo_ms{{stream_id="{sid}"}} {avg_algo_ms:.2f}')
-            lines.append(f'cv_stream_ingest_dropped_frames_total{{stream_id="{sid}"}} {ingest_dropped}')
+            processed_samples.append(f'cv_stream_processed_frames_total{{stream_id="{sid}"}} {processed}')
+            algo_error_samples.append(f'cv_stream_algo_errors_total{{stream_id="{sid}"}} {algo_errors}')
+            avg_algo_ms_samples.append(f'cv_stream_avg_algo_ms{{stream_id="{sid}"}} {avg_algo_ms:.2f}')
+            ingest_dropped_samples.append(
+                f'cv_stream_ingest_dropped_frames_total{{stream_id="{sid}"}} {ingest_dropped}'
+            )
+
+        lines.extend(
+            [
+                "# HELP cv_stream_processed_frames_total Processed frames per stream.",
+                "# TYPE cv_stream_processed_frames_total counter",
+                *processed_samples,
+                "# HELP cv_stream_algo_errors_total Algorithm inference errors per stream.",
+                "# TYPE cv_stream_algo_errors_total counter",
+                *algo_error_samples,
+                "# HELP cv_stream_avg_algo_ms Exponential moving average algorithm latency in ms.",
+                "# TYPE cv_stream_avg_algo_ms gauge",
+                *avg_algo_ms_samples,
+                "# HELP cv_stream_ingest_dropped_frames_total Ingest dropped frames per stream.",
+                "# TYPE cv_stream_ingest_dropped_frames_total counter",
+                *ingest_dropped_samples,
+            ]
+        )
 
         return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
 
