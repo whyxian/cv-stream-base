@@ -181,6 +181,7 @@ export const zhCN = {
     "如需新增 A1 / A2 节点或修改接口地址，请切换到左侧导航栏「推理服务池」统一管理",
   "ui.modal.rules_section_title": "单流后处理规则链（连续 N 帧防抖 / 告警冷却）",
   "ui.modal.rules_add": "添加规则",
+  "ui.modal.rules_all_added": "当前推理模式下的兼容规则已全部添加",
   "ui.modal.rules_empty": "暂未挂载后处理规则（仅执行推理画框，不触发规则告警）",
   "ui.modal.rules_enabled": "启用",
   "ui.modal.rules_remove": "移除",

@@ -163,12 +163,18 @@ class PipelineManager:
             raise ValueError(t("api.service.disabled", locale=locale, service_id=item.inference_service_id))
         output_mode = self._service_registry.get_output_mode(item.inference_service_id)
 
-        # 2) 校验单流后处理规则链中的每条规则、输出模式兼容性及其参数
+        # 2) 校验单流后处理规则链中的每条规则、唯一性、输出模式兼容性及其参数
         validated_rules = []
+        seen_rules: set[str] = set()
         for binding in item.rules:
             rule_spec = self._single_rule_specs.get(binding.rule)
             if rule_spec is None:
                 raise ValueError(t("api.rule.not_found", locale=locale, rule=binding.rule))
+            if binding.rule in seen_rules:
+                raise ValueError(
+                    t("api.rule.duplicate_binding", locale=locale, rule=t(rule_spec.label_key, locale=locale))
+                )
+            seen_rules.add(binding.rule)
             if binding.enabled and output_mode is not None and output_mode not in rule_spec.supported_modes:
                 raise ValueError(
                     t(

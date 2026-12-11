@@ -173,3 +173,20 @@ def test_rule_state_hub_dedup_and_api_endpoint(tmp_path: Path) -> None:
         states_resp = client.get("/api/streams/rules/states")
         assert states_resp.status_code == 200
         assert states_resp.json() == {"items": []}
+
+        # 验证同一摄像头重复绑定相同的单流规则会被后端校验拒绝（400）
+        dup_resp = client.post(
+            "/api/streams",
+            json={
+                "stream_id": "cam_dup",
+                "name": "重复规则测试",
+                "rtsp_url": "rtsp://127.0.0.1:8554/dup",
+                "enabled": False,
+                "inference_service_id": "svc_mock_json",
+                "rules": [
+                    {"rule": "action_sequence", "enabled": True, "params": {}},
+                    {"rule": "action_sequence", "enabled": True, "params": {}},
+                ],
+            },
+        )
+        assert dup_resp.status_code == 400

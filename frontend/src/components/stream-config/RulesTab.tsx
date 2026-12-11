@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { InferenceMeta, RuleMeta, StreamItemConfig, StreamsMeta } from "../../types";
 import { DynamicParamsForm } from "../DynamicParamsForm";
+import { Tooltip } from "../Tooltip";
 
 export interface RulesTabProps {
   draft: StreamItemConfig;
@@ -25,6 +26,10 @@ export function RulesTab({
   onChange,
 }: RulesTabProps) {
   const { t } = useI18n();
+  const existingRules = draft.rules ?? [];
+  const usedRuleNames = new Set(existingRules.map((b) => b.rule));
+  const availableToAdd = compatibleSingleRules.filter((r) => !usedRuleNames.has(r.name));
+  const canAddRule = availableToAdd.length > 0;
 
   return (
     <div className="space-y-4">
@@ -67,22 +72,24 @@ export function RulesTab({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            disabled={compatibleSingleRules.length === 0}
-            onClick={() => {
-              const firstRule = compatibleSingleRules[0]?.name;
-              if (!firstRule) return;
-              onChange({
-                ...draft,
-                rules: [...(draft.rules ?? []), { rule: firstRule, enabled: true, params: {} }],
-              });
-            }}
-            className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--plt-hairline-strong)] px-2 py-1 text-[11px] font-medium text-[var(--plt-ink-on-dark)] hover:border-white hover:bg-white/10 disabled:opacity-40"
-          >
-            <Plus className="h-3 w-3" />
-            {t("ui.modal.rules_add")}
-          </button>
+          <Tooltip label={canAddRule ? t("ui.modal.rules_add") : t("ui.modal.rules_all_added")}>
+            <button
+              type="button"
+              disabled={!canAddRule}
+              onClick={() => {
+                const nextRule = availableToAdd[0]?.name;
+                if (!nextRule) return;
+                onChange({
+                  ...draft,
+                  rules: [...existingRules, { rule: nextRule, enabled: true, params: {} }],
+                });
+              }}
+              className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--plt-hairline-strong)] px-2 py-1 text-[11px] font-medium text-[var(--plt-ink-on-dark)] hover:border-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Plus className="h-3 w-3" />
+              {t("ui.modal.rules_add")}
+            </button>
+          </Tooltip>
         </div>
 
         {(draft.rules ?? []).length === 0 ? (
@@ -124,11 +131,16 @@ export function RulesTab({
                       }}
                       className="min-w-[180px] flex-1 rounded-[3px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-2.5 py-1 text-xs text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
                     >
-                      {dropdownRules.map((rm) => (
-                        <option key={rm.name} value={rm.name}>
-                          {rm.label} ({rm.name})
-                        </option>
-                      ))}
+                      {dropdownRules.map((rm) => {
+                        const usedByOther = existingRules.some(
+                          (other, idx) => idx !== rIdx && other.rule === rm.name,
+                        );
+                        return (
+                          <option key={rm.name} value={rm.name} disabled={usedByOther}>
+                            {rm.label} ({rm.name})
+                          </option>
+                        );
+                      })}
                     </select>
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--plt-silver)]">
                       <input

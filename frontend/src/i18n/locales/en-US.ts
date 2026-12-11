@@ -190,6 +190,7 @@ export const enUS = {
   "ui.modal.rules_section_title":
     "Single-Stream Post-Processing Rules (N-Frame Debounce / Cooldown)",
   "ui.modal.rules_add": "Add Rule",
+  "ui.modal.rules_all_added": "All compatible rules for this mode are already added",
   "ui.modal.rules_empty": "No post-processing rules attached (runs inference & overlay only)",
   "ui.modal.rules_enabled": "Enabled",
   "ui.modal.rules_remove": "Remove",
