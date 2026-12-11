@@ -25,7 +25,7 @@ import {
 import { Tooltip } from "./components/Tooltip";
 import { RuleStateGraphPanel } from "./components/workflow/RuleStateGraphPanel";
 import { useI18n } from "./i18n";
-import { fetchStreamsMeta } from "./sdk/api";
+import { fetchStreamsMeta, verifyAuth } from "./sdk/api";
 import { useBizLogStore } from "./stores/useBizLogStore";
 import { useRuleStateStore } from "./stores/useRuleStateStore";
 import { useStreamStore } from "./stores/useStreamStore";
@@ -168,15 +168,7 @@ export function App() {
     setConnecting(true);
     setConnectFeedback(null);
     try {
-      const headers: Record<string, string> = {};
-      if (cleanToken) {
-        headers["X-API-Key"] = cleanToken;
-      }
-      const res = await fetch(`${cleaned}/api/auth/verify`, { headers });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as { version?: string };
+      const data = await verifyAuth(cleaned, cleanToken);
       const sameUrl = cleaned === apiBaseUrl;
       setStoreApiToken(cleanToken);
       setApiBaseUrl(cleaned);
@@ -187,7 +179,9 @@ export function App() {
       }
       setConnectFeedback({
         type: "ok",
-        text: t("ui.app.connected_ok", { version: data.version ?? "ok" }),
+        text: t("ui.app.connected_ok", {
+          version: (data as { ok: boolean; version?: string }).version ?? "ok",
+        }),
       });
       if (popoverTimerRef.current !== null) window.clearTimeout(popoverTimerRef.current);
       popoverTimerRef.current = window.setTimeout(() => {
@@ -523,7 +517,7 @@ export function App() {
         {/* 右侧主画布：监控大屏保留 p-3 网格边距，三类配置工作区全屏无缝贴合零割裂 */}
         <main
           className={clsx(
-            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden",
             activeView === "monitor" ? "p-3" : "p-0",
           )}
         >

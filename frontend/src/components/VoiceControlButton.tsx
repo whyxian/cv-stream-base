@@ -139,6 +139,7 @@ export function VoiceControlButton() {
               </div>
               <input
                 type="range"
+                aria-label={t("ui.voice.volume_label")}
                 min={0}
                 max={1}
                 step={0.05}
@@ -156,6 +157,7 @@ export function VoiceControlButton() {
               </div>
               <input
                 type="range"
+                aria-label={t("ui.voice.rate_label")}
                 min={0.7}
                 max={1.5}
                 step={0.05}

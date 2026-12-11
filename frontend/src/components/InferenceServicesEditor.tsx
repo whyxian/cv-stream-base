@@ -40,6 +40,7 @@ export function InferenceServicesEditor({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [hasJsonError, setHasJsonError] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
@@ -129,11 +130,20 @@ export function InferenceServicesEditor({
     setDirty(true);
   };
 
+  const hasInvalidService = services.some((s) => !s.service_id.trim());
+
   const handleSave = async () => {
     setFeedback(null);
     const seenIds = new Set<string>();
     for (const svc of services) {
       const sid = svc.service_id.trim();
+      if (!sid) {
+        setFeedback({
+          type: "err",
+          text: t("ui.modal.service_id"),
+        });
+        return;
+      }
       if (seenIds.has(sid)) {
         setFeedback({
           type: "err",
@@ -187,7 +197,7 @@ export function InferenceServicesEditor({
             ).length;
             return (
               <button
-                key={`${item.service_id}-${idx}`}
+                key={idx}
                 type="button"
                 onClick={() => setSelectedIdx(idx)}
                 className={clsx(
@@ -317,6 +327,7 @@ export function InferenceServicesEditor({
                   onChange={(nextParams) =>
                     updateCurrent({ ...currentService, params: nextParams })
                   }
+                  onValidationChange={setHasJsonError}
                 />
               </div>
 
@@ -368,7 +379,7 @@ export function InferenceServicesEditor({
               )}
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || hasJsonError || hasInvalidService}
                 onClick={() => void handleSave()}
                 className={clsx(
                   "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",

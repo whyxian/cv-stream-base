@@ -1,6 +1,7 @@
 import { AlertTriangle, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "../i18n";
 
 export interface ConfirmDialogProps {
@@ -30,28 +31,56 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const { t } = useI18n();
   const titleId = useId();
   const descId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // 默认聚焦取消按钮，防止误触 Enter 确认危险操作
     cancelBtnRef.current?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCancel();
+        onCancelRef.current();
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onCancel]);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
   const isDanger = variant === "danger";
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
@@ -59,12 +88,19 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       aria-labelledby={titleId}
       aria-describedby={descId}
       onClick={(e) => {
+        e.stopPropagation();
         if (e.target === e.currentTarget) {
           onCancel();
         }
       }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+      }}
     >
-      <div className="w-full max-w-md rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[var(--plt-hairline)] px-4 py-3">
           <div className="flex items-center gap-2">
             {isDanger && <AlertTriangle className="h-4 w-4 text-[var(--plt-error)]" />}
@@ -105,7 +141,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={onConfirm}
             className={`rounded-[3px] px-3 py-1.5 text-xs font-semibold transition ${
               isDanger
-                ? "bg-[var(--plt-error)] text-[var(--plt-ink-on-dark)] hover:bg-[#e6352b]"
+                ? "bg-[var(--plt-error)] text-[var(--plt-ink-on-dark)] hover:opacity-90"
                 : "bg-[var(--plt-accent)] text-[var(--plt-ink-on-dark)] hover:bg-[var(--plt-accent-bright)]"
             }`}
           >
@@ -113,6 +149,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

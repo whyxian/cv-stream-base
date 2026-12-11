@@ -191,7 +191,7 @@ export const enUS = {
   "ui.modal.publish_width_label": "Publish Width (even)",
   "ui.modal.publish_height_label": "Publish Height (even)",
   "ui.modal.publish_bitrate_label": "Target Bitrate",
-  "ui.modal.publish_bitrate_placeholder": "e.g. 1.5M / 2M / 4M",
+  "ui.modal.publish_bitrate_placeholder": "e.g. 2M / 4M",
   "ui.modal.encoder_label": "H.264 Encoder",
   "ui.modal.encoder_recommended": "(Recommended: {encoder})",
   "ui.modal.encoder_auto": "auto (Auto-detect best encoder)",
@@ -276,7 +276,19 @@ export const enUS = {
   "ui.sdk.save_multi_rules_failed": "Failed to save cross-camera rules",
   "ui.sdk.fetch_services_failed": "Failed to fetch inference services",
   "ui.sdk.save_services_failed": "Failed to save inference services",
+  "ui.sdk.restart_stream_failed": "Failed to restart stream",
+  "ui.sdk.stop_stream_failed": "Failed to stop stream",
+  "ui.sdk.verify_auth_failed": "Failed to verify access token",
+  "ui.sdk.fetch_biz_log_dates_failed": "Failed to fetch business log dates",
+  "ui.sdk.fetch_biz_log_history_failed": "Failed to fetch historical business logs",
+  "ui.sdk.download_biz_log_failed": "Failed to download business logs",
   "ui.sdk.whep_disconnected": "Connection lost, reconnecting...",
+
+  // --- ui.error: Runtime error boundary fallback ---
+  "ui.error.runtime_title": "Interface Runtime Error",
+  "ui.error.runtime_desc":
+    "An unexpected rendering error occurred. Please reload the page or check the console for details.",
+  "ui.error.reload": "Reload",
 
   // --- log.biz: Shared L1 operations log catalog for instant re-translation ---
   "log.biz.system_started": "{app_name} service started",

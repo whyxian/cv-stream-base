@@ -183,7 +183,7 @@ export const zhCN = {
   "ui.modal.publish_width_label": "推流宽度（偶数）",
   "ui.modal.publish_height_label": "推流高度（偶数）",
   "ui.modal.publish_bitrate_label": "目标码率",
-  "ui.modal.publish_bitrate_placeholder": "例如 1.5M / 2M / 4M",
+  "ui.modal.publish_bitrate_placeholder": "例如 2M / 4M",
   "ui.modal.encoder_label": "H.264 编码器",
   "ui.modal.encoder_recommended": "（探测推荐：{encoder}）",
   "ui.modal.encoder_auto": "auto（自动探测最优编码器）",
@@ -266,7 +266,18 @@ export const zhCN = {
   "ui.sdk.save_multi_rules_failed": "保存跨摄像头联动规则失败",
   "ui.sdk.fetch_services_failed": "获取推理服务列表失败",
   "ui.sdk.save_services_failed": "保存推理服务配置失败",
+  "ui.sdk.restart_stream_failed": "重启视频流失败",
+  "ui.sdk.stop_stream_failed": "停用视频流失败",
+  "ui.sdk.verify_auth_failed": "访问令牌校验失败",
+  "ui.sdk.fetch_biz_log_dates_failed": "获取历史业务日志日期失败",
+  "ui.sdk.fetch_biz_log_history_failed": "获取历史业务日志失败",
+  "ui.sdk.download_biz_log_failed": "下载业务日志失败",
   "ui.sdk.whep_disconnected": "连接已断开，正在重连...",
+
+  // --- ui.error: 运行时错误边界兜底 ---
+  "ui.error.runtime_title": "界面运行时异常",
+  "ui.error.runtime_desc": "发生未预期的渲染错误，请尝试重新加载页面或检查控制台详情。",
+  "ui.error.reload": "重新加载",
 
   // --- log.biz: 与后端共享的 L1 现场业务日志词条（用于切换语言时即时重渲染） ---
   "log.biz.system_started": "{app_name} 服务启动完成",

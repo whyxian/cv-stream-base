@@ -73,10 +73,15 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
         </defs>
 
         {/* 1) 有向流转边：已走过路径亮森林绿，回退边用虚线琥珀色 */}
-        {layout.edges.map((item) => {
-          const edgeKey = `${item.edge.from_id}->${item.edge.to_id}`;
-          const isTraversed = visitedEdgeSet.has(edgeKey);
-          const stroke = item.isRollback ? "#d4a017" : isTraversed ? "#3d8b68" : "#555a60";
+        {layout.edges.map((item, idx) => {
+          const edgePair = `${item.edge.from_id}->${item.edge.to_id}`;
+          const edgeKey = `${edgePair}#${idx}`;
+          const isTraversed = visitedEdgeSet.has(edgePair);
+          const stroke = item.isRollback
+            ? "#d4a017"
+            : isTraversed
+              ? "#3d8b68"
+              : "var(--plt-graphite)";
           const markerId = item.isRollback
             ? `${markerPrefix}-arrow-rollback`
             : isTraversed
@@ -166,7 +171,9 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
                 cx={x + 9}
                 cy={y + 11}
                 r={2.5}
-                fill={isFault ? "#ff4136" : isCurrent || isVisited ? "#3d8b68" : "#555a60"}
+                fill={
+                  isFault ? "#ff4136" : isCurrent || isVisited ? "#3d8b68" : "var(--plt-graphite)"
+                }
               />
               <text
                 x={x + 16}

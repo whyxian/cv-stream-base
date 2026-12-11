@@ -150,12 +150,25 @@ export function computeFsmLayout(spec: StateMachineSpec): FsmLayoutResult {
     });
   }
 
-  // 3) 生成有向边路径（前向走平滑三次贝塞尔，回退走顶部弧线）
+  // 3) 生成有向边路径（前向走平滑三次贝塞尔，回退走顶部弧线；同对节点多条平行边自动错开偏移）
+  const pairTotals = new Map<string, number>();
+  for (const edge of transitions) {
+    const pairKey = `${edge.from_id}->${edge.to_id}`;
+    pairTotals.set(pairKey, (pairTotals.get(pairKey) ?? 0) + 1);
+  }
+  const pairSeen = new Map<string, number>();
+
   const positionedEdges: PositionedFsmEdge[] = [];
   for (const edge of transitions) {
     const src = nodePosById.get(edge.from_id);
     const dst = nodePosById.get(edge.to_id);
     if (!src || !dst) continue;
+
+    const pairKey = `${edge.from_id}->${edge.to_id}`;
+    const total = pairTotals.get(pairKey) ?? 1;
+    const occIdx = pairSeen.get(pairKey) ?? 0;
+    pairSeen.set(pairKey, occIdx + 1);
+    const parallelOffset = total > 1 ? (occIdx - (total - 1) / 2) * 12 : 0;
 
     const isRollback = edge.kind === "rollback" || dst.col <= src.col;
     if (isRollback) {
@@ -163,7 +176,7 @@ export function computeFsmLayout(spec: StateMachineSpec): FsmLayoutResult {
       const startY = src.y;
       const endX = dst.x + dst.width / 2;
       const endY = dst.y;
-      const arcY = Math.max(10, Math.min(startY, endY) - 24);
+      const arcY = Math.max(8, Math.min(startY, endY) - 24 - occIdx * 14);
       const path = `M ${startX} ${startY} C ${startX} ${arcY}, ${endX} ${arcY}, ${endX} ${endY}`;
       positionedEdges.push({
         edge,
@@ -174,9 +187,9 @@ export function computeFsmLayout(spec: StateMachineSpec): FsmLayoutResult {
       });
     } else {
       const startX = src.x + src.width;
-      const startY = src.y + src.height / 2;
+      const startY = src.y + src.height / 2 + parallelOffset;
       const endX = dst.x;
-      const endY = dst.y + dst.height / 2;
+      const endY = dst.y + dst.height / 2 + parallelOffset;
       const midX = (startX + endX) / 2;
       const path =
         Math.abs(startY - endY) < 1
@@ -186,7 +199,7 @@ export function computeFsmLayout(spec: StateMachineSpec): FsmLayoutResult {
         edge,
         path,
         labelX: midX,
-        labelY: (startY + endY) / 2 - 5,
+        labelY: (startY + endY) / 2 - 5 + (parallelOffset > 0 ? 12 : 0),
         isRollback: false,
       });
     }

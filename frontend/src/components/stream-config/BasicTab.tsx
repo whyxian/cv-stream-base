@@ -192,6 +192,7 @@ export function BasicTab({
         <div className="grid grid-cols-3 gap-3">
           <input
             type="number"
+            aria-label={t("ui.modal.width_placeholder")}
             value={draft.width ?? ""}
             onChange={(e) =>
               onChange({
@@ -204,6 +205,7 @@ export function BasicTab({
           />
           <input
             type="number"
+            aria-label={t("ui.modal.height_placeholder")}
             value={draft.height ?? ""}
             onChange={(e) =>
               onChange({

@@ -187,6 +187,8 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
           </label>
           <ClearableNumberInput
             id="pipe-publish-width"
+            min={16}
+            max={7680}
             step={2}
             value={draft.publish_width}
             fallbackValue={1280}
@@ -203,6 +205,8 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
           </label>
           <ClearableNumberInput
             id="pipe-publish-height"
+            min={16}
+            max={7680}
             step={2}
             value={draft.publish_height}
             fallbackValue={720}
