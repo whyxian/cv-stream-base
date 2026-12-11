@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.core.pipeline.models import AlgoAlert, Detection, VoicePayload
@@ -63,6 +63,7 @@ class ConsecutiveAlertRule:
     def __init__(self, params: dict[str, Any] | None = None) -> None:
         cfg = ConsecutiveAlertParams.model_validate(params or {})
         self._target_label = cfg.target_label.strip()
+        self._min_consecutive = cfg.min_consecutive_frames
         self._voice_enabled = cfg.voice_enabled
         self._cooldown_sec = cfg.cooldown_sec
         self._counter = SlidingWindowCounter(
@@ -103,12 +104,17 @@ class ConsecutiveAlertRule:
             if self._voice_enabled
             else None
         )
+        frames = (
+            self._counter.consecutive_hits
+            if self._counter.consecutive_hits >= self._min_consecutive
+            else self._counter.window_hits
+        )
         return [
             AlgoAlert(
                 message_key="log.biz.rule_consecutive_alert",
                 message_params={
                     "label": matched.display_text,
-                    "frames": self._counter.consecutive_hits or self._counter.window_hits,
+                    "frames": frames,
                     "confidence": f"{matched.score:.0%}",
                 },
                 level="WARNING",
@@ -229,6 +235,16 @@ class ActionSequenceParams(BaseModel):
         json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
     )
 
+    @field_validator("step_labels")
+    @classmethod
+    def _validate_step_labels(cls, value: str) -> str:
+        labels = [s.strip() for s in value.split(",") if s.strip()]
+        if len(labels) != len(_ACTION_STEP_IDS):
+            raise ValueError(
+                f"step_labels must contain exactly {len(_ACTION_STEP_IDS)} non-empty comma-separated labels"
+            )
+        return ",".join(labels)
+
 
 class ActionSequenceRule:
     """
@@ -249,8 +265,8 @@ class ActionSequenceRule:
         self._voice_enabled = cfg.voice_enabled
 
         self._step_index = 0
-        self._entered_mono = 0.0
-        self._entered_wall = 0.0
+        self._entered_mono: float | None = None
+        self._entered_wall: float | None = None
         self._timeout_alerted = False
         self._cycle_count = 0
         self._status: str = "idle"
@@ -266,7 +282,7 @@ class ActionSequenceRule:
         now_wall = snapshot.wall_ts
 
         # 1) 首帧初始化进入起始步骤 A
-        if self._entered_mono <= 0.0:
+        if self._entered_mono is None:
             self._entered_mono = now_mono
             self._entered_wall = now_wall
             self._status = "active"
@@ -341,7 +357,7 @@ class ActionSequenceRule:
             current_state=current_id,
             visited_states=visited,
             status=status_literal,
-            entered_at=self._entered_wall,
+            entered_at=self._entered_wall if self._entered_wall is not None else now_wall,
             updated_at=now_wall,
             cycle_count=self._cycle_count,
         )
@@ -352,8 +368,8 @@ class ActionSequenceRule:
 
     def reset(self) -> None:
         self._step_index = 0
-        self._entered_mono = 0.0
-        self._entered_wall = 0.0
+        self._entered_mono = None
+        self._entered_wall = None
         self._timeout_alerted = False
         self._cycle_count = 0
         self._status = "idle"
@@ -417,8 +433,8 @@ class QcBranchFlowRule:
 
         self._scenario_idx = 0
         self._step_idx = 0
-        self._entered_mono = 0.0
-        self._entered_wall = 0.0
+        self._entered_mono: float | None = None
+        self._entered_wall: float | None = None
         self._cycle_count = 0
         self._last_snapshot: RuleStateSnapshot | None = None
 
@@ -427,7 +443,7 @@ class QcBranchFlowRule:
         now_mono = snapshot.mono_ts
         now_wall = snapshot.wall_ts
 
-        if self._entered_mono <= 0.0:
+        if self._entered_mono is None:
             self._entered_mono = now_mono
             self._entered_wall = now_wall
 
@@ -485,7 +501,7 @@ class QcBranchFlowRule:
             current_state=current_state,
             visited_states=visited,
             status=status,
-            entered_at=self._entered_wall,
+            entered_at=self._entered_wall if self._entered_wall is not None else now_wall,
             updated_at=now_wall,
             cycle_count=self._cycle_count,
         )
@@ -497,7 +513,7 @@ class QcBranchFlowRule:
     def reset(self) -> None:
         self._scenario_idx = 0
         self._step_idx = 0
-        self._entered_mono = 0.0
-        self._entered_wall = 0.0
+        self._entered_mono = None
+        self._entered_wall = None
         self._cycle_count = 0
         self._last_snapshot = None

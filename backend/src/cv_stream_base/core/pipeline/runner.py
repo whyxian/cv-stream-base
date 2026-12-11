@@ -97,6 +97,7 @@ class StreamPipeline:
             )
 
         self._stop_event = threading.Event()
+        self._lifecycle_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._metrics_lock = threading.Lock()
         self._processed_frames = 0
@@ -104,51 +105,66 @@ class StreamPipeline:
         self._avg_algo_ms = 0.0
         self._started_at: float | None = None
 
-        # 3) 向 LogHub 注册实时指标回调，供监控接口与异常诊断快照采集运行态
-        self._log_hub.register_stream(
-            self.stream_id,
-            name=self.name,
-            metrics_provider=self.get_metrics,
-        )
-
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._started_at = time.time()
-        self.ingest.start()
-        if self.publisher:
-            self.publisher.start()
+        with self._lifecycle_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_event.clear()
+            self._started_at = time.time()
+            self.ingest.start()
+            try:
+                if self.publisher:
+                    self.publisher.start()
 
-        thread = threading.Thread(
-            target=self._run_loop,
-            name=f"pipeline-{self.stream_id}",
-            daemon=True,
-        )
-        self._thread = thread
-        thread.start()
-        self._log.breadcrumb("pipeline_started", inference_service_id=self.config.inference_service_id)
+                thread = threading.Thread(
+                    target=self._run_loop,
+                    name=f"pipeline-{self.stream_id}",
+                    daemon=True,
+                )
+                self._thread = thread
+                thread.start()
+            except Exception:
+                self._stop_event.set()
+                self._thread = None
+                if self.publisher:
+                    with contextlib.suppress(Exception):
+                        self.publisher.stop()
+                with contextlib.suppress(Exception):
+                    self.ingest.stop()
+                raise
+
+            # 向 LogHub 注册实时指标回调（仅在真正启动后注册，避免未启动管线泄漏引用）
+            self._log_hub.register_stream(
+                self.stream_id,
+                name=self.name,
+                metrics_provider=self.get_metrics,
+            )
+            self._log.breadcrumb("pipeline_started", inference_service_id=self.config.inference_service_id)
 
     def stop(self) -> None:
-        # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
-        self._stop_event.set()
-        self.ingest.stop()
-        # 2) 等待算法处理线程退出后，再依次停止推流器、释放算法资源并注销指标回调
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=5.0)
-        if self.publisher:
-            self.publisher.stop()
-        with contextlib.suppress(Exception):
-            self._inference_client.close()
-        for rule in self._rules:
+        with self._lifecycle_lock:
+            # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
+            self._stop_event.set()
+            self.ingest.stop()
+            # 2) 等待算法处理线程退出后，再依次停止推流器、释放算法资源并注销指标回调
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=5.0)
+            if thread is not None and not thread.is_alive():
+                self._thread = None
+            if self.publisher:
+                self.publisher.stop()
             with contextlib.suppress(Exception):
-                rule.reset()
-        if self._rule_coordinator is not None:
-            self._rule_coordinator.remove_stream(self.stream_id)
-        if self._rule_state_hub is not None:
-            self._rule_state_hub.clear_owner("single", self.stream_id)
-        self._log_hub.unregister_stream(self.stream_id)
-        self._log.breadcrumb("pipeline_stopped")
+                self._inference_client.close()
+            for rule in self._rules:
+                with contextlib.suppress(Exception):
+                    rule.reset()
+            if self._rule_coordinator is not None:
+                self._rule_coordinator.remove_stream(self.stream_id)
+            if self._rule_state_hub is not None:
+                self._rule_state_hub.clear_owner("single", self.stream_id)
+            self._log_hub.unregister_stream(self.stream_id)
+            self._log.breadcrumb("pipeline_stopped")
 
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -184,6 +200,27 @@ class StreamPipeline:
             return ErrorCode.ALGO_INVALID_RESPONSE
         return ErrorCode.ALGO_RUNTIME_ERROR
 
+    def _maybe_emit_heartbeat(self, last_heartbeat: float, frames_since_heartbeat: int) -> tuple[float, int]:
+        now = time.monotonic()
+        if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
+            with self._metrics_lock:
+                avg_ms = self._avg_algo_ms
+            self._log.biz_info(
+                message_key="log.biz.pipeline_heartbeat",
+                message_params={
+                    "name": self.name,
+                    "window_sec": int(now - last_heartbeat),
+                    "frames": frames_since_heartbeat,
+                    "avg_ms": f"{avg_ms:.0f}",
+                },
+                context={
+                    "frames_interval": frames_since_heartbeat,
+                    "avg_algo_ms": round(avg_ms, 2),
+                },
+            )
+            return now, 0
+        return last_heartbeat, frames_since_heartbeat
+
     def _run_loop(self) -> None:
         last_heartbeat = time.monotonic()
         frames_since_heartbeat = 0
@@ -192,26 +229,53 @@ class StreamPipeline:
             # 1) 阻塞等待拉流侧产出新帧（only_new=True 防止算法对同一帧重复推理）
             packet = self.ingest.get_latest_frame(timeout=0.5, only_new=True)
             if packet is None:
+                last_heartbeat, frames_since_heartbeat = self._maybe_emit_heartbeat(
+                    last_heartbeat, frames_since_heartbeat
+                )
                 continue
 
-            # 2) 分配单帧 trace_id 并执行算法推理，使用指数滑动平均（EMA）平滑统计耗时
+            # 2) 阶段A：算法推理（独立 try/except，确保仅推理异常计入 ALGO_* 错误）
             trace_id = uuid.uuid4().hex[:10]
             t0 = time.perf_counter()
             try:
-                # 2) 调用无状态推理客户端获取单帧原始检测框或标注图
                 result = self._inference_client.process(packet)
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                if result.inference_ms <= 0:
-                    result.inference_ms = elapsed_ms
-
+            except Exception as exc:
                 with self._metrics_lock:
-                    self._processed_frames += 1
-                    self._avg_algo_ms = (
-                        elapsed_ms if self._avg_algo_ms == 0.0 else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
-                    )
-                frames_since_heartbeat += 1
+                    self._algo_errors += 1
+                err_code = self._classify_algo_error(exc)
+                self._log.breadcrumb(
+                    "algo_error", frame_id=packet.frame_id, error=type(exc).__name__, code=err_code.value
+                )
+                self._log.biz_error(
+                    message_key="log.biz.pipeline_algo_error",
+                    message_params={"name": self.name},
+                    code=err_code,
+                    dev_msg=t("log.dev.pipeline_algo_error"),
+                    context={"inference_service_id": self.config.inference_service_id, "frame_id": packet.frame_id},
+                    exc=exc,
+                    frame_id=packet.frame_id,
+                    trace_id=trace_id,
+                )
+                if self.publisher:
+                    self.publisher.push(packet.image)
+                last_heartbeat, frames_since_heartbeat = self._maybe_emit_heartbeat(
+                    last_heartbeat, frames_since_heartbeat
+                )
+                continue
 
-                # 3) 构建单帧推理快照：依次执行本路单流后处理规则链，并同步上报跨摄像头协调器
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if result.inference_ms <= 0:
+                result.inference_ms = elapsed_ms
+
+            with self._metrics_lock:
+                self._processed_frames += 1
+                self._avg_algo_ms = (
+                    elapsed_ms if self._avg_algo_ms == 0.0 else self._avg_algo_ms * 0.9 + elapsed_ms * 0.1
+                )
+            frames_since_heartbeat += 1
+
+            # 3) 阶段B：单流规则评估、跨流协调器上报与告警路由（独立隔离，不误归类为 ALGO_*）
+            try:
                 snapshot = FrameInferenceSnapshot(
                     stream_id=self.stream_id,
                     stream_name=self.name,
@@ -222,19 +286,20 @@ class StreamPipeline:
                 )
                 all_alerts: list[AlgoAlert] = list(result.alerts)
                 for binding_idx, rule in enumerate(self._rules):
+                    if self._stop_event.is_set():
+                        break
                     all_alerts.extend(rule.evaluate(snapshot))
-                    if self._rule_state_hub is not None:
+                    if self._rule_state_hub is not None and not self._stop_event.is_set():
                         get_state_fn = getattr(rule, "get_state_snapshot", None)
                         if callable(get_state_fn):
                             rule_state = get_state_fn()
-                            if isinstance(rule_state, RuleStateSnapshot):
+                            if isinstance(rule_state, RuleStateSnapshot) and not self._stop_event.is_set():
                                 rule_state.binding_index = binding_idx
                                 self._rule_state_hub.publish(rule_state)
 
-                if self._rule_coordinator is not None:
+                if self._rule_coordinator is not None and not self._stop_event.is_set():
                     self._rule_coordinator.publish(snapshot)
 
-                # 4) 将告警按级别路由至现场操作员日志框（附带可选语音指令），并同步归档 WARNING/ERROR 事件到 SQLite
                 for alert in all_alerts:
                     voice_dict = (
                         alert.voice.to_dict(
@@ -299,50 +364,37 @@ class StreamPipeline:
                                 summary=summary,
                                 detail=alert.detail,
                             )
+            except Exception as exc:
+                self._log.breadcrumb("rule_error", frame_id=packet.frame_id, error=type(exc).__name__)
+                self._log.biz_error(
+                    f"Rule evaluation error on {self.name}: {exc}",
+                    code=ErrorCode.SYS_UNEXPECTED,
+                    dev_msg=f"Rule evaluation failed on stream {self.stream_id}",
+                    context={"stream_id": self.stream_id, "frame_id": packet.frame_id},
+                    exc=exc,
+                    frame_id=packet.frame_id,
+                    trace_id=trace_id,
+                )
 
-                # 5) 渲染检测框与 HUD 状态条，并以非阻塞单槽方式喂给推流器
+            # 4) 阶段C：渲染检测框与 HUD 状态条并推流（独立隔离，失败时兜底透传原图）
+            try:
                 rendered = self._renderer.render(packet, result, stream_name=self.name)
                 if self.publisher:
                     self.publisher.push(rendered)
-
             except Exception as exc:
-                # 6) 推理/规则异常隔离与降级：记录细分错误码但不中断管线，透传原始画面保障现场监控不黑屏
-                with self._metrics_lock:
-                    self._algo_errors += 1
-                err_code = self._classify_algo_error(exc)
-                self._log.breadcrumb(
-                    "algo_error", frame_id=packet.frame_id, error=type(exc).__name__, code=err_code.value
-                )
+                self._log.breadcrumb("render_error", frame_id=packet.frame_id, error=type(exc).__name__)
                 self._log.biz_error(
-                    message_key="log.biz.pipeline_algo_error",
-                    message_params={"name": self.name},
-                    code=err_code,
-                    dev_msg=t("log.dev.pipeline_algo_error"),
-                    context={"inference_service_id": self.config.inference_service_id, "frame_id": packet.frame_id},
+                    f"Render/publish error on {self.name}: {exc}",
+                    code=ErrorCode.SYS_UNEXPECTED,
+                    dev_msg=f"Render/publish failed on stream {self.stream_id}",
+                    context={"stream_id": self.stream_id, "frame_id": packet.frame_id},
                     exc=exc,
                     frame_id=packet.frame_id,
                     trace_id=trace_id,
                 )
                 if self.publisher:
-                    self.publisher.push(packet.image)
+                    with contextlib.suppress(Exception):
+                        self.publisher.push(packet.image)
 
-            # 7) 定时发送业务心跳摘要，让现场人员确认管线健康且不刷屏
-            now = time.monotonic()
-            if self._heartbeat_interval > 0 and (now - last_heartbeat) >= self._heartbeat_interval:
-                with self._metrics_lock:
-                    avg_ms = self._avg_algo_ms
-                self._log.biz_info(
-                    message_key="log.biz.pipeline_heartbeat",
-                    message_params={
-                        "name": self.name,
-                        "window_sec": int(now - last_heartbeat),
-                        "frames": frames_since_heartbeat,
-                        "avg_ms": f"{avg_ms:.0f}",
-                    },
-                    context={
-                        "frames_interval": frames_since_heartbeat,
-                        "avg_algo_ms": round(avg_ms, 2),
-                    },
-                )
-                last_heartbeat = now
-                frames_since_heartbeat = 0
+            # 5) 定时发送业务心跳摘要（即使流停滞无帧也会定期上报）
+            last_heartbeat, frames_since_heartbeat = self._maybe_emit_heartbeat(last_heartbeat, frames_since_heartbeat)

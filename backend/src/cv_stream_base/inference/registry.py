@@ -68,6 +68,51 @@ def apply_display_map(
     return result
 
 
+_MASKED_VALUE = "***"
+
+
+def _is_sensitive_header(name: str) -> bool:
+    """判断请求头名称是否包含敏感凭据（Authorization / X-API-Key / *token* / *secret* / *key*）。"""
+    lower = name.strip().lower()
+    if lower in {"authorization", "x-api-key"}:
+        return True
+    return any(marker in lower for marker in ("token", "secret", "key"))
+
+
+def _mask_service_dump(dumped: dict[str, Any]) -> dict[str, Any]:
+    """对序列化后的服务配置中的敏感请求头值进行脱敏。"""
+    params = dumped.get("params")
+    if not isinstance(params, dict):
+        return dumped
+    raw_headers = params.get("headers")
+    if not isinstance(raw_headers, dict) or not raw_headers:
+        return dumped
+    masked_headers = {k: (_MASKED_VALUE if _is_sensitive_header(str(k)) else v) for k, v in raw_headers.items()}
+    return {**dumped, "params": {**params, "headers": masked_headers}}
+
+
+def _restore_masked_headers(
+    cfg: InferenceServiceConfig,
+    old_entry: _ManagedService | None,
+) -> InferenceServiceConfig:
+    """当更新请求中的敏感请求头仍为掩码 '***' 时，保留既有运行态中的真实密钥值。"""
+    if old_entry is None:
+        return cfg
+    new_headers = cfg.params.get("headers")
+    old_headers = old_entry.config.params.get("headers")
+    if not isinstance(new_headers, dict) or not isinstance(old_headers, dict):
+        return cfg
+    restored = dict(new_headers)
+    changed = False
+    for key, val in new_headers.items():
+        if _is_sensitive_header(str(key)) and val == _MASKED_VALUE and key in old_headers:
+            restored[key] = old_headers[key]
+            changed = True
+    if not changed:
+        return cfg
+    return cfg.model_copy(update={"params": {**cfg.params, "headers": restored}})
+
+
 @dataclass
 class _ManagedService:
     config: InferenceServiceConfig
@@ -77,18 +122,20 @@ class _ManagedService:
     lock: threading.Lock = field(default_factory=threading.Lock)
     in_flight: int = 0
     retired: bool = False
+    closed: bool = False
 
 
 def _retire_service(entry: _ManagedService) -> None:
-    """标记旧服务实例为已退役；仅当在途推理数为 0 时立即关闭底层客户端。"""
-    should_close = False
+    """标记旧服务实例为已退役；仅当在途推理数为 0 且尚未关闭时关闭底层客户端（幂等）。"""
+    client_to_close: InferenceClient | None = None
     with entry.lock:
         entry.retired = True
-        if entry.in_flight == 0:
-            should_close = True
-    if should_close and entry.client is not None:
+        if entry.in_flight == 0 and not entry.closed and entry.client is not None:
+            entry.closed = True
+            client_to_close = entry.client
+    if client_to_close is not None:
         with contextlib.suppress(Exception):
-            entry.client.close()
+            client_to_close.close()
 
 
 class ManagedInferenceProxy:
@@ -172,32 +219,45 @@ class InferenceServiceRegistry:
 
             next_map: dict[str, _ManagedService] = {}
             retired_entries: list[_ManagedService] = []
+            newly_created: list[InferenceClient] = []
+            resolved_configs: list[InferenceServiceConfig] = []
 
-            # 1) 增量比对：driver/enabled/params 均未变化时直接复用既有客户端连接池
-            for cfg in normalized:
-                old_entry = current_map.get(cfg.service_id)
-                if (
-                    old_entry is not None
-                    and old_entry.config.driver == cfg.driver
-                    and old_entry.config.enabled == cfg.enabled
-                    and old_entry.config.params == cfg.params
-                ):
-                    with self._lock:
-                        old_entry.config = cfg
-                    next_map[cfg.service_id] = old_entry
-                    continue
+            try:
+                # 1) 增量比对：保留掩码请求头后，driver/enabled/params 均未变化时直接复用既有连接池
+                for raw_cfg in normalized:
+                    old_entry = current_map.get(raw_cfg.service_id)
+                    cfg = _restore_masked_headers(raw_cfg, old_entry)
+                    resolved_configs.append(cfg)
+                    if (
+                        old_entry is not None
+                        and old_entry.config.driver == cfg.driver
+                        and old_entry.config.enabled == cfg.enabled
+                        and old_entry.config.params == cfg.params
+                    ):
+                        with self._lock:
+                            old_entry.config = cfg
+                        next_map[cfg.service_id] = old_entry
+                        continue
 
-                spec = self._specs.get(cfg.driver)
-                output_mode: Literal["json", "image"] = spec.output_mode if spec else "json"
-                client = self._factories[cfg.driver](cfg.params) if cfg.enabled else None
-                next_map[cfg.service_id] = _ManagedService(
-                    config=cfg,
-                    output_mode=output_mode,
-                    client=client,
-                    display_map=dict(spec.display_map) if spec is not None else {},
-                )
-                if old_entry is not None:
-                    retired_entries.append(old_entry)
+                    spec = self._specs.get(cfg.driver)
+                    output_mode: Literal["json", "image"] = spec.output_mode if spec else "json"
+                    client = self._factories[cfg.driver](cfg.params) if cfg.enabled else None
+                    if client is not None:
+                        newly_created.append(client)
+                    next_map[cfg.service_id] = _ManagedService(
+                        config=cfg,
+                        output_mode=output_mode,
+                        client=client,
+                        display_map=dict(spec.display_map) if spec is not None else {},
+                    )
+                    if old_entry is not None:
+                        retired_entries.append(old_entry)
+            except Exception:
+                # 部分实例化失败时清理本次新建的所有客户端，防止连接池泄漏
+                for client in newly_created:
+                    with contextlib.suppress(Exception):
+                        client.close()
+                raise
 
             # 2) 收集本次被移除的服务
             for sid, old_entry in current_map.items():
@@ -211,7 +271,7 @@ class InferenceServiceRegistry:
             for old in retired_entries:
                 _retire_service(old)
 
-        return normalized
+        return resolved_configs
 
     def get_service(self, service_id: str) -> InferenceServiceConfig | None:
         with self._lock:
@@ -244,14 +304,15 @@ class InferenceServiceRegistry:
         try:
             yield entry.client, entry.display_map
         finally:
-            should_close = False
+            client_to_close: InferenceClient | None = None
             with entry.lock:
                 entry.in_flight = max(0, entry.in_flight - 1)
-                if entry.retired and entry.in_flight == 0:
-                    should_close = True
-            if should_close and entry.client is not None:
+                if entry.retired and entry.in_flight == 0 and not entry.closed and entry.client is not None:
+                    entry.closed = True
+                    client_to_close = entry.client
+            if client_to_close is not None:
                 with contextlib.suppress(Exception):
-                    entry.client.close()
+                    client_to_close.close()
 
     def get_runtime(self, service_id: str) -> tuple[InferenceClient | None, dict[str, DisplaySpec]]:
         """原子获取当前服务对应的共享推理客户端与驱动级展示映射字典。"""
@@ -265,19 +326,20 @@ class InferenceServiceRegistry:
         return ManagedInferenceProxy(self, service_id)
 
     def list_services(self) -> list[dict[str, Any]]:
-        """返回全部已登记推理服务配置及其输出模式（供前端配置中心展示与绑定）。"""
+        """返回全部已登记推理服务配置及其输出模式（敏感请求头值已脱敏为 '***'）。"""
         with self._lock:
             return [
                 {
-                    **entry.config.model_dump(),
+                    **_mask_service_dump(entry.config.model_dump()),
                     "output_mode": entry.output_mode,
                 }
                 for entry in self._services.values()
             ]
 
     def close(self) -> None:
-        with self._lock:
-            entries = list(self._services.values())
-            self._services.clear()
-        for entry in entries:
-            _retire_service(entry)
+        with self._configure_lock:
+            with self._lock:
+                entries = list(self._services.values())
+                self._services.clear()
+            for entry in entries:
+                _retire_service(entry)

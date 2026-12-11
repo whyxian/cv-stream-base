@@ -17,7 +17,7 @@ import traceback
 import uuid
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TextIO
@@ -32,7 +32,7 @@ from cv_stream_base.core.logging.models import (
     ExceptionDetail,
     SourceLocation,
 )
-from cv_stream_base.core.logging.sanitizer import sanitize_value
+from cv_stream_base.core.logging.sanitizer import sanitize_text, sanitize_value
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
@@ -46,6 +46,8 @@ _LEVEL_MAP = {
 }
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+_MAX_DEV_BACKUP_COUNT = 30
 
 
 def _validate_date_str(date_str: str) -> None:
@@ -68,6 +70,25 @@ def _safe_filename_part(value: str | None) -> str:
     return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in value)[:48]
 
 
+def _escape_log_line(text: str) -> str:
+    """转义换行与回车符，防止攻击者通过日志消息或流名称伪造多行日志（Log Injection）。"""
+    return text.replace("\r", "\\r").replace("\n", "\\n")
+
+
+def _relative_source_path(filename: str) -> str:
+    """将绝对源码路径裁剪为包相对路径，避免在 AI 诊断日志中暴露宿主机目录结构。"""
+    try:
+        resolved = Path(filename).resolve()
+    except OSError:
+        return Path(filename).name
+    for base in (_PACKAGE_ROOT.parent, _PACKAGE_ROOT.parent.parent):
+        try:
+            return resolved.relative_to(base).as_posix()
+        except ValueError:
+            continue
+    return resolved.name
+
+
 def _capture_caller_location(skip_frames: int = 2) -> SourceLocation | None:
     """回溯调用栈捕获业务调用方的源码文件、函数与行号，作为 AI 排障锚点。"""
     frame = inspect.currentframe()
@@ -81,7 +102,7 @@ def _capture_caller_location(skip_frames: int = 2) -> SourceLocation | None:
         if cur is None:
             return None
         return SourceLocation(
-            file=cur.f_code.co_filename,
+            file=_relative_source_path(cur.f_code.co_filename),
             function=cur.f_code.co_name,
             line=cur.f_lineno,
         )
@@ -98,26 +119,37 @@ class _CompressingRotatingFileHandler(RotatingFileHandler):
         super().__init__(filename, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
 
     def doRollover(self) -> None:
-        # 1) 先由父类完成标准滚动重命名（原日志变为 .1，新建活跃文件）
-        super().doRollover()
-        if not self._compress or self.backupCount <= 0:
+        try:
+            # 1) 先由父类完成标准滚动重命名（原日志变为 .1，新建活跃文件）
+            super().doRollover()
+            if not self._compress or self.backupCount <= 0:
+                return
+            # 2) 按逆序将已有 .{i}.gz 依次顺移为 .{i+1}.gz，并删除超出 backupCount 的最旧归档
+            oldest_gz = f"{self.baseFilename}.{self.backupCount}.gz"
+            if os.path.exists(oldest_gz):
+                os.remove(oldest_gz)
+            for i in range(self.backupCount - 1, 0, -1):
+                src = f"{self.baseFilename}.{i}.gz"
+                dst = f"{self.baseFilename}.{i + 1}.gz"
+                if os.path.exists(src):
+                    os.replace(src, dst)
+            # 3) 将刚滚动出来的 .1 归档先压缩到临时文件再原子替换，避免崩溃产生损坏的 .gz
+            first_rotated = f"{self.baseFilename}.1"
+            if os.path.exists(first_rotated):
+                gz_path = f"{first_rotated}.gz"
+                tmp_gz = f"{gz_path}.tmp"
+                try:
+                    with open(first_rotated, "rb") as f_in, gzip.open(tmp_gz, "wb") as f_out:
+                        shutil.copyfileobj(f_in, f_out)
+                    os.replace(tmp_gz, gz_path)
+                    os.remove(first_rotated)
+                except OSError:
+                    with contextlib.suppress(OSError):
+                        os.remove(tmp_gz)
+                    raise
+        except OSError:
+            # 磁盘满或瞬态 IO 异常时不打断上层业务线程日志 emit
             return
-        # 2) 按逆序将已有 .{i}.gz 依次顺移为 .{i+1}.gz，并删除超出 backupCount 的最旧归档
-        oldest_gz = f"{self.baseFilename}.{self.backupCount}.gz"
-        if os.path.exists(oldest_gz):
-            os.remove(oldest_gz)
-        for i in range(self.backupCount - 1, 0, -1):
-            src = f"{self.baseFilename}.{i}.gz"
-            dst = f"{self.baseFilename}.{i + 1}.gz"
-            if os.path.exists(src):
-                os.replace(src, dst)
-        # 3) 将刚滚动出来的 .1 归档压缩为 .1.gz 并删除原文件，节省工控机磁盘空间
-        first_rotated = f"{self.baseFilename}.1"
-        if os.path.exists(first_rotated):
-            gz_path = f"{first_rotated}.gz"
-            with open(first_rotated, "rb") as f_in, gzip.open(gz_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
-            os.remove(first_rotated)
 
 
 class LogHub:
@@ -208,7 +240,7 @@ class LogHub:
             return logger
 
         max_bytes = max(1, self.config.dev.max_file_mb) * 1024 * 1024
-        backup_count = max(3, self.config.dev.retention_days)
+        backup_count = min(max(3, self.config.dev.retention_days), _MAX_DEV_BACKUP_COUNT)
 
         # 2) 按配置挂载全量 app.log、错误专用 error.log 以及可选控制台输出
         if self.config.dev.enable_app_log:
@@ -257,7 +289,7 @@ class LogHub:
                     handler = _CompressingRotatingFileHandler(
                         str(self.dev_modules_dir / f"{safe_mod}.log"),
                         max_bytes=max_bytes,
-                        backup_count=max(3, self.config.dev.retention_days),
+                        backup_count=min(max(3, self.config.dev.retention_days), _MAX_DEV_BACKUP_COUNT),
                         compress=self.config.dev.compress_rotated,
                     )
                     handler.setFormatter(self._dev_formatter)
@@ -363,18 +395,19 @@ class LogHub:
         if need_dev:
             parts: list[str] = []
             if stream_id:
-                parts.append(f"stream={stream_id}")
+                parts.append(f"stream={_escape_log_line(stream_id)}")
             if frame_id is not None:
                 parts.append(f"frame={frame_id}")
             if trace_id:
-                parts.append(f"trace={trace_id}")
+                parts.append(f"trace={_escape_log_line(trace_id)}")
             if error_code:
-                parts.append(f"code={error_code}")
+                parts.append(f"code={_escape_log_line(str(error_code))}")
             prefix = f"[{' '.join(parts)}] " if parts else ""
             ctx_suffix = f" | {json.dumps(clean_ctx, ensure_ascii=False)}" if clean_ctx else ""
-            full_msg = f"{prefix}{sanitize_value(message)}{ctx_suffix}"
+            safe_msg = _escape_log_line(str(sanitize_value(message)))
+            full_msg = f"{prefix}{safe_msg}{ctx_suffix}"
             if exc is not None:
-                tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+                tb = sanitize_text("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
                 full_msg = f"{full_msg}\n{tb}"
             self._enqueue(("dev", (module, lvl_num, full_msg)))
 
@@ -422,9 +455,27 @@ class LogHub:
         clean_params = sanitize_value(message_params or {}) if message_params else {}
         rendered_msg = biz_msg or (t(message_key, **clean_params) if message_key else "")
         clean_biz_msg = str(sanitize_value(rendered_msg))
+
+        # 2) 先执行 L1 去重折叠：重复洪峰在序列化与入队 L2/L3 前直接短路，避免写队列被刷爆
+        repeat_count = 1
+        if self.config.biz.enabled and deduplicate and self.config.biz.dedup_window_sec > 0:
+            dedup_key = (stream_id, code_str, clean_biz_msg)
+            now_mono = time.monotonic()
+            with self._lock:
+                # 先读取历史计数再清理过期键，防止超过清理周期后丢失已累计的 repeat_count
+                prev = self._dedup_state.get(dedup_key)
+                if prev is not None and (now_mono - prev[0]) < self.config.biz.dedup_window_sec:
+                    self._dedup_state[dedup_key] = (prev[0], prev[1] + 1)
+                    return None
+                if prev is not None and prev[1] > 1:
+                    repeat_count = prev[1]
+                if now_mono - self._last_dedup_prune >= 60.0 or len(self._dedup_state) > 1000:
+                    self._prune_dedup_state_locked(now_mono)
+                self._dedup_state[dedup_key] = (now_mono, 1)
+
         clean_ctx = sanitize_value(context or {})
 
-        # 2) 三层日志自动分流：同步写入 L2 开发日志与 L3 AI 诊断日志（不重复记录）
+        # 3) 三层日志自动分流：同步写入 L2 开发日志与 L3 AI 诊断日志（不重复记录）
         self.emit_dev(
             level=level,
             module=module,
@@ -457,22 +508,6 @@ class LogHub:
 
         if not self.config.biz.enabled:
             return None
-
-        # 3) 去重折叠窗口：同一流在窗口内重复触发相同错误时静默累加，窗口过期后以 repeat_count 一次性上报
-        repeat_count = 1
-        if deduplicate and self.config.biz.dedup_window_sec > 0:
-            dedup_key = (stream_id, code_str, clean_biz_msg)
-            now_mono = time.monotonic()
-            with self._lock:
-                if now_mono - self._last_dedup_prune >= 60.0 or len(self._dedup_state) > 1000:
-                    self._prune_dedup_state_locked(now_mono)
-                prev = self._dedup_state.get(dedup_key)
-                if prev is not None and (now_mono - prev[0]) < self.config.biz.dedup_window_sec:
-                    self._dedup_state[dedup_key] = (prev[0], prev[1] + 1)
-                    return None
-                if prev is not None and prev[1] > 1:
-                    repeat_count = prev[1]
-                self._dedup_state[dedup_key] = (now_mono, 1)
 
         with self._lock:
             stream_name = self._stream_names.get(stream_id) if stream_id else None
@@ -534,8 +569,8 @@ class LogHub:
         if exc is not None:
             exc_detail = ExceptionDetail(
                 type=type(exc).__name__,
-                message=str(sanitize_value(str(exc))),
-                traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+                message=sanitize_text(str(exc)),
+                traceback=sanitize_text("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))),
             )
 
         event = AiLogEvent(
@@ -592,6 +627,8 @@ class LogHub:
         self._enqueue(("event", payload))
 
     def _enqueue(self, item: tuple[str, Any]) -> None:
+        if self._stop_event.is_set():
+            return
         try:
             self._write_queue.put_nowait(item)
         except queue.Full:
@@ -659,14 +696,16 @@ class LogHub:
                     self._daily_handles_day = today
                     self.cleanup_expired_logs()
 
-                # 3) 按层级分发落盘
+                # 3) 按层级分发落盘（L1/L2 按事件产生日期归档，避免跨午夜出队写错日期文件）
                 if kind == "dev":
                     module, lvl_num, full_msg = payload
                     self._get_module_logger(module).log(lvl_num, full_msg)
                 elif kind == "biz":
-                    self._write_biz_entry(payload, today)
+                    entry_day = payload.ts[:10] if len(payload.ts) >= 10 else today
+                    self._write_biz_entry(payload, entry_day)
                 elif kind == "ai":
-                    self._write_ai_event(payload, today)
+                    event_day = payload.ts[:10] if len(payload.ts) >= 10 else today
+                    self._write_ai_event(payload, event_day)
                 elif kind == "event" and self._db is not None:
                     self._db.insert_event(**payload)
             except Exception as exc:  # pragma: no cover - 永不让后台落盘线程异常崩溃
@@ -685,11 +724,13 @@ class LogHub:
             "ERROR": "log.fmt.level_error",
         }.get(entry.level)
         level_label = t(level_key) if level_key else entry.level
-        stream_tag = f"[{entry.stream_name or entry.stream_id}] " if entry.stream_id else ""
+        raw_stream = entry.stream_name or entry.stream_id
+        stream_tag = f"[{_escape_log_line(raw_stream)}] " if entry.stream_id and raw_stream else ""
         code_tag = t("log.fmt.error_code_suffix", code=entry.error_code) if entry.error_code else ""
-        hint_tag = t("log.fmt.hint_suffix", hint=entry.hint) if entry.hint else ""
+        hint_tag = t("log.fmt.hint_suffix", hint=_escape_log_line(entry.hint)) if entry.hint else ""
         repeat_tag = t("log.fmt.repeat_suffix", count=entry.repeat_count) if entry.repeat_count > 1 else ""
-        line = f"[{entry.ts}] [{level_label}] {stream_tag}{entry.message}{code_tag}{repeat_tag}{hint_tag}\n"
+        safe_msg = _escape_log_line(entry.message)
+        line = f"[{entry.ts}] [{level_label}] {stream_tag}{safe_msg}{code_tag}{repeat_tag}{hint_tag}\n"
 
         biz_fh = self._get_daily_handle(self.biz_dir / f"{today}.log", today)
         biz_fh.write(line)
@@ -757,7 +798,8 @@ class LogHub:
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
         if self._db is not None:
-            self._db.prune_events_before(biz_cutoff.astimezone().isoformat(timespec="milliseconds"))
+            events_cutoff_utc = datetime.now(UTC) - timedelta(days=self.config.biz.retention_days)
+            self._db.prune_events_before(events_cutoff_utc.isoformat(timespec="milliseconds"))
         self._prune_dir(self.ai_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.ai_incidents_dir, now - timedelta(days=self.config.ai.retention_days))
         self._prune_dir(self.dev_dir, now - timedelta(days=self.config.dev.retention_days))
@@ -845,7 +887,10 @@ class LogHub:
         if not jsonl_path.exists():
             return []
 
-        results: list[BizLogEntry] = []
+        if limit <= 0:
+            return []
+
+        results: deque[BizLogEntry] = deque(maxlen=limit)
         with jsonl_path.open("r", encoding="utf-8") as fh:
             for raw_line in fh:
                 raw_line = raw_line.strip()
@@ -865,7 +910,7 @@ class LogHub:
                     continue
                 results.append(entry)
 
-        return results[-limit:]
+        return list(results)
 
     def search_biz_logs(
         self,
@@ -920,36 +965,37 @@ class LogHub:
         target = self.biz_dir / f"{date_str}.log"
         return target if target.exists() else None
 
-    def flush(self, timeout: float = 5.0) -> None:
+    def flush(self, timeout: float = 5.0) -> bool:
         """向异步写队列投递屏障事件并阻塞等待，确保此前所有日志已落盘刷新。"""
         if not self._writer_thread.is_alive():
-            return
+            return False
         done = threading.Event()
         try:
             self._write_queue.put(("flush", done), timeout=timeout)
         except queue.Full:
-            return
-        done.wait(timeout=timeout)
+            return False
+        return done.wait(timeout=timeout)
 
     def close(self) -> None:
-        """优雅停机：投递毒丸唤醒写线程排空队列，随后关闭所有复用句柄与滚动处理器。"""
+        """优雅停机：投递毒丸唤醒写线程排空队列，随后在持锁下关闭所有复用句柄与滚动处理器。"""
         self._stop_event.set()
         with contextlib.suppress(queue.Full):
             self._write_queue.put_nowait(None)
-        self._writer_thread.join(timeout=3.0)
-        self._close_daily_handles()
-        for handler in list(self._dev_root_logger.handlers):
-            self._dev_root_logger.removeHandler(handler)
-            with contextlib.suppress(Exception):
-                handler.close()
-        for mod_key, handler in list(self._module_handlers.items()):
-            child_logger = self._module_loggers.get(mod_key)
-            if child_logger is not None:
-                child_logger.removeHandler(handler)
-            with contextlib.suppress(Exception):
-                handler.close()
-        self._module_handlers.clear()
-        self._module_loggers.clear()
+        self._writer_thread.join(timeout=5.0)
+        with self._lock:
+            self._close_daily_handles()
+            for handler in list(self._dev_root_logger.handlers):
+                self._dev_root_logger.removeHandler(handler)
+                with contextlib.suppress(Exception):
+                    handler.close()
+            for mod_key, handler in list(self._module_handlers.items()):
+                child_logger = self._module_loggers.get(mod_key)
+                if child_logger is not None:
+                    child_logger.removeHandler(handler)
+                with contextlib.suppress(Exception):
+                    handler.close()
+            self._module_handlers.clear()
+            self._module_loggers.clear()
 
 
 class ScopedLogger:

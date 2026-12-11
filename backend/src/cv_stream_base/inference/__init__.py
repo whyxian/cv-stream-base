@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from urllib.parse import urlparse
-
 from pydantic import BaseModel, Field, field_validator
 
+from cv_stream_base.config import validate_http_url
 from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.inference.base import (
     DisplaySpec,
@@ -74,14 +73,14 @@ class HttpInferenceParams(BaseModel):
         json_schema_extra=i18n_field_extra("api.inference.http_jpeg_title", "api.inference.http_jpeg_desc"),
     )
     headers: dict[str, str] = Field(default_factory=dict)
+    circuit_breaker_threshold: int = Field(default=5, ge=1, le=100)
+    circuit_breaker_cooldown_sec: float = Field(default=10.0, ge=0.5, le=300.0)
+    circuit_breaker_max_cooldown_sec: float = Field(default=60.0, ge=0.5, le=3600.0)
 
     @field_validator("endpoint")
     @classmethod
     def _validate_endpoint_scheme(cls, value: str) -> str:
-        parsed = urlparse(value.strip())
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-            raise ValueError("endpoint must use http:// or https:// with a valid host")
-        return value.strip()
+        return validate_http_url(value)
 
 
 # 内置推理客户端注册表：仅负责单帧推理调用，供 /api/streams/meta 下发给前端动态表单

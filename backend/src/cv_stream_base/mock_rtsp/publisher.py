@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import math
 import subprocess
 import threading
@@ -10,6 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from cv_stream_base.core.logging import sanitize_url
 from cv_stream_base.core.publish import resolve_ffmpeg_binary
 
 VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".mkv", ".mov", ".flv", ".ts", ".m4v"})
@@ -43,19 +45,24 @@ class VideoFileRtspFeeder:
         drop_every_sec: float = 0.0,
         drop_duration_sec: float = 5.0,
     ) -> None:
+        if fps is not None and (isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0):
+            raise ValueError("fps must be finite and > 0")
         self.video_path = Path(video_path)
         self.rtsp_url = rtsp_url
         self._ffmpeg_bin = ffmpeg_bin
         self._reencode = reencode
-        self._fps = fps
+        self._fps = float(fps) if fps is not None else None
         self._drop_every_sec = drop_every_sec
         self._drop_duration_sec = drop_duration_sec
         self._stop_event = threading.Event()
+        self._lifecycle_lock = threading.Lock()
+        self._proc_lock = threading.Lock()
         self._proc: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
 
     def build_command(self) -> list[str]:
         # 1) 使用 -re 按原始帧率匀速推流、-stream_loop -1 无限循环，模拟 7x24 真实摄像头
+        safe_input = f"file:{self.video_path.resolve()}"
         cmd = [
             self._ffmpeg_bin,
             "-hide_banner",
@@ -65,7 +72,7 @@ class VideoFileRtspFeeder:
             "-stream_loop",
             "-1",
             "-i",
-            str(self.video_path),
+            safe_input,
             "-an",
         ]
         # 2) 默认走 -c:v copy 零转码以节省 CPU；若源文件非 H.264 或需要改帧率则降级为低延迟软编
@@ -91,42 +98,54 @@ class VideoFileRtspFeeder:
         return cmd
 
     def start(self) -> None:
-        resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
-        if resolved is None:
-            raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
-        self._ffmpeg_bin = resolved
-        self._stop_event.clear()
-        thread = threading.Thread(
-            target=self._run_loop,
-            name=f"mock-file-{self.video_path.stem}",
-            daemon=True,
-        )
-        self._thread = thread
-        thread.start()
+        with self._lifecycle_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
+            if resolved is None:
+                raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+            self._ffmpeg_bin = resolved
+            self._stop_event.clear()
+            thread = threading.Thread(
+                target=self._run_loop,
+                name=f"mock-file-{self.video_path.stem}",
+                daemon=True,
+            )
+            self._thread = thread
+            thread.start()
 
     def stop(self) -> None:
-        self._stop_event.set()
-        self._terminate()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=3.0)
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            self._terminate()
+            thread = self._thread
+            if thread and thread.is_alive():
+                thread.join(timeout=3.0)
+            if thread and not thread.is_alive():
+                self._thread = None
 
     def _terminate(self) -> None:
-        proc = self._proc
-        self._proc = None
+        with self._proc_lock:
+            proc = self._proc
+            self._proc = None
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=2.0)
 
     def _run_loop(self) -> None:
+        safe_url = sanitize_url(self.rtsp_url)
         while not self._stop_event.is_set():
             # 1) 拉起 FFmpeg 子进程向 MediaMTX 推送测试视频流
             cmd = self.build_command()
-            print(f"[mock-rtsp] Publishing {self.video_path.name} -> {self.rtsp_url}", flush=True)
+            print(f"[mock-rtsp] Publishing {self.video_path.name} -> {safe_url}", flush=True)
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
-            self._proc = proc
+            with self._proc_lock:
+                self._proc = proc
             started = time.monotonic()
 
             # 2) 守护子进程状态；若开启断流故障注入，到达间隔后主动强杀并静默等待恢复
@@ -135,7 +154,7 @@ class VideoFileRtspFeeder:
                     break
                 if 0 < self._drop_every_sec <= (time.monotonic() - started):
                     print(
-                        f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
+                        f"[mock-rtsp] Injecting disconnect on {safe_url} for {self._drop_duration_sec}s",
                         flush=True,
                     )
                     self._terminate()
@@ -167,15 +186,21 @@ class SyntheticRtspFeeder:
         drop_every_sec: float = 0.0,
         drop_duration_sec: float = 5.0,
     ) -> None:
+        if isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("fps must be finite and > 0")
+        if width <= 0 or height <= 0:
+            raise ValueError("width and height must be positive")
         self.stream_label = stream_label
         self.rtsp_url = rtsp_url
-        self._width = width
-        self._height = height
-        self._fps = fps
+        self._width = max(2, int(width) // 2 * 2)
+        self._height = max(2, int(height) // 2 * 2)
+        self._fps = float(fps)
         self._ffmpeg_bin = ffmpeg_bin
         self._drop_every_sec = drop_every_sec
         self._drop_duration_sec = drop_duration_sec
         self._stop_event = threading.Event()
+        self._lifecycle_lock = threading.Lock()
+        self._proc_lock = threading.Lock()
         self._proc: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
 
@@ -219,45 +244,54 @@ class SyntheticRtspFeeder:
         return np.ascontiguousarray(frame)
 
     def start(self) -> None:
-        resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
-        if resolved is None:
-            raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
-        self._ffmpeg_bin = resolved
-        self._stop_event.clear()
-        thread = threading.Thread(
-            target=self._run_loop,
-            name=f"mock-synth-{self.stream_label}",
-            daemon=True,
-        )
-        self._thread = thread
-        thread.start()
+        with self._lifecycle_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            resolved = resolve_ffmpeg_binary(self._ffmpeg_bin)
+            if resolved is None:
+                raise FileNotFoundError(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+            self._ffmpeg_bin = resolved
+            self._stop_event.clear()
+            thread = threading.Thread(
+                target=self._run_loop,
+                name=f"mock-synth-{self.stream_label}",
+                daemon=True,
+            )
+            self._thread = thread
+            thread.start()
 
     def stop(self) -> None:
-        self._stop_event.set()
-        self._terminate()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=3.0)
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            self._terminate()
+            thread = self._thread
+            if thread and thread.is_alive():
+                thread.join(timeout=3.0)
+            if thread and not thread.is_alive():
+                self._thread = None
 
     def _terminate(self) -> None:
-        proc = self._proc
-        self._proc = None
+        with self._proc_lock:
+            proc = self._proc
+            self._proc = None
         if proc is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             if proc.stdin:
                 proc.stdin.close()
-        except Exception:
-            pass
         if proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=2.0)
 
     def _run_loop(self) -> None:
         interval = 1.0 / self._fps
         frame_idx = 0
+        safe_url = sanitize_url(self.rtsp_url)
 
         while not self._stop_event.is_set():
             # 1) 启动接收 stdin 裸 bgr24 帧的 FFmpeg 进程，以低延迟 H.264 经 TCP 推送至 MediaMTX
@@ -295,9 +329,10 @@ class SyntheticRtspFeeder:
                 "tcp",
                 self.rtsp_url,
             ]
-            print(f"[mock-rtsp] Publishing synthetic stream -> {self.rtsp_url}", flush=True)
+            print(f"[mock-rtsp] Publishing synthetic stream -> {safe_url}", flush=True)
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-            self._proc = proc
+            with self._proc_lock:
+                self._proc = proc
             started = time.monotonic()
             next_tick = started
 
@@ -308,7 +343,7 @@ class SyntheticRtspFeeder:
                     # 2) 可选断流故障注入：到点主动中断推流并等待指定时长，验证下游拉流重连机制
                     if 0 < self._drop_every_sec <= (time.monotonic() - started):
                         print(
-                            f"[mock-rtsp] Injecting disconnect on {self.rtsp_url} for {self._drop_duration_sec}s",
+                            f"[mock-rtsp] Injecting disconnect on {safe_url} for {self._drop_duration_sec}s",
                             flush=True,
                         )
                         self._terminate()
@@ -319,8 +354,9 @@ class SyntheticRtspFeeder:
                     frame_idx += 1
                     frame = self.render_synthetic_frame(frame_idx)
                     stdin = proc.stdin
-                    assert stdin is not None
-                    stdin.write(frame.tobytes())
+                    if stdin is None:
+                        raise RuntimeError("FFmpeg stdin pipe is unavailable")
+                    stdin.write(memoryview(frame))
 
                     next_tick += interval
                     sleep_sec = next_tick - time.monotonic()
@@ -328,7 +364,7 @@ class SyntheticRtspFeeder:
                         self._stop_event.wait(sleep_sec)
                     else:
                         next_tick = time.monotonic()
-            except BrokenPipeError:
+            except (BrokenPipeError, ValueError):
                 pass
             finally:
                 self._terminate()

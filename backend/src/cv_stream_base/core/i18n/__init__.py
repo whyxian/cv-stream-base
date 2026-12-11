@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 from pathlib import Path
 from typing import Any
@@ -53,12 +54,19 @@ def normalize_locale(raw: str | None, *, fallback: str | None = None) -> str:
         pieces = [p.strip() for p in token.split(";")]
         lang_tag = pieces[0].replace("_", "-").lower()
         weight = 1.0
+        rejected = False
         for meta in pieces[1:]:
-            if meta.startswith("q="):
+            if meta.lower().startswith("q="):
                 try:
                     weight = float(meta[2:])
                 except ValueError:
-                    weight = 0.0
+                    rejected = True
+                    break
+                if not math.isfinite(weight) or weight <= 0.0:
+                    rejected = True
+                    break
+        if rejected:
+            continue
         candidates.append((weight, -idx, lang_tag))
 
     candidates.sort(reverse=True)

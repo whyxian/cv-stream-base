@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 from typing import Any, Literal
@@ -37,41 +38,48 @@ class HttpInferenceClient:
         self._headers: dict[str, str] = {str(k): str(v) for k, v in raw_headers.items()}
         self._response_mode = response_mode
 
-        # 连续失败熔断器状态（线程安全）
+        # 连续失败熔断器状态（线程安全 + 单探针半开）
         self._cb_lock = threading.Lock()
         self._consecutive_failures = 0
         self._cb_open_until = 0.0
+        self._cb_half_open_probing = False
         self._cb_threshold = max(1, int(params.get("circuit_breaker_threshold", 5)))
         self._cb_base_cooldown = max(0.5, float(params.get("circuit_breaker_cooldown_sec", 10.0)))
         self._cb_max_cooldown = max(self._cb_base_cooldown, float(params.get("circuit_breaker_max_cooldown_sec", 60.0)))
 
-        # 复用长连接池，避免高频抽帧推理时反复 TCP 握手带来额外延迟
+        # 复用长连接池，禁用环境代理继承以防止内网/环境变量代理劫持
         self._client = httpx.Client(
             timeout=self._timeout,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+            trust_env=False,
         )
 
     def _check_circuit_breaker(self) -> None:
         with self._cb_lock:
-            if self._consecutive_failures >= self._cb_threshold and time.monotonic() < self._cb_open_until:
+            if self._consecutive_failures < self._cb_threshold:
+                return
+            if time.monotonic() < self._cb_open_until:
                 raise RuntimeError(f"Inference circuit breaker open for {self._endpoint}")
+            if self._cb_half_open_probing:
+                raise RuntimeError(f"Inference circuit breaker half-open probe in progress for {self._endpoint}")
+            self._cb_half_open_probing = True
 
     def _record_success(self) -> None:
         with self._cb_lock:
             self._consecutive_failures = 0
             self._cb_open_until = 0.0
+            self._cb_half_open_probing = False
 
     def _record_failure(self) -> None:
         with self._cb_lock:
             self._consecutive_failures += 1
+            self._cb_half_open_probing = False
             if self._consecutive_failures >= self._cb_threshold:
                 exponent = self._consecutive_failures - self._cb_threshold
                 cooldown = min(self._cb_max_cooldown, self._cb_base_cooldown * (2.0**exponent))
                 self._cb_open_until = time.monotonic() + cooldown
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        self._check_circuit_breaker()
-
         # 1) 将 BGR 帧在内存中编码为 JPEG，平衡内网带宽占用与编解码 CPU 开销
         ok, encoded = cv2.imencode(
             ".jpg",
@@ -81,72 +89,108 @@ class HttpInferenceClient:
         if not ok:
             raise RuntimeError("Failed to encode frame to JPEG")
 
+        self._check_circuit_breaker()
+
         try:
-            # 2) 以 multipart/form-data 发送帧图像及流/帧标识，非 2xx 响应立即抛出交由管线兜底降级
-            resp = self._client.post(
+            # 2) 以流式 multipart/form-data 请求推理服务，边读边校验上限以防止大响应体 OOM
+            with self._client.stream(
+                "POST",
                 self._endpoint,
                 files={"image": ("frame.jpg", encoded.tobytes(), "image/jpeg")},
                 data={"stream_id": packet.stream_id, "frame_id": str(packet.frame_id)},
                 headers=self._headers or None,
-            )
-            resp.raise_for_status()
+            ) as resp:
+                resp.raise_for_status()
 
-            content_length_hdr = resp.headers.get("content-length")
-            if content_length_hdr is not None:
-                try:
-                    if int(content_length_hdr) > _MAX_RESPONSE_BYTES:
+                content_length_hdr = resp.headers.get("content-length")
+                if content_length_hdr is not None:
+                    try:
+                        content_length = int(content_length_hdr)
+                    except ValueError:
+                        content_length = 0
+                    if content_length > _MAX_RESPONSE_BYTES:
                         raise ValueError("Inference response exceeds 10MB limit")
-                except ValueError as exc:
-                    if "10MB" in str(exc):
-                        raise
-            if len(resp.content) > _MAX_RESPONSE_BYTES:
-                raise ValueError("Inference response exceeds 10MB limit")
+
+                chunks: list[bytes] = []
+                total_bytes = 0
+                for chunk in resp.iter_bytes():
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    if total_bytes > _MAX_RESPONSE_BYTES:
+                        raise ValueError("Inference response exceeds 10MB limit")
+                    chunks.append(chunk)
+                raw_body = b"".join(chunks)
 
             # 3) 按返回模式解析结果：image 模式直接解码标注图；json 模式提取原始检测框与透传字段交由规则层判定
             if self._response_mode == "image":
-                arr = np.frombuffer(resp.content, dtype=np.uint8)
+                arr = np.frombuffer(raw_body, dtype=np.uint8)
                 decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if decoded is None:
                     raise ValueError("Inference service returned invalid image bytes")
                 result = AlgoResult(rendered_image=decoded)
             else:
-                payload = resp.json()
+                payload = json.loads(raw_body)
                 if not isinstance(payload, dict):
                     raise ValueError("Inference JSON payload must be an object")
 
+                raw_detections = payload.get("detections", [])
+                if not isinstance(raw_detections, list):
+                    raise ValueError("Inference payload 'detections' must be a list")
+
                 detections: list[Detection] = []
-                for item in payload.get("detections", []):
-                    bbox = item["bbox"]
+                for item in raw_detections:
+                    if not isinstance(item, dict):
+                        raise ValueError("Each detection item must be an object")
+                    bbox = item.get("bbox")
                     if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
                         raise ValueError("Detection bbox must be a 4-element sequence")
+                    try:
+                        bbox_tuple = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+                        score = float(item.get("score", 1.0))
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("Detection bbox/score contains non-numeric values") from exc
                     raw_state = item.get("state")
                     detections.append(
                         Detection(
-                            bbox=(int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])),
+                            bbox=bbox_tuple,
                             label=str(item.get("label", "object")),
                             state=str(raw_state) if raw_state is not None and str(raw_state) else None,
-                            score=float(item.get("score", 1.0)),
+                            score=score,
                             is_alert=bool(item.get("is_alert", False)),
                         )
                     )
 
+                raw_alerts = payload.get("alerts", [])
+                if not isinstance(raw_alerts, list):
+                    raise ValueError("Inference payload 'alerts' must be a list")
+
                 alerts: list[AlgoAlert] = []
-                for item in payload.get("alerts", []):
+                for item in raw_alerts:
+                    if not isinstance(item, dict):
+                        raise ValueError("Each alert item must be an object")
                     raw_level = str(item.get("level", "WARNING")).upper()
                     if raw_level not in _VALID_ALERT_LEVELS:
                         raise ValueError(f"Invalid alert level: {raw_level}")
                     level: Literal["INFO", "WARNING", "ERROR"] = raw_level  # type: ignore[assignment]
+                    detail = item.get("detail")
+                    message_params = item.get("message_params")
                     alerts.append(
                         AlgoAlert(
                             message=str(item.get("message", "")),
                             level=level,
-                            detail=item.get("detail", {}),
-                            message_key=item.get("message_key"),
-                            message_params=item.get("message_params") or {},
+                            detail=detail if isinstance(detail, dict) else {},
+                            message_key=str(item["message_key"]) if item.get("message_key") is not None else None,
+                            message_params=message_params if isinstance(message_params, dict) else {},
                         )
                     )
 
-                result = AlgoResult(detections=detections, alerts=alerts, extra=payload.get("extra", {}))
+                raw_extra = payload.get("extra")
+                result = AlgoResult(
+                    detections=detections,
+                    alerts=alerts,
+                    extra=raw_extra if isinstance(raw_extra, dict) else {},
+                )
         except Exception:
             self._record_failure()
             raise

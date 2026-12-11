@@ -1,20 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import re
+import threading
 from collections.abc import AsyncGenerator
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
+from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.core.logging import LogHub
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
     from cv_stream_base.rules.state_machine import RuleStateEvent, RuleStateHub
 
-router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"])
+router = APIRouter(prefix="/api/logs/biz", tags=["biz-logs"], dependencies=[Depends(verify_api_token)])
+
+_MAX_SSE_SUBSCRIBERS = 64
+_sse_lock = threading.Lock()
+_active_sse_subscribers = 0
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.get("/stream")
@@ -27,14 +37,25 @@ async def stream_biz_logs(
     现场业务日志实时 SSE（Server-Sent Events）推送流。
     前端建立连接时会自动补发最近内存缓存，防止刷新页面后日志框白屏。
     """
+    global _active_sse_subscribers
+    with _sse_lock:
+        if _active_sse_subscribers >= _MAX_SSE_SUBSCRIBERS:
+            raise HTTPException(status_code=503, detail="Too many concurrent SSE subscribers")
+        _active_sse_subscribers += 1
+
     # 1) 先注册当前事件循环的日志与状态机订阅队列，再执行历史/快照补发，避免建连期间漏消息
     log_hub: LogHub = request.app.state.log_hub
     rule_state_hub: RuleStateHub | None = getattr(request.app.state, "rule_state_hub", None)
     loop = asyncio.get_running_loop()
-    sub_queue = log_hub.subscribe_biz_logs(loop)
-    state_queue: asyncio.Queue[RuleStateEvent] | None = (
-        rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
-    )
+    try:
+        sub_queue = log_hub.subscribe_biz_logs(loop)
+        state_queue: asyncio.Queue[RuleStateEvent] | None = (
+            rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
+        )
+    except Exception:
+        with _sse_lock:
+            _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
+        raise
 
     async def event_generator() -> AsyncGenerator[str, None]:
         log_task: asyncio.Task[Any] | None = None
@@ -97,13 +118,18 @@ async def stream_biz_logs(
                         )
                         yield f"event: rule_state_snapshot\ndata: {json.dumps(items, ensure_ascii=False)}\n\n"
         finally:
-            # 4) 连接断开或异常退出时取消挂起任务并退订，防止内存泄漏
+            global _active_sse_subscribers
+            # 4) 连接断开或异常退出时取消并等待挂起任务、退订并释放并发配额，防止泄漏
             for task in (log_task, state_task):
                 if task is not None and not task.done():
                     task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
             log_hub.unsubscribe_biz_logs(sub_queue)
             if rule_state_hub is not None and state_queue is not None:
                 rule_state_hub.unsubscribe(state_queue)
+            with _sse_lock:
+                _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
 
     # 关闭 Nginx/代理层响应缓冲（X-Accel-Buffering: no），确保每条日志实时送达浏览器
     return StreamingResponse(
@@ -179,8 +205,8 @@ def list_biz_events(
 @router.get("/search")
 def search_biz_logs(
     request: Request,
-    start_date: str | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
-    end_date: str | None = Query(default=None, description="End date (YYYY-MM-DD)"),
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Start date (YYYY-MM-DD)"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="End date (YYYY-MM-DD)"),
     stream_id: str | None = Query(default=None),
     level: str | None = Query(default=None),
     error_code: str | None = Query(default=None),
@@ -206,6 +232,13 @@ def download_biz_log_file(
     request: Request,
     date: str = Query(..., description="Download date in YYYY-MM-DD format"),
 ) -> FileResponse:
+    if not _DATE_RE.match(date):
+        raise HTTPException(status_code=400, detail="Invalid date format, expected YYYY-MM-DD")
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid date value, expected YYYY-MM-DD") from exc
+
     log_hub: LogHub = request.app.state.log_hub
     path = log_hub.get_biz_log_file_path(date)
     if path is None:

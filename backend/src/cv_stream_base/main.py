@@ -6,12 +6,13 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
 from cv_stream_base import __version__
 from cv_stream_base.api import logs_router, streams_router
+from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.logging import LogHub
@@ -167,7 +168,14 @@ def create_app(
             "streams_running": streams_running,
         }
 
-    @app.get("/api/metrics", tags=["system"], response_class=PlainTextResponse)
+    @app.get("/api/auth/verify", tags=["system"], dependencies=[Depends(verify_api_token)])
+    def verify_auth() -> dict[str, bool]:
+        """校验 API Token 是否有效，供前端连接配置弹窗探测鉴权状态。"""
+        return {"ok": True}
+
+    @app.get(
+        "/api/metrics", tags=["system"], response_class=PlainTextResponse, dependencies=[Depends(verify_api_token)]
+    )
     def metrics(request: Request) -> PlainTextResponse:
         db = getattr(request.app.state, "db", None)
         log_hub = getattr(request.app.state, "log_hub", None)
@@ -211,7 +219,7 @@ def create_app(
         ]
 
         for item in streams:
-            sid = str(item.get("stream_id", "")).replace("\\", "\\\\").replace('"', '\\"')
+            sid = str(item.get("stream_id", "")).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
             pipeline = manager.get_pipeline(str(item.get("stream_id", ""))) if manager is not None else None
             if pipeline is not None:
                 pm = pipeline.get_metrics()

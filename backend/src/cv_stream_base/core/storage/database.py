@@ -5,7 +5,7 @@ import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,7 @@ from cv_stream_base.core.logging.models import BizLogEntry
 
 
 def _now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 class AppDatabase:
@@ -32,8 +32,9 @@ class AppDatabase:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         # 使用单写者连接 + 线程本地只读连接（WAL 并发读），写操作通过可重入锁串行化
         self._lock = threading.RLock()
+        self._closed = False
         self._local = threading.local()
-        self._read_conns: list[sqlite3.Connection] = []
+        self._read_conns: dict[int, sqlite3.Connection] = {}
         self._conn = sqlite3.connect(
             str(self.db_path),
             check_same_thread=False,
@@ -44,6 +45,8 @@ class AppDatabase:
 
     def _get_read_conn(self) -> sqlite3.Connection:
         """获取当前线程专属的只读 WAL 连接，支持多读与单写并发不互相阻塞。"""
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if conn is not None:
             return conn
@@ -55,8 +58,20 @@ class AppDatabase:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000;")
         conn.execute("PRAGMA query_only=ON;")
+        tid = threading.get_ident()
         with self._lock:
-            self._read_conns.append(conn)
+            # 清理已退出线程遗留的只读连接，防止短生命周期线程反复创建连接导致句柄泄漏
+            old_conn = self._read_conns.pop(tid, None)
+            if old_conn is not None:
+                with contextlib.suppress(Exception):
+                    old_conn.close()
+            alive_tids = {t.ident for t in threading.enumerate() if t.ident is not None}
+            dead_tids = [k for k in self._read_conns if k not in alive_tids]
+            for k in dead_tids:
+                dead_conn = self._read_conns.pop(k)
+                with contextlib.suppress(Exception):
+                    dead_conn.close()
+            self._read_conns[tid] = conn
         self._local.conn = conn
         return conn
 
@@ -250,7 +265,7 @@ class AppDatabase:
     def replace_inference_services(self, items: list[InferenceServiceConfig]) -> None:
         """以事务方式原子替换全部推理服务配置。"""
         now = _now_iso()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM inference_services")
             for item in items:
                 self._conn.execute(
@@ -260,7 +275,6 @@ class AppDatabase:
                     """,
                     (item.service_id, item.name, item.model_dump_json(), now),
                 )
-            self._conn.commit()
 
     # ---- 跨摄像头联合规则 CRUD ----
 
@@ -291,7 +305,7 @@ class AppDatabase:
     def replace_multi_rules(self, items: list[MultiStreamRuleConfig]) -> None:
         """以事务方式原子替换全部跨摄像头联合规则。"""
         now = _now_iso()
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM multi_stream_rules")
             for item in items:
                 self._conn.execute(
@@ -301,7 +315,6 @@ class AppDatabase:
                     """,
                     (item.rule_id, item.name, item.model_dump_json(), now),
                 )
-            self._conn.commit()
 
     # ---- L1 现场业务日志双写与跨天检索 ----
 
@@ -362,8 +375,12 @@ class AppDatabase:
             clauses.append("error_code = ?")
             params.append(error_code)
         if keyword:
-            clauses.append("(message LIKE ? OR COALESCE(error_code, '') LIKE ? OR COALESCE(stream_name, '') LIKE ?)")
-            like = f"%{keyword}%"
+            escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append(
+                "(message LIKE ? ESCAPE '\\' OR COALESCE(error_code, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(stream_name, '') LIKE ? ESCAPE '\\')"
+            )
+            like = f"%{escaped}%"
             params.extend([like, like, like])
 
         # 2) 先按时间倒序截断最新 limit 条，再在内存中反转为正序，既保证性能又符合日志从旧到新的阅读习惯
@@ -490,8 +507,10 @@ class AppDatabase:
 
     def close(self) -> None:
         with self._lock:
-            for rconn in self._read_conns:
+            self._closed = True
+            for rconn in self._read_conns.values():
                 with contextlib.suppress(Exception):
                     rconn.close()
             self._read_conns.clear()
+            self._local = threading.local()
             self._conn.close()

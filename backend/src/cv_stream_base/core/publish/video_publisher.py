@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import contextlib
+import math
+import re
 import shutil
 import subprocess
 import threading
@@ -12,11 +15,14 @@ import cv2
 import numpy as np
 
 from cv_stream_base.core.i18n import t
-from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger
+from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger, sanitize_url
 
 _HW_ENCODER_CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_videotoolbox")
 _DETECTED_ENCODER_CACHE: dict[str, str] = {}
 _ENCODER_CACHE_LOCK = threading.Lock()
+_ENCODER_PROBE_LOCKS: dict[str, threading.Lock] = {}
+_BITRATE_RE = re.compile(r"^\d+(?:\.\d+)?[kKmM]?$")
+_VALID_ENCODERS = frozenset({"auto", "libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox"})
 
 
 def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
@@ -40,63 +46,82 @@ def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
     return None
 
 
+def _has_encoder_token(encoders_output: str, encoder_name: str) -> bool:
+    for line in encoders_output.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == encoder_name:
+            return True
+    return False
+
+
 def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     """自动探测当前主机可用的最佳 H.264 编码器（优先硬编，不可用时回退 libx264）。"""
-    # 1) 优先命中进程级缓存，避免每路流启动时重复拉起 FFmpeg 探测子进程
+    # 1) 优先命中进程级缓存，并用 per-bin 锁消除并发冷启动时的惊群探测
     resolved = resolve_ffmpeg_binary(ffmpeg_bin)
     if resolved is None:
         return "libx264"
     with _ENCODER_CACHE_LOCK:
         cached = _DETECTED_ENCODER_CACHE.get(resolved)
-    if cached is not None:
-        return cached
+        if cached is not None:
+            return cached
+        probe_lock = _ENCODER_PROBE_LOCKS.setdefault(resolved, threading.Lock())
 
-    detected = "libx264"
-    try:
-        # 2) 查询 FFmpeg 编译支持的编码器列表，按 NVENC -> QSV -> VideoToolbox 优先级筛查
-        proc = subprocess.run(
-            [resolved, "-hide_banner", "-encoders"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        out = proc.stdout
-        for enc in _HW_ENCODER_CANDIDATES:
-            if enc in out:
-                # 3) 对候选硬编执行 1 帧空输出冒烟测试：部分容器虽编译了硬编但无 GPU/驱动，必须实测通过才采用
-                test = subprocess.run(
-                    [
-                        resolved,
-                        "-hide_banner",
-                        "-loglevel",
-                        "error",
-                        "-f",
-                        "lavfi",
-                        "-i",
-                        "color=c=black:s=160x120:r=5",
-                        "-frames:v",
-                        "1",
-                        "-c:v",
-                        enc,
-                        "-f",
-                        "null",
-                        "-",
-                    ],
-                    capture_output=True,
-                    timeout=5,
-                    check=False,
-                )
-                if test.returncode == 0:
-                    detected = enc
-                    break
-    except Exception:
-        pass
+    with probe_lock:
+        with _ENCODER_CACHE_LOCK:
+            cached = _DETECTED_ENCODER_CACHE.get(resolved)
+        if cached is not None:
+            return cached
 
-    # 4) 写入缓存并返回结果（所有硬编不可用或探测异常时回退 libx264）
-    with _ENCODER_CACHE_LOCK:
-        _DETECTED_ENCODER_CACHE[resolved] = detected
-    return detected
+        detected = "libx264"
+        timed_out = False
+        try:
+            # 2) 查询 FFmpeg 编译支持的编码器列表，按 NVENC -> QSV -> VideoToolbox 优先级精确匹配
+            proc = subprocess.run(
+                [resolved, "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            out = proc.stdout
+            for enc in _HW_ENCODER_CANDIDATES:
+                if _has_encoder_token(out, enc):
+                    # 3) 对候选硬编执行 1 帧空输出冒烟测试：部分容器虽编译了硬编但无 GPU/驱动，必须实测通过才采用
+                    test = subprocess.run(
+                        [
+                            resolved,
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-f",
+                            "lavfi",
+                            "-i",
+                            "color=c=black:s=160x120:r=5",
+                            "-frames:v",
+                            "1",
+                            "-c:v",
+                            enc,
+                            "-f",
+                            "null",
+                            "-",
+                        ],
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    if test.returncode == 0:
+                        detected = enc
+                        break
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        except Exception:
+            pass
+
+        # 4) 仅在非瞬态超时时写入缓存，避免启动抖动导致永久锁死在 libx264
+        if not timed_out or detected != "libx264":
+            with _ENCODER_CACHE_LOCK:
+                _DETECTED_ENCODER_CACHE[resolved] = detected
+        return detected
 
 
 @dataclass
@@ -176,13 +201,16 @@ class VideoPublisher:
 
         # 运行态与单槽帧缓冲
         self._stop_event = threading.Event()
+        self._lifecycle_lock = threading.Lock()
         self._lock = threading.Lock()
         self._proc_lock = threading.Lock()
         self._metrics_lock = threading.Lock()
+        self._stderr_lock = threading.Lock()
         self._latest_frame: np.ndarray | None = None
         self._latest_seq: int = 0
         self._last_written_seq: int = 0
         self._placeholder_frame: np.ndarray | None = None
+        self._placeholder_bytes: bytes | None = None
 
         self._proc: subprocess.Popen[bytes] | None = None
         self._stderr_tail: deque[str] = deque(maxlen=30)
@@ -192,24 +220,42 @@ class VideoPublisher:
     # ---- 链式配置方法 ----
 
     def set_fps(self, fps: float) -> VideoPublisher:
-        if fps <= 0:
-            raise ValueError("fps must be > 0")
+        if isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("fps must be finite and > 0")
         self._fps = float(fps)
         return self
 
     def set_resolution(self, width: int, height: int) -> VideoPublisher:
+        if (
+            isinstance(width, bool)
+            or isinstance(height, bool)
+            or not math.isfinite(width)
+            or not math.isfinite(height)
+            or int(width) <= 0
+            or int(height) <= 0
+        ):
+            raise ValueError("width and height must be positive")
+        if self._worker_thread is not None and self._worker_thread.is_alive():
+            raise RuntimeError("Cannot change resolution while VideoPublisher is running")
         # H.264 编码要求宽高均为偶数
         self._width = max(2, int(width) // 2 * 2)
         self._height = max(2, int(height) // 2 * 2)
         self._placeholder_frame = None
+        self._placeholder_bytes = None
         return self
 
     def set_bitrate(self, bitrate: str) -> VideoPublisher:
-        self._bitrate = bitrate
+        cleaned = bitrate.strip()
+        if not cleaned or not _BITRATE_RE.match(cleaned):
+            raise ValueError(f"Invalid bitrate format: {bitrate!r}")
+        self._bitrate = cleaned
         return self
 
     def set_encoder(self, encoder: str) -> VideoPublisher:
-        self._encoder = encoder
+        cleaned = encoder.strip()
+        if cleaned not in _VALID_ENCODERS:
+            raise ValueError(f"Unsupported encoder: {encoder!r}")
+        self._encoder = cleaned
         return self
 
     def set_keepalive(self, enabled: bool = True, placeholder_text: str | None = None) -> VideoPublisher:
@@ -217,45 +263,60 @@ class VideoPublisher:
         if placeholder_text is not None:
             self._placeholder_text = placeholder_text
             self._placeholder_frame = None
+            self._placeholder_bytes = None
         return self
 
     # ---- 生命周期与推流接口 ----
 
     def start(self) -> VideoPublisher:
-        if self._worker_thread is not None and self._worker_thread.is_alive():
-            return self
+        with self._lifecycle_lock:
+            if self._worker_thread is not None and self._worker_thread.is_alive():
+                return self
 
-        resolved_ffmpeg = resolve_ffmpeg_binary(self._ffmpeg_bin)
-        if resolved_ffmpeg is None:
-            self._metrics.last_error = f"FFmpeg binary not found: {self._ffmpeg_bin}"
-            if self._log:
-                self._log.biz_error(
-                    message_key="log.biz.push_ffmpeg_missing",
-                    message_params={"name": self.name},
-                    code=ErrorCode.PUSH_FFMPEG_MISSING,
-                    dev_msg=t("log.dev.push_ffmpeg_missing"),
-                    context={"ffmpeg_bin": self._ffmpeg_bin},
-                )
-            return self
+            resolved_ffmpeg = resolve_ffmpeg_binary(self._ffmpeg_bin)
+            if resolved_ffmpeg is None:
+                with self._metrics_lock:
+                    self._metrics.last_error = sanitize_url(f"FFmpeg binary not found: {self._ffmpeg_bin}")
+                if self._log:
+                    self._log.biz_error(
+                        message_key="log.biz.push_ffmpeg_missing",
+                        message_params={"name": self.name},
+                        code=ErrorCode.PUSH_FFMPEG_MISSING,
+                        dev_msg=t("log.dev.push_ffmpeg_missing"),
+                        context={"ffmpeg_bin": self._ffmpeg_bin},
+                    )
+                return self
 
-        self._ffmpeg_bin = resolved_ffmpeg
-        self._stop_event.clear()
-        self._metrics.encoder = detect_best_h264_encoder(self._ffmpeg_bin) if self._encoder == "auto" else self._encoder
-        worker = threading.Thread(
-            target=self._push_loop,
-            name=f"ffmpeg-push-{self.stream_id}",
-            daemon=True,
-        )
-        self._worker_thread = worker
-        worker.start()
+            self._ffmpeg_bin = resolved_ffmpeg
+            self._stop_event.clear()
+            selected_encoder = detect_best_h264_encoder(self._ffmpeg_bin) if self._encoder == "auto" else self._encoder
+            with self._metrics_lock:
+                self._metrics.encoder = selected_encoder
+            worker = threading.Thread(
+                target=self._push_loop,
+                name=f"ffmpeg-push-{self.stream_id}",
+                daemon=True,
+            )
+            self._worker_thread = worker
+            worker.start()
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
-        self._stop_event.set()
-        self._terminate_process()
-        if self._worker_thread is not None and self._worker_thread.is_alive():
-            self._worker_thread.join(timeout=timeout)
-        self._metrics.running = False
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            worker = self._worker_thread
+            if worker is not None and worker.is_alive():
+                # 1) 优先等待推流线程自行退出并由其 finally 回收子进程，避免 stdin.close() 与 stdin.write() 竞态
+                worker.join(timeout=min(timeout, 2.0))
+                if worker.is_alive():
+                    # 2) 若线程正阻塞在 stdin.write() 上，先终止子进程打破阻塞再等待线程退出
+                    self._terminate_process()
+                    worker.join(timeout=max(0.5, timeout - 2.0))
+            self._terminate_process()
+            if worker is not None and not worker.is_alive():
+                self._worker_thread = None
+            with self._metrics_lock:
+                self._metrics.running = False
 
     def push(self, frame: np.ndarray) -> bool:
         """
@@ -264,12 +325,24 @@ class VideoPublisher:
         """
         if self._stop_event.is_set():
             return False
+        if not isinstance(frame, np.ndarray) or frame.size == 0 or frame.ndim not in (2, 3):
+            return False
 
-        # 1) FFmpeg rawvideo 管道按固定帧字节数读入，输入分辨率不一致时必须先缩放对齐
+        # 1) 统一归一化为 bgr24 uint8，防止灰度/BGRA/异常 dtype 导致 FFmpeg rawvideo 管道错帧
+        if frame.ndim == 2:
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        elif frame.shape[2] == 4:
+            frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        elif frame.shape[2] != 3:
+            return False
+        if frame.dtype != np.uint8:
+            frame = np.clip(frame, 0, 255).astype(np.uint8)
+
+        # 2) FFmpeg rawvideo 管道按固定帧字节数读入，输入分辨率不一致时必须先缩放对齐
         if frame.shape[1] != self._width or frame.shape[0] != self._height:
             frame = cv2.resize(frame, (self._width, self._height), interpolation=cv2.INTER_LINEAR)
 
-        # 2) 加锁执行单槽覆盖：若上一帧尚未被推流线程取走则记为丢帧，并保证内存连续以便高效 tobytes()
+        # 3) 加锁执行单槽覆盖：若上一帧尚未被推流线程取走则记为丢帧，并保证内存连续以便零拷贝写入
         with self._lock:
             dropped = self._latest_seq > self._last_written_seq
             self._latest_frame = np.ascontiguousarray(frame)
@@ -297,7 +370,8 @@ class VideoPublisher:
         # 1) 构造 stdin(bgr24) -> H.264(yuv420p) -> RTSP/TCP 推流参数；GOP 约 1 秒兼顾首屏秒开与码率
         target_url = f"{self._rtsp_publish_base}/{self._path}"
         gop = max(int(round(self._fps)), 10)
-        enc = self._metrics.encoder
+        with self._metrics_lock:
+            enc = self._metrics.encoder
 
         cmd = [
             self._ffmpeg_bin,
@@ -339,22 +413,25 @@ class VideoPublisher:
         elif enc == "h264_videotoolbox":
             cmd.extend(["-realtime", "true"])
 
-        cmd.extend(["-f", "rtsp", "-rtsp_transport", "tcp", target_url])
+        cmd.extend(["-f", "rtsp", "-rtsp_transport", "tcp", "-rw_timeout", "5000000", target_url])
         return cmd
 
     def _spawn_process(self) -> subprocess.Popen[bytes]:
         cmd = self.build_ffmpeg_command()
-        self._stderr_tail.clear()
+        with self._stderr_lock:
+            self._stderr_tail.clear()
         if self._log:
-            self._log.breadcrumb("ffmpeg_starting", encoder=self._metrics.encoder, path=self._path)
-            self._log.dev_info(t("log.dev.push_ffmpeg_starting"), cmd=" ".join(cmd))
+            with self._metrics_lock:
+                enc = self._metrics.encoder
+            self._log.breadcrumb("ffmpeg_starting", encoder=enc, path=self._path)
+            self._log.dev_info(t("log.dev.push_ffmpeg_starting"), cmd=sanitize_url(" ".join(cmd)))
 
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            bufsize=self._width * self._height * 3 * 2,
+            bufsize=0,
         )
 
         # 异步持续读取 stderr，防止管道缓冲区写满导致 FFmpeg 卡死
@@ -373,31 +450,38 @@ class VideoPublisher:
             for raw in iter(proc.stderr.readline, b""):
                 line = raw.decode("utf-8", errors="replace").strip()
                 if line:
-                    self._stderr_tail.append(line)
+                    with self._stderr_lock:
+                        self._stderr_tail.append(line)
         except Exception:
             pass
+        finally:
+            with contextlib.suppress(Exception):
+                proc.stderr.close()
 
     def _terminate_process(self) -> None:
-        """优雅终止 FFmpeg 子进程：先关 stdin 触发正常收尾，超时未退出再 terminate/kill。"""
+        """优雅终止 FFmpeg 子进程：先关 stdin 触发正常收尾，超时未退出再 terminate/kill 并回收僵尸进程。"""
         with self._proc_lock:
             proc = self._proc
             self._proc = None
         if proc is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             if proc.stdin:
                 proc.stdin.close()
-        except Exception:
-            pass
         if proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=2.0)
+        with contextlib.suppress(Exception):
+            if proc.stderr:
+                proc.stderr.close()
 
-    def _get_placeholder(self) -> np.ndarray:
-        if self._placeholder_frame is None:
+    def _get_placeholder_bytes(self) -> bytes:
+        if self._placeholder_bytes is None:
             canvas = np.full((self._height, self._width, 3), (24, 28, 36), dtype=np.uint8)
             cv2.putText(
                 canvas,
@@ -410,7 +494,8 @@ class VideoPublisher:
                 cv2.LINE_AA,
             )
             self._placeholder_frame = np.ascontiguousarray(canvas)
-        return self._placeholder_frame
+            self._placeholder_bytes = self._placeholder_frame.tobytes()
+        return self._placeholder_bytes
 
     def _push_loop(self) -> None:
         frame_interval = 1.0 / self._fps
@@ -437,9 +522,9 @@ class VideoPublisher:
                 # 2) 内层定频写帧循环：按目标 FPS 持续喂帧，保证 MediaMTX 与 WebRTC 播放器不断流
                 while not self._stop_event.is_set():
                     if proc.poll() is not None:
-                        raise RuntimeError(
-                            f"FFmpeg exited with code {proc.returncode}: " + " | ".join(list(self._stderr_tail)[-5:])
-                        )
+                        with self._stderr_lock:
+                            tail = list(self._stderr_tail)[-5:]
+                        raise RuntimeError(f"FFmpeg exited with code {proc.returncode}: " + " | ".join(tail))
 
                     # 3) 从单槽读取最新帧；尚未收到真实画面时按保活开关输出占位帧，无新帧时复用旧帧保活
                     with self._lock:
@@ -448,16 +533,17 @@ class VideoPublisher:
                         if is_new:
                             self._last_written_seq = self._latest_seq
 
+                    payload: bytes | memoryview
                     if frame is None:
                         if not self._keepalive_enabled:
                             self._stop_event.wait(0.05)
                             next_tick = time.monotonic()
                             continue
-                        frame_to_write = self._get_placeholder()
+                        payload = self._get_placeholder_bytes()
                         with self._metrics_lock:
                             self._metrics.keepalive_frames += 1
                     else:
-                        frame_to_write = frame
+                        payload = memoryview(frame)
                         if not is_new:
                             with self._metrics_lock:
                                 self._metrics.keepalive_frames += 1
@@ -466,7 +552,7 @@ class VideoPublisher:
                     stdin = proc.stdin
                     if stdin is None:
                         raise RuntimeError("FFmpeg stdin pipe is unavailable")
-                    stdin.write(frame_to_write.tobytes())
+                    stdin.write(payload)
                     with self._metrics_lock:
                         self._metrics.pushed_frames += 1
                     win_frames += 1
@@ -488,6 +574,8 @@ class VideoPublisher:
 
             # 6) 异常恢复与清理：区分管道断开与进程崩溃，指数退避后重建，finally 确保回收旧子进程
             except BrokenPipeError as exc:
+                if self._stop_event.is_set():
+                    break
                 self._handle_crash(ErrorCode.PUSH_PIPE_BROKEN, exc, backoff)
                 self._stop_event.wait(backoff)
                 backoff = min(15.0, backoff * 2.0)
@@ -505,10 +593,12 @@ class VideoPublisher:
     def _handle_crash(self, code: ErrorCode, exc: Exception, backoff: float) -> None:
         with self._metrics_lock:
             self._metrics.restart_count += 1
-            self._metrics.last_error = str(exc)
+            self._metrics.last_error = sanitize_url(str(exc))
             restart_count = self._metrics.restart_count
             encoder = self._metrics.encoder
         if self._log:
+            with self._stderr_lock:
+                stderr_tail = list(self._stderr_tail)[-10:]
             self._log.breadcrumb("ffmpeg_crashed", restart_count=restart_count)
             dev_key = (
                 "log.dev.push_pipe_broken" if code == ErrorCode.PUSH_PIPE_BROKEN else "log.dev.push_process_crashed"
@@ -521,7 +611,7 @@ class VideoPublisher:
                 context={
                     "encoder": encoder,
                     "path": self._path,
-                    "stderr_tail": list(self._stderr_tail)[-10:],
+                    "stderr_tail": stderr_tail,
                 },
                 exc=exc,
             )
