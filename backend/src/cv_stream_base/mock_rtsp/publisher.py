@@ -13,6 +13,7 @@ import numpy as np
 
 from cv_stream_base.core.logging import sanitize_url
 from cv_stream_base.core.publish import resolve_ffmpeg_binary
+from cv_stream_base.core.publish.video_publisher import _write_all
 
 VIDEO_EXTENSIONS = frozenset({".mp4", ".avi", ".mkv", ".mov", ".flv", ".ts", ".m4v"})
 
@@ -47,6 +48,10 @@ class VideoFileRtspFeeder:
     ) -> None:
         if fps is not None and (isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0):
             raise ValueError("fps must be finite and > 0")
+        if isinstance(drop_every_sec, bool) or not math.isfinite(drop_every_sec) or drop_every_sec < 0:
+            raise ValueError("drop_every_sec must be finite and >= 0")
+        if isinstance(drop_duration_sec, bool) or not math.isfinite(drop_duration_sec) or drop_duration_sec < 0:
+            raise ValueError("drop_duration_sec must be finite and >= 0")
         self.video_path = Path(video_path)
         self.rtsp_url = rtsp_url
         self._ffmpeg_bin = ffmpeg_bin
@@ -149,6 +154,7 @@ class VideoFileRtspFeeder:
             started = time.monotonic()
 
             # 2) 守护子进程状态；若开启断流故障注入，到达间隔后主动强杀并静默等待恢复
+            did_drop = False
             while not self._stop_event.is_set():
                 if proc.poll() is not None:
                     break
@@ -159,11 +165,14 @@ class VideoFileRtspFeeder:
                     )
                     self._terminate()
                     self._stop_event.wait(self._drop_duration_sec)
+                    did_drop = True
                     break
                 self._stop_event.wait(0.25)
 
-            # 3) 清理残留进程并在短暂退避后自动重推，保证故障注入或偶发退出后能自愈
+            # 3) 清理残留进程；故障注入已完成等待则立即重推，否则短暂退避后自动重推
             self._terminate()
+            if did_drop:
+                continue
             if not self._stop_event.is_set():
                 self._stop_event.wait(1.0)
 
@@ -190,6 +199,10 @@ class SyntheticRtspFeeder:
             raise ValueError("fps must be finite and > 0")
         if width <= 0 or height <= 0:
             raise ValueError("width and height must be positive")
+        if isinstance(drop_every_sec, bool) or not math.isfinite(drop_every_sec) or drop_every_sec < 0:
+            raise ValueError("drop_every_sec must be finite and >= 0")
+        if isinstance(drop_duration_sec, bool) or not math.isfinite(drop_duration_sec) or drop_duration_sec < 0:
+            raise ValueError("drop_duration_sec must be finite and >= 0")
         self.stream_label = stream_label
         self.rtsp_url = rtsp_url
         self._width = max(2, int(width) // 2 * 2)
@@ -276,9 +289,6 @@ class SyntheticRtspFeeder:
             self._proc = None
         if proc is None:
             return
-        with contextlib.suppress(Exception):
-            if proc.stdin:
-                proc.stdin.close()
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -287,6 +297,9 @@ class SyntheticRtspFeeder:
                 proc.kill()
                 with contextlib.suppress(Exception):
                     proc.wait(timeout=2.0)
+        with contextlib.suppress(Exception):
+            if proc.stdin:
+                proc.stdin.close()
 
     def _run_loop(self) -> None:
         interval = 1.0 / self._fps
@@ -330,11 +343,12 @@ class SyntheticRtspFeeder:
                 self.rtsp_url,
             ]
             print(f"[mock-rtsp] Publishing synthetic stream -> {safe_url}", flush=True)
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, bufsize=0)
             with self._proc_lock:
                 self._proc = proc
             started = time.monotonic()
             next_tick = started
+            did_drop = False
 
             try:
                 while not self._stop_event.is_set():
@@ -348,6 +362,7 @@ class SyntheticRtspFeeder:
                         )
                         self._terminate()
                         self._stop_event.wait(self._drop_duration_sec)
+                        did_drop = True
                         break
 
                     # 3) 生成带实时时钟的合成帧并写入 FFmpeg 管道，采用单调时钟补偿漂移以稳住目标 FPS
@@ -356,7 +371,7 @@ class SyntheticRtspFeeder:
                     stdin = proc.stdin
                     if stdin is None:
                         raise RuntimeError("FFmpeg stdin pipe is unavailable")
-                    stdin.write(memoryview(frame))
+                    _write_all(stdin, memoryview(frame))
 
                     next_tick += interval
                     sleep_sec = next_tick - time.monotonic()
@@ -364,10 +379,12 @@ class SyntheticRtspFeeder:
                         self._stop_event.wait(sleep_sec)
                     else:
                         next_tick = time.monotonic()
-            except (BrokenPipeError, ValueError):
+            except (BrokenPipeError, ValueError, OSError, RuntimeError):
                 pass
             finally:
                 self._terminate()
 
+            if did_drop:
+                continue
             if not self._stop_event.is_set():
                 self._stop_event.wait(1.0)

@@ -97,7 +97,9 @@ class StreamPipeline:
             )
 
         self._stop_event = threading.Event()
+        self._run_generation: int = 0
         self._lifecycle_lock = threading.Lock()
+        self._rule_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._metrics_lock = threading.Lock()
         self._processed_frames = 0
@@ -109,7 +111,10 @@ class StreamPipeline:
         with self._lifecycle_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
-            self._stop_event.clear()
+            self._run_generation += 1
+            run_gen = self._run_generation
+            stop_event = threading.Event()
+            self._stop_event = stop_event
             self._started_at = time.time()
             self.ingest.start()
             try:
@@ -118,13 +123,15 @@ class StreamPipeline:
 
                 thread = threading.Thread(
                     target=self._run_loop,
+                    args=(run_gen, stop_event),
                     name=f"pipeline-{self.stream_id}",
                     daemon=True,
                 )
                 self._thread = thread
                 thread.start()
             except Exception:
-                self._stop_event.set()
+                self._run_generation += 1
+                stop_event.set()
                 self._thread = None
                 if self.publisher:
                     with contextlib.suppress(Exception):
@@ -143,26 +150,26 @@ class StreamPipeline:
 
     def stop(self) -> None:
         with self._lifecycle_lock:
-            # 1) 置位停止事件并先停拉流器，立即解除 _run_loop 在 get_latest_frame() 上的等待
+            # 1) 递增代次并置位当前 run 的停止事件，先停拉流器以解除 get_latest_frame() 阻塞
+            self._run_generation += 1
             self._stop_event.set()
             self.ingest.stop()
-            # 2) 等待算法处理线程退出后，再依次停止推流器、释放算法资源并注销指标回调
+            # 2) 清空线程引用防 join 超时后卡死后续 start()，等待处理线程退出后再停推流器
             thread = self._thread
+            self._thread = None
             if thread is not None and thread.is_alive():
                 thread.join(timeout=5.0)
-            if thread is not None and not thread.is_alive():
-                self._thread = None
             if self.publisher:
                 self.publisher.stop()
-            with contextlib.suppress(Exception):
-                self._inference_client.close()
-            for rule in self._rules:
-                with contextlib.suppress(Exception):
-                    rule.reset()
-            if self._rule_coordinator is not None:
-                self._rule_coordinator.remove_stream(self.stream_id)
-            if self._rule_state_hub is not None:
-                self._rule_state_hub.clear_owner("single", self.stream_id)
+            # 3) 在 _rule_lock 保护下清理规则状态，防止超时残留线程在 stop() 后回写幽灵状态
+            with self._rule_lock:
+                for rule in self._rules:
+                    with contextlib.suppress(Exception):
+                        rule.reset()
+                if self._rule_coordinator is not None:
+                    self._rule_coordinator.remove_stream(self.stream_id)
+                if self._rule_state_hub is not None:
+                    self._rule_state_hub.clear_owner("single", self.stream_id)
             self._log_hub.unregister_stream(self.stream_id)
             self._log.breadcrumb("pipeline_stopped")
 
@@ -221,11 +228,94 @@ class StreamPipeline:
             return now, 0
         return last_heartbeat, frames_since_heartbeat
 
-    def _run_loop(self) -> None:
+    def _log_phase_b_error(self, stage: str, frame_id: int, trace_id: str, exc: Exception) -> None:
+        self._log.breadcrumb("rule_error", stage=stage, frame_id=frame_id, error=type(exc).__name__)
+        self._log.biz_error(
+            f"Rule evaluation error on {self.name} ({stage}): {exc}",
+            code=ErrorCode.SYS_UNEXPECTED,
+            dev_msg=f"Rule evaluation failed on stream {self.stream_id} ({stage})",
+            context={"stream_id": self.stream_id, "frame_id": frame_id, "stage": stage},
+            exc=exc,
+            frame_id=frame_id,
+            trace_id=trace_id,
+        )
+
+    def _dispatch_alert(self, alert: AlgoAlert, frame_id: int, trace_id: str) -> None:
+        voice_dict = (
+            alert.voice.to_dict(
+                fallback_text=(t(alert.voice.text_key, **alert.voice.text_params) if alert.voice.text_key else "")
+            )
+            if alert.voice is not None
+            else None
+        )
+        entry = None
+        if alert.level == "ERROR":
+            entry = self._log.biz_error(
+                alert.message,
+                message_key=alert.message_key,
+                message_params=alert.message_params,
+                context=alert.detail,
+                frame_id=frame_id,
+                trace_id=trace_id,
+                voice=voice_dict,
+            )
+        elif alert.level == "WARNING":
+            entry = self._log.biz_warning(
+                alert.message,
+                message_key=alert.message_key,
+                message_params=alert.message_params,
+                context=alert.detail,
+                frame_id=frame_id,
+                trace_id=trace_id,
+                voice=voice_dict,
+            )
+        else:
+            entry = self._log.biz_info(
+                alert.message,
+                message_key=alert.message_key,
+                message_params=alert.message_params,
+                context=alert.detail,
+                frame_id=frame_id,
+                trace_id=trace_id,
+                voice=voice_dict,
+            )
+        if alert.level in ("WARNING", "ERROR"):
+            summary = (
+                entry.message
+                if entry is not None
+                else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
+            )
+            record_fn = getattr(self._log_hub, "record_event", None)
+            if callable(record_fn):
+                record_fn(
+                    stream_id=self.stream_id,
+                    event_type=str(alert.detail.get("rule", "stream_alert")),
+                    level=alert.level,
+                    summary=summary,
+                    detail=alert.detail,
+                )
+            elif self._db is not None:
+                self._db.insert_event(
+                    stream_id=self.stream_id,
+                    event_type=str(alert.detail.get("rule", "stream_alert")),
+                    level=alert.level,
+                    summary=summary,
+                    detail=alert.detail,
+                )
+
+    def _run_loop(
+        self,
+        run_gen: int | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> None:
+        if run_gen is None:
+            run_gen = self._run_generation
+        if stop_event is None:
+            stop_event = self._stop_event
         last_heartbeat = time.monotonic()
         frames_since_heartbeat = 0
 
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             # 1) 阻塞等待拉流侧产出新帧（only_new=True 防止算法对同一帧重复推理）
             packet = self.ingest.get_latest_frame(timeout=0.5, only_new=True)
             if packet is None:
@@ -274,107 +364,65 @@ class StreamPipeline:
                 )
             frames_since_heartbeat += 1
 
-            # 3) 阶段B：单流规则评估、跨流协调器上报与告警路由（独立隔离，不误归类为 ALGO_*）
-            try:
-                snapshot = FrameInferenceSnapshot(
-                    stream_id=self.stream_id,
-                    stream_name=self.name,
-                    frame_id=packet.frame_id,
-                    mono_ts=time.monotonic(),
-                    wall_ts=time.time(),
-                    result=result,
-                )
-                all_alerts: list[AlgoAlert] = list(result.alerts)
-                for binding_idx, rule in enumerate(self._rules):
-                    if self._stop_event.is_set():
+            # 3) 阶段B：单流规则评估、跨流协调器上报与告警路由（逐规则/逐告警隔离，互不阻断）
+            raw_capture_mono = packet.extra.get("capture_mono_ts")
+            capture_mono = (
+                float(raw_capture_mono)
+                if isinstance(raw_capture_mono, (int, float))
+                else time.monotonic() - max(0.0, time.time() - packet.capture_ts)
+            )
+            snapshot = FrameInferenceSnapshot(
+                stream_id=self.stream_id,
+                stream_name=self.name,
+                frame_id=packet.frame_id,
+                mono_ts=capture_mono,
+                wall_ts=packet.capture_ts,
+                result=result,
+            )
+            all_alerts: list[AlgoAlert] = list(result.alerts)
+            with self._rule_lock:
+                if not stop_event.is_set() and run_gen == self._run_generation:
+                    for binding_idx, rule in enumerate(self._rules):
+                        if stop_event.is_set() or run_gen != self._run_generation:
+                            break
+                        try:
+                            all_alerts.extend(rule.evaluate(snapshot))
+                            if (
+                                self._rule_state_hub is not None
+                                and not stop_event.is_set()
+                                and run_gen == self._run_generation
+                            ):
+                                get_state_fn = getattr(rule, "get_state_snapshot", None)
+                                if callable(get_state_fn):
+                                    rule_state = get_state_fn()
+                                    if (
+                                        isinstance(rule_state, RuleStateSnapshot)
+                                        and not stop_event.is_set()
+                                        and run_gen == self._run_generation
+                                    ):
+                                        rule_state.binding_index = binding_idx
+                                        self._rule_state_hub.publish(rule_state)
+                        except Exception as exc:
+                            self._log_phase_b_error(f"rule[{binding_idx}]", packet.frame_id, trace_id, exc)
+
+                    if (
+                        self._rule_coordinator is not None
+                        and not stop_event.is_set()
+                        and run_gen == self._run_generation
+                    ):
+                        try:
+                            self._rule_coordinator.publish(snapshot)
+                        except Exception as exc:
+                            self._log_phase_b_error("rule_coordinator", packet.frame_id, trace_id, exc)
+
+            if not stop_event.is_set() and run_gen == self._run_generation:
+                for alert_idx, alert in enumerate(all_alerts):
+                    if stop_event.is_set() or run_gen != self._run_generation:
                         break
-                    all_alerts.extend(rule.evaluate(snapshot))
-                    if self._rule_state_hub is not None and not self._stop_event.is_set():
-                        get_state_fn = getattr(rule, "get_state_snapshot", None)
-                        if callable(get_state_fn):
-                            rule_state = get_state_fn()
-                            if isinstance(rule_state, RuleStateSnapshot) and not self._stop_event.is_set():
-                                rule_state.binding_index = binding_idx
-                                self._rule_state_hub.publish(rule_state)
-
-                if self._rule_coordinator is not None and not self._stop_event.is_set():
-                    self._rule_coordinator.publish(snapshot)
-
-                for alert in all_alerts:
-                    voice_dict = (
-                        alert.voice.to_dict(
-                            fallback_text=(
-                                t(alert.voice.text_key, **alert.voice.text_params) if alert.voice.text_key else ""
-                            )
-                        )
-                        if alert.voice is not None
-                        else None
-                    )
-                    entry = None
-                    if alert.level == "ERROR":
-                        entry = self._log.biz_error(
-                            alert.message,
-                            message_key=alert.message_key,
-                            message_params=alert.message_params,
-                            context=alert.detail,
-                            frame_id=packet.frame_id,
-                            trace_id=trace_id,
-                            voice=voice_dict,
-                        )
-                    elif alert.level == "WARNING":
-                        entry = self._log.biz_warning(
-                            alert.message,
-                            message_key=alert.message_key,
-                            message_params=alert.message_params,
-                            context=alert.detail,
-                            frame_id=packet.frame_id,
-                            trace_id=trace_id,
-                            voice=voice_dict,
-                        )
-                    else:
-                        entry = self._log.biz_info(
-                            alert.message,
-                            message_key=alert.message_key,
-                            message_params=alert.message_params,
-                            context=alert.detail,
-                            frame_id=packet.frame_id,
-                            trace_id=trace_id,
-                            voice=voice_dict,
-                        )
-                    if alert.level in ("WARNING", "ERROR"):
-                        summary = (
-                            entry.message
-                            if entry is not None
-                            else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
-                        )
-                        record_fn = getattr(self._log_hub, "record_event", None)
-                        if callable(record_fn):
-                            record_fn(
-                                stream_id=self.stream_id,
-                                event_type=str(alert.detail.get("rule", "stream_alert")),
-                                level=alert.level,
-                                summary=summary,
-                                detail=alert.detail,
-                            )
-                        elif self._db is not None:
-                            self._db.insert_event(
-                                stream_id=self.stream_id,
-                                event_type=str(alert.detail.get("rule", "stream_alert")),
-                                level=alert.level,
-                                summary=summary,
-                                detail=alert.detail,
-                            )
-            except Exception as exc:
-                self._log.breadcrumb("rule_error", frame_id=packet.frame_id, error=type(exc).__name__)
-                self._log.biz_error(
-                    f"Rule evaluation error on {self.name}: {exc}",
-                    code=ErrorCode.SYS_UNEXPECTED,
-                    dev_msg=f"Rule evaluation failed on stream {self.stream_id}",
-                    context={"stream_id": self.stream_id, "frame_id": packet.frame_id},
-                    exc=exc,
-                    frame_id=packet.frame_id,
-                    trace_id=trace_id,
-                )
+                    try:
+                        self._dispatch_alert(alert, packet.frame_id, trace_id)
+                    except Exception as exc:
+                        self._log_phase_b_error(f"alert[{alert_idx}]", packet.frame_id, trace_id, exc)
 
             # 4) 阶段C：渲染检测框与 HUD 状态条并推流（独立隔离，失败时兜底透传原图）
             try:

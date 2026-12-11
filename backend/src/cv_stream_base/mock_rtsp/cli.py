@@ -42,7 +42,7 @@ def main() -> None:
         default="mock",
         help="RTSP path prefix (e.g. mock -> rtsp://host:8554/mock/<stem>)",
     )
-    parser.add_argument("--fps", type=float, default=25.0, help="Target FPS for synthetic or re-encoded streams")
+    parser.add_argument("--fps", type=float, default=None, help="Target FPS for synthetic or re-encoded streams")
     parser.add_argument(
         "--reencode",
         action="store_true",
@@ -84,9 +84,14 @@ def main() -> None:
 
     feeders: list[VideoFileRtspFeeder | SyntheticRtspFeeder] = []
     used_slugs: set[str] = set()
+    if files and args.fps is not None and not args.reencode:
+        print(
+            "[mock-rtsp] Warning: --fps has no effect on local files without --reencode.",
+            file=sys.stderr,
+        )
     for video_file in files:
-        if not video_file.exists():
-            print(f"[mock-rtsp] Warning: file not found: {video_file}", file=sys.stderr)
+        if not video_file.is_file():
+            print(f"[mock-rtsp] Warning: file not found or not a regular file: {video_file}", file=sys.stderr)
             continue
         base_slug = sanitize_stream_path(video_file.stem)
         slug = base_slug
@@ -110,6 +115,7 @@ def main() -> None:
 
     # 2) 无可用本地视频且启用兜底开关时，自动退化为实时合成测试流，保证开箱即跑
     if not feeders and args.synthetic_if_empty:
+        synth_fps = args.fps if args.fps is not None else 25.0
         for idx in range(1, max(1, args.synthetic_count) + 1):
             label = f"synthetic_{idx}"
             url = f"{rtsp_base}/{prefix}/{label}" if prefix else f"{rtsp_base}/{label}"
@@ -117,7 +123,7 @@ def main() -> None:
                 SyntheticRtspFeeder(
                     label,
                     rtsp_url=url,
-                    fps=args.fps,
+                    fps=synth_fps,
                     ffmpeg_bin=args.ffmpeg_bin,
                     drop_every_sec=args.drop_every,
                     drop_duration_sec=args.drop_duration,
@@ -143,11 +149,15 @@ def main() -> None:
 
     try:
         for feeder in feeders:
+            if stop_requested:
+                break
             feeder.start()
-        print(f"[mock-rtsp] Running {len(feeders)} mock RTSP stream(s). Press Ctrl+C to stop.", flush=True)
+        if not stop_requested:
+            print(f"[mock-rtsp] Running {len(feeders)} mock RTSP stream(s). Press Ctrl+C to stop.", flush=True)
         while not stop_requested:
             time.sleep(0.5)
     finally:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
         for feeder in feeders:
             feeder.stop()
         print("[mock-rtsp] Stopped.", flush=True)

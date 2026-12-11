@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import math
-import re
 import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import av
 
@@ -24,18 +24,31 @@ if TYPE_CHECKING:
 
 InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
 
-_MASKED_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)\*\*\*@([^/:?#\s]+)(.*)$")
-_REAL_CRED_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)(.+)@([^/:?#\s]+)(.*)$")
-
 
 def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> str:
-    """前端编辑流配置时若未修改脱敏密码（仍为 ***），自动保留原 RTSP 密码（兼容端口/路径修改与密码含 @）。"""
+    """前端编辑流配置时若未修改脱敏密码（仍为 ***），自动保留原 RTSP 密码（支持 IPv6、空用户名及路径/密码含 @）。"""
     if not existing_url:
         return incoming_url
-    m_in = _MASKED_CRED_RE.match(incoming_url)
-    m_old = _REAL_CRED_RE.match(existing_url)
-    if m_in and m_old and m_in.group(1) == m_old.group(1) and m_in.group(2).lower() == m_old.group(3).lower():
-        return f"{m_in.group(1)}{m_old.group(2)}@{m_in.group(2)}{m_in.group(3)}"
+    try:
+        in_parts = urlsplit(incoming_url)
+        old_parts = urlsplit(existing_url)
+    except ValueError:
+        return incoming_url
+    if (
+        in_parts.password == "***"
+        and old_parts.password is not None
+        and in_parts.scheme == old_parts.scheme
+        and in_parts.username == old_parts.username
+        and in_parts.hostname is not None
+        and old_parts.hostname is not None
+        and in_parts.hostname.lower() == old_parts.hostname.lower()
+        and "@" in in_parts.netloc
+    ):
+        host_part = in_parts.netloc.rsplit("@", 1)[1]
+        userinfo = f"{in_parts.username or ''}:{old_parts.password}"
+        return urlunsplit(
+            (in_parts.scheme, f"{userinfo}@{host_part}", in_parts.path, in_parts.query, in_parts.fragment)
+        )
     return incoming_url
 
 
@@ -75,33 +88,34 @@ class PipelineManager:
         self._pipelines: dict[str, StreamPipeline] = {}
 
     def start_all(self) -> None:
-        # 1) 启用 SQLite 时：空库先用 settings.yaml 播种，再以持久化数据库为准加载全量流列表
-        if self._db is not None:
-            seeded = self._db.seed_streams_if_empty(self._settings.streams)
-            if seeded > 0:
-                self._log.dev_info(t("log.dev.manager_seeded_streams"), count=seeded)
-            items = self._db.list_streams()
-        else:
-            items = list(self._settings.streams)
+        with self._op_lock:
+            # 1) 启用 SQLite 时：空库先用 settings.yaml 播种，再以持久化数据库为准加载全量流列表
+            if self._db is not None:
+                seeded = self._db.seed_streams_if_empty(self._settings.streams)
+                if seeded > 0:
+                    self._log.dev_info(t("log.dev.manager_seeded_streams"), count=seeded)
+                items = self._db.list_streams()
+            else:
+                items = list(self._settings.streams)
 
-        # 2) 登记全部流配置并仅拉起 enabled=True 的管线（单路启动失败不影响其余摄像头）
-        for item in items:
-            with self._lock:
-                self._configs[item.stream_id] = item
-            if not item.enabled:
-                self._log.dev_info(t("log.dev.manager_skip_disabled"), stream_id=item.stream_id)
-                continue
-            try:
-                self.add_and_start(item)
-            except Exception as exc:
-                self._log.biz_error(
-                    message_key="log.biz.pipeline_algo_error",
-                    message_params={"name": item.name},
-                    code=ErrorCode.PIPE_INIT_ERROR,
-                    dev_msg=f"Failed to start stream {item.stream_id} during start_all",
-                    context={"stream_id": item.stream_id},
-                    exc=exc,
-                )
+            # 2) 登记全部流配置并仅拉起 enabled=True 的管线（单路启动失败不影响其余摄像头）
+            for item in items:
+                with self._lock:
+                    self._configs[item.stream_id] = item
+                if not item.enabled:
+                    self._log.dev_info(t("log.dev.manager_skip_disabled"), stream_id=item.stream_id)
+                    continue
+                try:
+                    self.add_and_start(item)
+                except Exception as exc:
+                    self._log.biz_error(
+                        message_key="log.biz.pipeline_algo_error",
+                        message_params={"name": item.name},
+                        code=ErrorCode.PIPE_INIT_ERROR,
+                        dev_msg=f"Failed to start stream {item.stream_id} during start_all",
+                        context={"stream_id": item.stream_id},
+                        exc=exc,
+                    )
 
     def validate_services_update(
         self,
@@ -214,11 +228,31 @@ class PipelineManager:
             validated_rule_params = rule_spec.params_model.model_validate(binding.params).model_dump()
             validated_rules.append(binding.model_copy(update={"params": validated_rule_params}))
 
+        # 3) 校验跨摄像头联动规则的 output_mode 兼容性（核心不变量 #3）
+        if output_mode is not None and self._rule_coordinator is not None:
+            for mrule in self._rule_coordinator.list_rules():
+                if not mrule.get("enabled", True):
+                    continue
+                if item.stream_id not in mrule.get("stream_ids", []):
+                    continue
+                m_spec = self._multi_rule_specs.get(str(mrule.get("rule", "")))
+                if m_spec is not None and output_mode not in m_spec.supported_modes:
+                    raise ValueError(
+                        t(
+                            "api.rule.incompatible_mode",
+                            locale=locale,
+                            rule=t(m_spec.label_key, locale=locale),
+                            mode=output_mode,
+                            supported="/".join(m_spec.supported_modes),
+                        )
+                    )
+
         return item.model_copy(update={"rules": validated_rules})
 
     def _build_and_start_pipeline(self, item: StreamItemConfig) -> StreamPipeline:
         """构造并启动单路管线（调用方应已确保旧管线已停止，且不在 self._lock 内执行阻塞操作）。"""
-        if self._service_registry.get_service(item.inference_service_id) is None:
+        svc = self._service_registry.get_service(item.inference_service_id)
+        if svc is None:
             msg = t("api.service.not_found", service_id=item.inference_service_id)
             self._log.biz_error(
                 message_key="log.biz.pipeline_inference_missing",
@@ -231,6 +265,8 @@ class PipelineManager:
                 },
             )
             raise KeyError(msg)
+        if not svc.enabled:
+            raise ValueError(t("api.service.disabled", service_id=item.inference_service_id))
 
         inference_proxy = self._service_registry.get_proxy(item.inference_service_id)
         rule_instances = []
@@ -253,10 +289,15 @@ class PipelineManager:
             db=self._db,
             heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
         )
+        try:
+            pipeline.start()
+        except Exception:
+            with contextlib.suppress(Exception):
+                pipeline.stop()
+            raise
         with self._lock:
             self._configs[item.stream_id] = item
             self._pipelines[item.stream_id] = pipeline
-        pipeline.start()
         return pipeline
 
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
@@ -377,6 +418,8 @@ class PipelineManager:
                 cfg = self._configs.get(stream_id)
             if cfg is None:
                 return False
+            if not cfg.enabled:
+                raise ValueError(f"Stream {stream_id!r} is disabled")
             self.add_and_start(cfg)
             return True
 
@@ -425,7 +468,13 @@ class PipelineManager:
         replace: bool = False,
     ) -> dict[str, Any]:
         with self._op_lock:
-            # 1) 先校验全部导入项（含密码还原与规则兼容），确保任何校验失败都不会破坏既有数据
+            # 1) 拒绝重复 stream_id 并先校验全部导入项（含密码还原与规则兼容），确保校验失败不破坏既有数据
+            seen_ids: set[str] = set()
+            for item in items:
+                if item.stream_id in seen_ids:
+                    raise ValueError(f"Duplicate stream_id in import: {item.stream_id!r}")
+                seen_ids.add(item.stream_id)
+
             with self._lock:
                 existing_by_id = dict(self._configs)
             validated_items: list[StreamItemConfig] = []
@@ -436,18 +485,18 @@ class PipelineManager:
                     self._validate_stream_processing(item.model_copy(update={"rtsp_url": resolved_url}))
                 )
 
-            # 2) 覆盖导入模式：先删除不在导入清单中的既有摄像头配置与管线
+            # 2) 先逐路执行热更新与持久化，再在覆盖导入模式下清理未包含的旧流（避免中途失败丢失旧数据）
+            applied: list[str] = []
+            for item in validated_items:
+                self.upsert_stream(item)
+                applied.append(item.stream_id)
+
             if replace:
                 incoming_ids = {item.stream_id for item in validated_items}
                 for existing_id in list(existing_by_id.keys()):
                     if existing_id not in incoming_ids:
                         self.delete_stream(existing_id)
 
-            # 3) 逐路执行热更新与持久化
-            applied: list[str] = []
-            for item in validated_items:
-                self.upsert_stream(item)
-                applied.append(item.stream_id)
             return {"imported": len(applied), "stream_ids": applied}
 
     def probe_rtsp(
@@ -478,11 +527,11 @@ class PipelineManager:
         }
         if resolved_url.lower().startswith(("rtsp://", "rtsps://")):
             options["rtsp_transport"] = transport
-            options["stimeout"] = timeout_us
+            options["timeout"] = timeout_us
 
         container = None
         try:
-            # 3) 打开容器定位首个视频轨，并实测解码 1 帧以验证可读性（顺便兜底补全宽高）
+            # 3) 打开容器定位首个视频轨，并实测解码至少 1 帧以验证可读性（顺便兜底补全宽高）
             container = av.open(resolved_url, options=options, timeout=(clamped_timeout, clamped_timeout))
             video_stream = container.streams.video[0] if container.streams.video else None
             if video_stream is None:
@@ -493,11 +542,16 @@ class PipelineManager:
             fps = float(video_stream.average_rate) if video_stream.average_rate else 0.0
             codec = video_stream.codec_context.name if video_stream.codec_context else "unknown"
 
+            decoded_frame = False
             for frame in container.decode(video_stream):
                 if isinstance(frame, av.VideoFrame):
                     width = width or frame.width
                     height = height or frame.height
-                break
+                    decoded_frame = True
+                    break
+
+            if not decoded_frame:
+                return {"ok": False, "error": "No video frames decoded from stream"}
 
             return {
                 "ok": True,

@@ -53,6 +53,13 @@ def resolve_target_size(
     return src_w, src_h
 
 
+def _restore_channels(resized: np.ndarray, src_ndim: int) -> np.ndarray:
+    """OpenCV resize 会压缩单通道 (H, W, 1) 为 2D，按原图维度还原尾维。"""
+    if src_ndim == 3 and resized.ndim == 2:
+        return resized[:, :, np.newaxis]
+    return resized
+
+
 def transform_frame(
     image: np.ndarray,
     *,
@@ -81,12 +88,12 @@ def transform_frame(
         new_w = min(dst_w, max(1, int(round(src_w * scale))))
         new_h = min(dst_h, max(1, int(round(src_h * scale))))
         interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-        return cv2.resize(image, (new_w, new_h), interpolation=interp)
+        return _restore_channels(cv2.resize(image, (new_w, new_h), interpolation=interp), image.ndim)
 
     if mode == AspectMode.STRETCH:
         # 强制拉伸至目标分辨率，忽略原图比例
         interp = cv2.INTER_AREA if (dst_w < src_w or dst_h < src_h) else cv2.INTER_LINEAR
-        return cv2.resize(image, (dst_w, dst_h), interpolation=interp)
+        return _restore_channels(cv2.resize(image, (dst_w, dst_h), interpolation=interp), image.ndim)
 
     if mode == AspectMode.LETTERBOX:
         # 等比缩放后居中贴入固定尺寸画布，四周以 pad_color 补边（兼容 2D 灰度与 3/4 通道图）
@@ -119,7 +126,7 @@ def transform_frame(
         new_w = max(dst_w, int(round(src_w * scale)))
         new_h = max(dst_h, int(round(src_h * scale)))
         interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-        resized = cv2.resize(image, (new_w, new_h), interpolation=interp)
+        resized = _restore_channels(cv2.resize(image, (new_w, new_h), interpolation=interp), image.ndim)
         top = (new_h - dst_h) // 2
         left = (new_w - dst_w) // 2
         return resized[top : top + dst_h, left : left + dst_w].copy()

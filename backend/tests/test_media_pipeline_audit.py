@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,7 +94,7 @@ def test_rtsp_stream_config_validation_and_rtsps_options() -> None:
 
     opts = stream._build_av_options()
     assert opts["rtsp_transport"] == "tcp"
-    assert "stimeout" in opts
+    assert "timeout" in opts
 
 
 def test_rtsp_stream_get_latest_frame_returns_none_when_stopped() -> None:
@@ -196,7 +197,7 @@ def test_video_publisher_validation_and_push_normalization() -> None:
         pub.set_encoder("unknown_enc")
 
     cmd = pub.build_ffmpeg_command()
-    assert "-rw_timeout" in cmd
+    assert "-timeout" in cmd
 
     assert pub.push(np.zeros((0, 0, 3), dtype=np.uint8)) is False
     assert pub.push(np.zeros((10, 10, 2), dtype=np.uint8)) is False
@@ -323,13 +324,15 @@ def test_pipeline_registers_on_start_and_isolates_rule_errors() -> None:
         original_size=(32, 32),
     )
     calls = 0
+    can_stop = threading.Event()
+    thread_ref: list[threading.Thread | None] = [None]
 
     def _fake_get(*_args: object, **_kwargs: object) -> FramePacket | None:
         nonlocal calls
         calls += 1
         if calls == 1:
             return pkt
-        time.sleep(0.06)
+        can_stop.wait(timeout=2.0)
         pipeline._stop_event.set()
         return None
 
@@ -339,9 +342,11 @@ def test_pipeline_registers_on_start_and_isolates_rule_errors() -> None:
         patch.object(pipeline.ingest, "get_latest_frame", side_effect=_fake_get),
     ):
         pipeline.start()
+        thread_ref[0] = pipeline._thread
         assert log_hub._collect_metrics("cam_pipe") != {}
-        if pipeline._thread:
-            pipeline._thread.join(timeout=2.0)
+        can_stop.set()
+        if thread_ref[0] is not None:
+            thread_ref[0].join(timeout=2.0)
         pipeline.stop()
 
     assert pipeline.get_metrics()["algo_errors"] == 0
