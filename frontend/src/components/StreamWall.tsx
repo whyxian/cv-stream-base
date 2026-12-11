@@ -35,6 +35,49 @@ const SECONDARY_1P5_POSITIONS = [
   "col-start-3 row-start-3",
 ] as const;
 
+const WALL_PREFS_STORAGE_KEY = "cv_stream_wall_prefs";
+const VALID_LAYOUTS: readonly WallLayout[] = ["1x1", "2x2", "1+5", "3x3"];
+
+interface PersistedWallPrefs {
+  layout: WallLayout;
+  heroSlot: number;
+  slotBindings: Array<string | null>;
+}
+
+function loadWallPrefs(defaultLayout: WallLayout): PersistedWallPrefs {
+  try {
+    const raw = window.localStorage.getItem(WALL_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedWallPrefs>;
+      const layout =
+        parsed.layout && (VALID_LAYOUTS as readonly string[]).includes(parsed.layout)
+          ? parsed.layout
+          : defaultLayout;
+      const heroSlot =
+        typeof parsed.heroSlot === "number" &&
+        Number.isInteger(parsed.heroSlot) &&
+        parsed.heroSlot >= 0
+          ? parsed.heroSlot
+          : 0;
+      const slotBindings = Array.isArray(parsed.slotBindings)
+        ? parsed.slotBindings.map((item) => (typeof item === "string" ? item : null))
+        : [];
+      return { layout, heroSlot, slotBindings };
+    }
+  } catch {
+    // 忽略 localStorage 不可用场景
+  }
+  return { layout: defaultLayout, heroSlot: 0, slotBindings: [] };
+}
+
+function saveWallPrefs(prefs: PersistedWallPrefs): void {
+  try {
+    window.localStorage.setItem(WALL_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // 忽略持久化异常
+  }
+}
+
 /**
  * 通用多画面视频墙组件（Palantir Gotham 暗色战术风）：
  * 支持 1x1 / 2x2 / 1+5 / 3x3 布局切换、单格自由绑流、
@@ -49,10 +92,17 @@ export function StreamWall({
 }: StreamWallProps) {
   const { t } = useI18n();
   const streams = useStreamStore((s) => s.streams);
-  const [layout, setLayout] = useState<WallLayout>(defaultLayout);
+  const streamsInitialized = useStreamStore((s) => s.initialized);
+  const initialPrefsRef = useRef<PersistedWallPrefs | null>(null);
+  if (initialPrefsRef.current === null) {
+    initialPrefsRef.current = loadWallPrefs(defaultLayout);
+  }
+  const [layout, setLayout] = useState<WallLayout>(initialPrefsRef.current.layout);
   const [maximizedSlot, setMaximizedSlot] = useState<number | null>(null);
-  const [heroSlot, setHeroSlot] = useState<number>(0);
-  const [slotBindings, setSlotBindings] = useState<Array<string | null>>([]);
+  const [heroSlot, setHeroSlot] = useState<number>(initialPrefsRef.current.heroSlot);
+  const [slotBindings, setSlotBindings] = useState<Array<string | null>>(
+    initialPrefsRef.current.slotBindings,
+  );
 
   // FLIP 动画所需：记录每个槽位容器 DOM 及其切换前的坐标尺寸
   const cellRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -60,24 +110,42 @@ export function StreamWall({
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
-  // 1) 后端流列表到达或切到更大宫格时补齐空槽位，同时清理已删除的 stream_id；并修正越界的 heroSlot
+  // 1) 必须等待首轮 /api/streams 返回（streamsInitialized=true）后再初始化或清理失效流，
+  //    防止冷启动 streams=[] 时把槽位全部写死为 null 导致刷新后视频墙空白
   useEffect(() => {
+    if (!streamsInitialized) return;
     const validIds = new Set(streams.map((s) => s.stream_id));
     setSlotBindings((prev) => {
       const targetLen = Math.max(prev.length, slotCount);
+      if (prev.length === 0) {
+        return Array.from({ length: targetLen }, (_, idx) => streams[idx]?.stream_id ?? null);
+      }
+      const cleaned = prev.map((existing) =>
+        existing !== null && !validIds.has(existing) ? null : existing,
+      );
+      if (cleaned.length >= targetLen) {
+        return cleaned;
+      }
+      const alreadyBound = new Set(cleaned.filter((id): id is string => id !== null));
+      const unassigned = streams.map((s) => s.stream_id).filter((id) => !alreadyBound.has(id));
+      let nextUnassignedIdx = 0;
       return Array.from({ length: targetLen }, (_, idx) => {
-        if (idx < prev.length && prev[idx] !== undefined) {
-          const existing = prev[idx];
-          if (existing !== null && !validIds.has(existing)) {
-            return null;
-          }
-          return existing;
+        if (idx < cleaned.length) {
+          return cleaned[idx];
         }
-        return streams[idx]?.stream_id ?? null;
+        const candidate = unassigned[nextUnassignedIdx] ?? null;
+        if (candidate !== null) nextUnassignedIdx += 1;
+        return candidate;
       });
     });
     setHeroSlot((cur) => (cur >= slotCount ? 0 : cur));
-  }, [slotCount, streams]);
+  }, [slotCount, streams, streamsInitialized]);
+
+  // 1.05) 持久化用户的宫格布局、焦点槽位与各格绑流配置，刷新页面后无感恢复
+  useEffect(() => {
+    if (!streamsInitialized) return;
+    saveWallPrefs({ layout, heroSlot, slotBindings });
+  }, [layout, heroSlot, slotBindings, streamsInitialized]);
 
   // 1.1) 同步派生当前布局实际展示的槽位数组，避免依赖 useEffect 异步裁剪导致切到 1x1 时 FLIP 动画丢失
   const visibleSlots = Array.from({ length: slotCount }, (_, idx) => {
