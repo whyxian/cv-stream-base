@@ -80,7 +80,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
             <button
               type="button"
               onClick={() => setSelectedIdx((prev) => (prev + 1) % items.length)}
-              className="plt-mono shrink-0 rounded-[2px] border border-[#aaaaaa]/30 bg-[#1e2124] px-1 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
+              className="plt-mono shrink-0 rounded-xs border border-[#aaaaaa]/30 bg-[#1e2124] px-1 py-0.5 text-[10px] text-[#aaaaaa] hover:border-white hover:text-white"
             >
               {(selectedIdx % items.length) + 1}/{items.length}
             </button>
@@ -115,7 +115,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
                 )}
                 <span
                   className={clsx(
-                    "inline-flex shrink-0 items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] leading-none transition-colors",
+                    "inline-flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-0.5 text-[10px] leading-none transition-colors",
                     isFault
                       ? "border-[#ff4136] bg-[#ff4136]/20 text-[#ff857e]"
                       : isCurrent
@@ -183,7 +183,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
           {elapsedSec.toFixed(0)}s
         </span>
         {snapshot.cycle_count > 0 && (
-          <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] px-1 text-[10px] text-[#767676]">
+          <span className="plt-mono rounded-xs border border-[#aaaaaa]/20 bg-[#1e2124] px-1 text-[10px] text-[#767676]">
             #{snapshot.cycle_count}
           </span>
         )}
@@ -193,7 +193,7 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
               type="button"
               aria-label={t("ui.fsm.expand_graph")}
               onClick={() => onExpand(snapshot)}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[#aaaaaa] hover:bg-white/10 hover:text-white"
+              className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-[#aaaaaa] hover:bg-white/10 hover:text-white"
             >
               <Maximize2 className="h-3 w-3" />
             </button>

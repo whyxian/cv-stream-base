@@ -63,7 +63,7 @@ export function VoiceControlButton() {
           aria-label={tooltipText}
           onClick={() => setOpen((v) => !v)}
           className={clsx(
-            "relative inline-flex h-7 w-7 items-center justify-center rounded-[4px] border transition-colors",
+            "relative inline-flex h-7 w-7 items-center justify-center rounded-sm border transition-colors",
             open
               ? "border-white bg-white/10 text-white"
               : enabled
@@ -82,17 +82,17 @@ export function VoiceControlButton() {
       </Tooltip>
 
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-2 w-72 rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] p-3.5 text-xs shadow-[0_4px_12px_rgba(0,0,0,0.55)]">
+        <div className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] p-3.5 text-xs shadow-[0_4px_12px_rgba(0,0,0,0.55)]">
           <div className="mb-3 flex items-center justify-between border-b border-[#aaaaaa]/20 pb-2">
             <span className="font-semibold text-white">{t("ui.voice.title")}</span>
-            <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+            <span className="plt-mono rounded-xs border border-[#aaaaaa]/30 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
               {PROVIDER_LABELS[activeProviderId] ?? activeProviderId}
             </span>
           </div>
 
           <div className="space-y-3">
             {/* 总开关 */}
-            <label className="flex cursor-pointer items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-2.5 py-2">
+            <label className="flex cursor-pointer items-center justify-between rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-2.5 py-2">
               <span className="text-white">{t("ui.voice.enable_label")}</span>
               <input
                 type="checkbox"
@@ -105,7 +105,7 @@ export function VoiceControlButton() {
             {/* 播报范围 */}
             <div className="space-y-1">
               <div className="text-[11px] text-[#aaaaaa]">{t("ui.voice.scope_label")}</div>
-              <div className="grid grid-cols-2 gap-1 rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
+              <div className="grid grid-cols-2 gap-1 rounded-sm border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
                 <button
                   type="button"
                   onClick={() => setScope("all")}
@@ -169,7 +169,7 @@ export function VoiceControlButton() {
 
             {/* 当前正在播报的字幕条 */}
             {speakingText && (
-              <div className="plt-mono truncate rounded-[2px] border border-[#2b5945] bg-[#2b5945]/20 px-2 py-1 text-[10px] text-[#9ad9bc]">
+              <div className="plt-mono truncate rounded-xs border border-[#2b5945] bg-[#2b5945]/20 px-2 py-1 text-[10px] text-[#9ad9bc]">
                 {speakingText}
               </div>
             )}
@@ -179,7 +179,7 @@ export function VoiceControlButton() {
               <button
                 type="button"
                 onClick={testSpeak}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6]"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6]"
               >
                 <Play className="h-3 w-3" />
                 {t("ui.voice.test_btn")}
@@ -187,7 +187,7 @@ export function VoiceControlButton() {
               <button
                 type="button"
                 onClick={stopAll}
-                className="inline-flex items-center justify-center gap-1 rounded-[4px] border border-[#aaaaaa]/35 px-2.5 py-1.5 text-xs text-[#aaaaaa] transition-colors hover:border-white hover:text-white"
+                className="inline-flex items-center justify-center gap-1 rounded-sm border border-[#aaaaaa]/35 px-2.5 py-1.5 text-xs text-[#aaaaaa] transition-colors hover:border-white hover:text-white"
               >
                 <Square className="h-3 w-3" />
                 {t("ui.voice.stop_btn")}

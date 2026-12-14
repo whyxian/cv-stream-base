@@ -60,7 +60,7 @@ function NumericFieldInput({ id, prop, current, onCommit }: NumericFieldInputPro
           setDraft(fallback);
         }
       }}
-      className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
+      className="plt-mono w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
     />
   );
 }
@@ -134,7 +134,7 @@ function JsonFieldTextarea({
             onErrorChangeRef.current?.(true);
           }
         }}
-        className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
+        className="plt-mono w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] p-2.5 text-xs text-white outline-none focus:border-white"
       />
       {hasError && <p className="text-[11px] text-[#ff4136]">{errorLabel}</p>}
     </div>
@@ -206,7 +206,7 @@ export function DynamicParamsForm({
         const isRequired = requiredSet.has(key);
         const fieldId = `${baseId}-${key}`;
         const requiredMark = isRequired ? (
-          <span className="ml-1 text-[var(--plt-error)]" aria-hidden="true">
+          <span className="ml-1 text-(--plt-error)" aria-hidden="true">
             *
           </span>
         ) : null;
@@ -216,7 +216,7 @@ export function DynamicParamsForm({
           return (
             <label
               key={key}
-              className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2"
+              className="flex items-center justify-between rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2"
             >
               <div>
                 <div className="text-xs font-medium text-white">
@@ -252,7 +252,7 @@ export function DynamicParamsForm({
                   const matched = prop.enum?.find((opt) => String(opt) === e.target.value);
                   updateField(key, matched !== undefined ? matched : e.target.value);
                 }}
-                className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
+                className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
               >
                 {prop.enum.map((opt) => (
                   <option key={String(opt)} value={String(opt)}>
@@ -318,7 +318,7 @@ export function DynamicParamsForm({
               type="text"
               value={String(current ?? "")}
               onChange={(e) => updateField(key, e.target.value)}
-              className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
+              className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white"
             />
             {prop.description && <p className="text-[11px] text-[#767676]">{prop.description}</p>}
           </div>

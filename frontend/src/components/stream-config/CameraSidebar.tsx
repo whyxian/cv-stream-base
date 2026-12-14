@@ -28,11 +28,11 @@ export function CameraSidebar({
   const { t } = useI18n();
 
   return (
-    <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-[var(--plt-hairline)] bg-[var(--plt-floor)] p-3 xl:w-auto">
+    <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-(--plt-hairline) bg-(--plt-floor) p-3 xl:w-auto">
       <button
         type="button"
         onClick={onAddNew}
-        className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[var(--plt-hairline-strong)] bg-transparent px-3 py-2 text-xs font-semibold text-[var(--plt-ink-on-dark)] transition-colors hover:border-white hover:bg-white/5"
+        className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-dashed border-(--plt-hairline-strong) bg-transparent px-3 py-2 text-xs font-semibold text-(--plt-ink-on-dark) transition-colors hover:border-white hover:bg-white/5"
       >
         <Plus className="h-3.5 w-3.5" />
         {t("ui.modal.add_camera")}
@@ -51,48 +51,48 @@ export function CameraSidebar({
               type="button"
               onClick={() => onSelect(item.stream_id)}
               className={clsx(
-                "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                "w-full rounded-xs border px-3 py-2 text-left transition-colors",
                 active
-                  ? "border-white bg-[var(--plt-surface)]"
+                  ? "border-white bg-(--plt-surface)"
                   : isDirty
-                    ? "border-[var(--plt-warning)]/60 bg-[var(--plt-surface)]/60 hover:border-[var(--plt-warning)]"
-                    : "border-[var(--plt-hairline)] bg-[var(--plt-surface)]/40 hover:border-[var(--plt-hairline-strong)]",
+                    ? "border-(--plt-warning)/60 bg-(--plt-surface)/60 hover:border-(--plt-warning)"
+                    : "border-(--plt-hairline) bg-(--plt-surface)/40 hover:border-(--plt-hairline-strong)",
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-medium text-[var(--plt-ink-on-dark)]">
+                <span className="truncate text-xs font-medium text-(--plt-ink-on-dark)">
                   {displayName}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {isDirty && (
-                    <span className="plt-mono rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/15 px-1 text-[9px] font-semibold text-[var(--plt-warning)]">
+                    <span className="plt-mono rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/15 px-1 text-[9px] font-semibold text-(--plt-warning)">
                       {t("ui.modal.unsaved_badge")}
                     </span>
                   )}
                   {item.state === "RUNNING" ? (
-                    <span className="h-2 w-2 rounded-full bg-[var(--plt-accent-bright)]" />
+                    <span className="h-2 w-2 rounded-full bg-(--plt-accent-bright)" />
                   ) : item.enabled === false || item.state === "STOPPED" ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-[var(--plt-graphite)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--plt-graphite)]" />
+                    <span className="inline-flex items-center gap-1 text-[10px] text-(--plt-graphite)">
+                      <span className="h-2 w-2 rounded-full bg-(--plt-graphite)" />
                       {t("ui.modal.status_stopped")}
                     </span>
                   ) : item.state === "ERROR" ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-[var(--plt-error)]">
-                      <span className="h-2 w-2 rounded-full bg-[var(--plt-error)]" />
+                    <span className="inline-flex items-center gap-1 text-[10px] text-(--plt-error)">
+                      <span className="h-2 w-2 rounded-full bg-(--plt-error)" />
                       {t("ui.modal.status_error")}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--plt-warning)]">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-(--plt-warning)">
                       <span className="relative flex h-2 w-2">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--plt-warning)] opacity-75" />
-                        <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--plt-warning)]" />
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-(--plt-warning) opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-(--plt-warning)" />
                       </span>
                       {t("ui.modal.status_syncing")}
                     </span>
                   )}
                 </div>
               </div>
-              <div className="plt-mono mt-0.5 truncate text-[10px] text-[var(--plt-graphite)]">
+              <div className="plt-mono mt-0.5 truncate text-[10px] text-(--plt-graphite)">
                 {item.stream_id} / {displayService}
               </div>
             </button>
@@ -109,21 +109,21 @@ export function CameraSidebar({
               type="button"
               onClick={() => onSelect(tempKey)}
               className={clsx(
-                "w-full rounded-[2px] border border-dashed px-3 py-2 text-left transition-colors",
+                "w-full rounded-xs border border-dashed px-3 py-2 text-left transition-colors",
                 active
-                  ? "border-white bg-[var(--plt-surface)]"
-                  : "border-[var(--plt-accent-bright)]/70 bg-[var(--plt-accent)]/15 hover:border-[var(--plt-accent-bright)]",
+                  ? "border-white bg-(--plt-surface)"
+                  : "border-(--plt-accent-bright)/70 bg-(--plt-accent)/15 hover:border-(--plt-accent-bright)",
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-medium text-[var(--plt-ink-on-dark)]">
+                <span className="truncate text-xs font-medium text-(--plt-ink-on-dark)">
                   {item.name || item.stream_id}
                 </span>
-                <span className="plt-mono shrink-0 rounded-[2px] border border-[var(--plt-accent-bright)]/60 bg-[var(--plt-accent)]/30 px-1 text-[9px] font-semibold text-[#9ad9bc]">
+                <span className="plt-mono shrink-0 rounded-xs border border-(--plt-accent-bright)/60 bg-(--plt-accent)/30 px-1 text-[9px] font-semibold text-[#9ad9bc]">
                   {t("ui.modal.new_badge")}
                 </span>
               </div>
-              <div className="plt-mono mt-0.5 truncate text-[10px] text-[var(--plt-graphite)]">
+              <div className="plt-mono mt-0.5 truncate text-[10px] text-(--plt-graphite)">
                 {item.stream_id} / {item.inference_service_id}
               </div>
             </button>

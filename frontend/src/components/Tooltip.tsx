@@ -155,7 +155,7 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
             role="tooltip"
             style={style}
             className={clsx(
-              "pointer-events-none whitespace-nowrap rounded-[2px] border border-[#aaaaaa]/45 bg-[#141619] px-2 py-1 text-[11px] font-medium text-white shadow-[0_4px_12px_rgba(0,0,0,0.6)]",
+              "pointer-events-none whitespace-nowrap rounded-xs border border-[#aaaaaa]/45 bg-[#141619] px-2 py-1 text-[11px] font-medium text-white shadow-[0_4px_12px_rgba(0,0,0,0.6)]",
             )}
           >
             {label}

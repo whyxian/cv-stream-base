@@ -99,14 +99,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-md rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] shadow-2xl"
+        className="w-full max-w-md rounded-sm border border-(--plt-hairline) bg-(--plt-surface) shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[var(--plt-hairline)] px-4 py-3">
+        <div className="flex items-center justify-between border-b border-(--plt-hairline) px-4 py-3">
           <div className="flex items-center gap-2">
-            {isDanger && <AlertTriangle className="h-4 w-4 text-[var(--plt-error)]" />}
+            {isDanger && <AlertTriangle className="h-4 w-4 text-(--plt-error)" />}
             <h2
               id={titleId}
-              className="text-sm font-semibold tracking-tight text-[var(--plt-ink-on-dark)]"
+              className="text-sm font-semibold tracking-tight text-(--plt-ink-on-dark)"
             >
               {title}
             </h2>
@@ -115,24 +115,24 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             type="button"
             onClick={onCancel}
             aria-label={t("ui.common.close")}
-            className="rounded-[3px] p-1 text-[var(--plt-silver)] transition hover:bg-[var(--plt-surface-elevated)] hover:text-[var(--plt-ink-on-dark)]"
+            className="rounded-[3px] p-1 text-(--plt-silver) transition hover:bg-(--plt-surface-elevated) hover:text-(--plt-ink-on-dark)"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="px-4 py-4">
-          <p id={descId} className="text-xs leading-relaxed text-[var(--plt-silver)]">
+          <p id={descId} className="text-xs leading-relaxed text-(--plt-silver)">
             {message}
           </p>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-(--plt-hairline) bg-(--plt-floor) px-4 py-3">
           <button
             ref={cancelBtnRef}
             type="button"
             onClick={onCancel}
-            className="rounded-[3px] border border-[var(--plt-hairline)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--plt-silver)] transition hover:border-[var(--plt-hairline-strong)] hover:text-[var(--plt-ink-on-dark)]"
+            className="rounded-[3px] border border-(--plt-hairline) bg-transparent px-3 py-1.5 text-xs font-medium text-(--plt-silver) transition hover:border-(--plt-hairline-strong) hover:text-(--plt-ink-on-dark)"
           >
             {cancelLabel ?? t("ui.common.cancel")}
           </button>
@@ -141,8 +141,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             onClick={onConfirm}
             className={`rounded-[3px] px-3 py-1.5 text-xs font-semibold transition ${
               isDanger
-                ? "bg-[var(--plt-error)] text-[var(--plt-ink-on-dark)] hover:opacity-90"
-                : "bg-[var(--plt-accent)] text-[var(--plt-ink-on-dark)] hover:bg-[var(--plt-accent-bright)]"
+                ? "bg-(--plt-error) text-(--plt-ink-on-dark) hover:opacity-90"
+                : "bg-(--plt-accent) text-(--plt-ink-on-dark) hover:bg-(--plt-accent-bright)"
             }`}
           >
             {confirmLabel ?? t("ui.common.confirm")}

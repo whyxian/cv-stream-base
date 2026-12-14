@@ -36,7 +36,7 @@ export function BasicTab({
     <>
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1">
-          <label htmlFor="basic-stream-id" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-stream-id" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.stream_id_label")}
           </label>
           <input
@@ -45,11 +45,11 @@ export function BasicTab({
             disabled={!isCreating}
             onChange={(e) => onChange({ ...draft, stream_id: e.target.value.trim() })}
             placeholder={t("ui.modal.stream_id_placeholder")}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white disabled:opacity-50"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white disabled:opacity-50"
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="basic-camera-name" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-camera-name" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.camera_name_label")}
           </label>
           <input
@@ -57,13 +57,13 @@ export function BasicTab({
             value={draft.name}
             onChange={(e) => onChange({ ...draft, name: e.target.value })}
             placeholder={t("ui.modal.camera_name_placeholder")}
-            className="w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="basic-rtsp-url" className="block font-medium text-[var(--plt-silver)]">
+        <label htmlFor="basic-rtsp-url" className="block font-medium text-(--plt-silver)">
           {t("ui.modal.rtsp_url_label")}
         </label>
         <div className="flex gap-2">
@@ -72,13 +72,13 @@ export function BasicTab({
             value={draft.rtsp_url}
             onChange={(e) => onChange({ ...draft, rtsp_url: e.target.value })}
             placeholder="rtsp://admin:password@192.168.1.10:554/stream1"
-            className="plt-mono flex-1 rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono flex-1 rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
           <button
             type="button"
             disabled={probing || !draft.rtsp_url}
             onClick={onProbe}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-[var(--plt-hairline-strong)] bg-transparent px-3 py-1.5 font-medium text-[var(--plt-ink-on-dark)] hover:border-white hover:bg-white/10 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-3 py-1.5 font-medium text-(--plt-ink-on-dark) hover:border-white hover:bg-white/10 disabled:opacity-50"
           >
             {probing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -91,15 +91,15 @@ export function BasicTab({
         {probeResult && (
           <div
             className={clsx(
-              "plt-mono mt-1.5 flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1.5 text-[11px]",
+              "plt-mono mt-1.5 flex items-center gap-1.5 rounded-xs border px-2.5 py-1.5 text-[11px]",
               probeResult.ok
-                ? "border-[var(--plt-accent)] bg-[var(--plt-accent)]/25 text-[#9ad9bc]"
-                : "border-[var(--plt-error)]/50 bg-[var(--plt-error)]/15 text-[#ff857e]",
+                ? "border-(--plt-accent) bg-(--plt-accent)/25 text-[#9ad9bc]"
+                : "border-(--plt-error)/50 bg-(--plt-error)/15 text-[#ff857e]",
             )}
           >
             {probeResult.ok ? (
               <>
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--plt-accent-bright)]" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-(--plt-accent-bright)" />
                 {t("ui.modal.probe_ok", {
                   width: probeResult.width ?? 0,
                   height: probeResult.height ?? 0,
@@ -109,7 +109,7 @@ export function BasicTab({
               </>
             ) : (
               <>
-                <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--plt-error)]" />
+                <XCircle className="h-3.5 w-3.5 shrink-0 text-(--plt-error)" />
                 {t("ui.modal.probe_fail", { error: probeResult.error ?? "" })}
               </>
             )}
@@ -119,7 +119,7 @@ export function BasicTab({
 
       <div className="grid grid-cols-3 gap-4">
         <div className="space-y-1">
-          <label htmlFor="basic-target-fps" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-target-fps" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.target_fps_label")}
           </label>
           <ClearableNumberInput
@@ -129,11 +129,11 @@ export function BasicTab({
             value={draft.target_fps}
             fallbackValue={12}
             onChangeValue={(next) => onChange({ ...draft, target_fps: next })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="basic-transport" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="basic-transport" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.transport_label")}
           </label>
           <select
@@ -145,17 +145,14 @@ export function BasicTab({
                 transport: e.target.value as "tcp" | "udp",
               })
             }
-            className="w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           >
             <option value="tcp">{t("ui.modal.transport_tcp")}</option>
             <option value="udp">UDP</option>
           </select>
         </div>
         <div className="space-y-1">
-          <label
-            htmlFor="basic-read-timeout"
-            className="block font-medium text-[var(--plt-silver)]"
-          >
+          <label htmlFor="basic-read-timeout" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.read_timeout_label")}
           </label>
           <ClearableNumberInput
@@ -166,14 +163,14 @@ export function BasicTab({
             value={draft.read_timeout_sec}
             fallbackValue={5}
             onChangeValue={(next) => onChange({ ...draft, read_timeout_sec: next })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
       </div>
 
-      <div className="space-y-2 rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] p-3">
+      <div className="space-y-2 rounded-xs border border-(--plt-hairline) bg-(--plt-floor) p-3">
         <div className="flex items-center justify-between">
-          <span className="font-medium text-[var(--plt-ink-on-dark)]">
+          <span className="font-medium text-(--plt-ink-on-dark)">
             {t("ui.modal.resolution_title")}
           </span>
           <div className="flex gap-1">
@@ -182,7 +179,7 @@ export function BasicTab({
                 key={p.label}
                 type="button"
                 onClick={() => onChange({ ...draft, width: p.w, height: p.h })}
-                className="plt-mono rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-2 py-0.5 text-[10px] text-[var(--plt-silver)] hover:border-white hover:text-white"
+                className="plt-mono rounded-xs border border-(--plt-hairline) bg-(--plt-surface) px-2 py-0.5 text-[10px] text-(--plt-silver) hover:border-white hover:text-white"
               >
                 {p.label}
               </button>
@@ -201,7 +198,7 @@ export function BasicTab({
               })
             }
             placeholder={t("ui.modal.width_placeholder")}
-            className="plt-mono rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-2.5 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono rounded-sm border border-(--plt-hairline) bg-(--plt-surface) px-2.5 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
           <input
             type="number"
@@ -214,7 +211,7 @@ export function BasicTab({
               })
             }
             placeholder={t("ui.modal.height_placeholder")}
-            className="plt-mono rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-2.5 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono rounded-sm border border-(--plt-hairline) bg-(--plt-surface) px-2.5 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
           <select
             aria-label={t("ui.modal.resolution_title")}
@@ -225,7 +222,7 @@ export function BasicTab({
                 aspect_mode: e.target.value as StreamItemConfig["aspect_mode"],
               })
             }
-            className="rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-2.5 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="rounded-sm border border-(--plt-hairline) bg-(--plt-surface) px-2.5 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           >
             <option value="letterbox">{t("ui.modal.aspect_letterbox")}</option>
             <option value="keep">{t("ui.modal.aspect_keep")}</option>
@@ -235,12 +232,12 @@ export function BasicTab({
         </div>
       </div>
 
-      <label className="flex items-center justify-between rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2.5">
+      <label className="flex items-center justify-between rounded-xs border border-(--plt-hairline) bg-(--plt-floor) px-3 py-2.5">
         <div>
-          <div className="font-medium text-[var(--plt-ink-on-dark)]">
+          <div className="font-medium text-(--plt-ink-on-dark)">
             {t("ui.modal.enable_stream_title")}
           </div>
-          <div className="text-[11px] text-[var(--plt-graphite)]">
+          <div className="text-[11px] text-(--plt-graphite)">
             {t("ui.modal.enable_stream_desc")}
           </div>
         </div>
@@ -248,7 +245,7 @@ export function BasicTab({
           type="checkbox"
           checked={draft.enabled}
           onChange={(e) => onChange({ ...draft, enabled: e.target.checked })}
-          className="h-4 w-4 accent-[var(--plt-accent)]"
+          className="h-4 w-4 accent-(--plt-accent)"
         />
       </label>
     </>

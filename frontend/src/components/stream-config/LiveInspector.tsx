@@ -80,27 +80,27 @@ export function LiveInspector({
   }
 
   return (
-    <aside className="hidden min-h-0 flex-col border-l border-[var(--plt-hairline)] bg-[var(--plt-floor)] xl:flex">
-      <div className="border-b border-[var(--plt-hairline)] px-4 py-3">
-        <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-[var(--plt-accent-bright)] uppercase">
+    <aside className="hidden min-h-0 flex-col border-l border-(--plt-hairline) bg-(--plt-floor) xl:flex">
+      <div className="border-b border-(--plt-hairline) px-4 py-3">
+        <div className="plt-mono flex items-center gap-2 text-[10px] tracking-[0.08em] text-(--plt-accent-bright) uppercase">
           <Radio className="h-3 w-3" />
           {t("ui.inspector.header")}
         </div>
-        <div className="mt-0.5 text-xs font-semibold text-[var(--plt-ink-on-dark)]">
+        <div className="mt-0.5 text-xs font-semibold text-(--plt-ink-on-dark)">
           {t("ui.inspector.camera_preview")}
         </div>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
         {isDirty && !isCreating && (
-          <div className="flex items-start gap-2 rounded-[2px] border border-[#d4a017]/50 bg-[#d4a017]/12 px-2.5 py-2 text-[11px] leading-snug text-[#d4a017]">
+          <div className="flex items-start gap-2 rounded-xs border border-[#d4a017]/50 bg-[#d4a017]/12 px-2.5 py-2 text-[11px] leading-snug text-[#d4a017]">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{t("ui.inspector.draft_pending_banner")}</span>
           </div>
         )}
 
         {isCreating ? (
-          <div className="flex aspect-video w-full items-center justify-center rounded-[2px] border border-dashed border-[var(--plt-hairline)] bg-[var(--plt-surface)]/60 p-4 text-center text-[11px] leading-relaxed text-[var(--plt-graphite)]">
+          <div className="flex aspect-video w-full items-center justify-center rounded-xs border border-dashed border-(--plt-hairline) bg-(--plt-surface)/60 p-4 text-center text-[11px] leading-relaxed text-(--plt-graphite)">
             {t("ui.inspector.preview_unsaved")}
           </div>
         ) : (
@@ -108,40 +108,38 @@ export function LiveInspector({
         )}
 
         {/* 管线实时指标卡（LIVE 与 DRAFT 差异显式区分） */}
-        <div className="space-y-2 rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] p-3">
-          <div className="plt-mono text-[10px] tracking-[0.06em] text-[var(--plt-graphite)] uppercase">
+        <div className="space-y-2 rounded-xs border border-(--plt-hairline) bg-(--plt-surface) p-3">
+          <div className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
             {t("ui.inspector.pipeline_metrics")}
           </div>
           <div className="space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between">
-              <span className="text-[var(--plt-graphite)]">{t("ui.inspector.metric_state")}</span>
+              <span className="text-(--plt-graphite)">{t("ui.inspector.metric_state")}</span>
               <span
                 className={clsx(
                   "plt-mono font-medium",
                   currentLiveSummary?.state === "RUNNING"
-                    ? "text-[var(--plt-accent-bright)]"
-                    : "text-[var(--plt-warning)]",
+                    ? "text-(--plt-accent-bright)"
+                    : "text-(--plt-warning)",
                 )}
               >
                 {currentLiveSummary?.state ?? (isCreating ? "DRAFT" : "STOPPED")}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-[var(--plt-graphite)]">{t("ui.inspector.metric_fps")}</span>
-              <span className="plt-mono text-[var(--plt-ink-on-dark)]">
+              <span className="text-(--plt-graphite)">{t("ui.inspector.metric_fps")}</span>
+              <span className="plt-mono text-(--plt-ink-on-dark)">
                 {currentLiveSummary
                   ? `${currentLiveSummary.out_fps.toFixed(1)} FPS · ${currentLiveSummary.avg_algo_ms.toFixed(0)}ms`
                   : "--"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--plt-graphite)]">
-                {t("ui.inspector.metric_resolution")}
-              </span>
-              <span className="plt-mono text-[var(--plt-ink-on-dark)]">
+              <span className="text-(--plt-graphite)">{t("ui.inspector.metric_resolution")}</span>
+              <span className="plt-mono text-(--plt-ink-on-dark)">
                 {resolutionChanged ? (
                   <>
-                    <span className="text-[var(--plt-graphite)]">{savedResolution}</span>
+                    <span className="text-(--plt-graphite)">{savedResolution}</span>
                     <span className="mx-1 text-[#d4a017]">→</span>
                     <span className="text-[#d4a017]">{draftResolution}</span>
                   </>
@@ -151,11 +149,11 @@ export function LiveInspector({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--plt-graphite)]">{t("ui.inspector.metric_rules")}</span>
-              <span className="plt-mono text-[var(--plt-ink-on-dark)]">
+              <span className="text-(--plt-graphite)">{t("ui.inspector.metric_rules")}</span>
+              <span className="plt-mono text-(--plt-ink-on-dark)">
                 {rulesCountChanged ? (
                   <>
-                    <span className="text-[var(--plt-graphite)]">{savedEnabledRulesCount}</span>
+                    <span className="text-(--plt-graphite)">{savedEnabledRulesCount}</span>
                     <span className="mx-1 text-[#d4a017]">→</span>
                     <span className="text-[#d4a017]">{enabledRulesCount}</span>
                   </>
@@ -169,13 +167,13 @@ export function LiveInspector({
 
         {/* 草稿中新勾选的状态机规则：静态拓扑结构预览（待保存生效） */}
         {pendingFsmPreviews.length > 0 && (
-          <div className="space-y-2.5 rounded-[2px] border border-[#d4a017]/40 bg-[var(--plt-surface)] p-3">
+          <div className="space-y-2.5 rounded-xs border border-[#d4a017]/40 bg-(--plt-surface) p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="plt-mono inline-flex items-center gap-1.5 text-[10px] tracking-[0.06em] text-[#d4a017] uppercase">
                 <Workflow className="h-3 w-3" />
                 {t("ui.inspector.fsm_draft_preview")}
               </span>
-              <span className="rounded-[2px] border border-[#d4a017]/40 bg-[#d4a017]/15 px-1.5 py-0.5 text-[9px] text-[#d4a017]">
+              <span className="rounded-xs border border-[#d4a017]/40 bg-[#d4a017]/15 px-1.5 py-0.5 text-[9px] text-[#d4a017]">
                 {t("ui.inspector.fsm_pending_badge")}
               </span>
             </div>
@@ -199,10 +197,10 @@ export function LiveInspector({
               };
               return (
                 <div key={ruleMeta.name} className="space-y-1.5">
-                  <div className="text-[11px] font-medium text-[var(--plt-ink-on-dark)]">
+                  <div className="text-[11px] font-medium text-(--plt-ink-on-dark)">
                     {ruleMeta.label}
                   </div>
-                  <div className="rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] p-2">
+                  <div className="rounded-xs border border-(--plt-hairline) bg-(--plt-floor) p-2">
                     <RuleStateSvgGraph spec={spec} snapshot={previewSnap} />
                   </div>
                 </div>
@@ -214,12 +212,12 @@ export function LiveInspector({
         {/* 绑定推理服务卡片（支持一键跳转到 /01 推理服务池） */}
         <div
           className={clsx(
-            "space-y-2 rounded-[2px] border bg-[var(--plt-surface)] p-3",
-            serviceChanged ? "border-[#d4a017]/50" : "border-[var(--plt-hairline)]",
+            "space-y-2 rounded-xs border bg-(--plt-surface) p-3",
+            serviceChanged ? "border-[#d4a017]/50" : "border-(--plt-hairline)",
           )}
         >
           <div className="flex items-center justify-between">
-            <span className="plt-mono text-[10px] tracking-[0.06em] text-[var(--plt-graphite)] uppercase">
+            <span className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
               {t("ui.inspector.metric_service")}
             </span>
             {onJumpToService && draft.inference_service_id && (
@@ -233,10 +231,10 @@ export function LiveInspector({
               </button>
             )}
           </div>
-          <div className="text-xs font-medium text-[var(--plt-ink-on-dark)]">
+          <div className="text-xs font-medium text-(--plt-ink-on-dark)">
             {currentService?.name ?? draft.inference_service_id}
           </div>
-          <div className="plt-mono flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--plt-graphite)]">
+          <div className="plt-mono flex flex-wrap items-center gap-1.5 text-[10px] text-(--plt-graphite)">
             {serviceChanged ? (
               <>
                 <span>{savedServiceId}</span>
@@ -247,7 +245,7 @@ export function LiveInspector({
               <span>{draft.inference_service_id}</span>
             )}
             {currentService?.output_mode && (
-              <span className="rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-1 text-[9px] text-[var(--plt-silver)] uppercase">
+              <span className="rounded-xs border border-(--plt-hairline) bg-(--plt-floor) px-1 text-[9px] text-(--plt-silver) uppercase">
                 {currentService.output_mode}
               </span>
             )}

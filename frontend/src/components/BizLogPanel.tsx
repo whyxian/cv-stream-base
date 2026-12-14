@@ -272,7 +272,7 @@ export function BizLogPanel({
   return (
     <div
       className={clsx(
-        "relative flex min-h-0 flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]",
+        "relative flex min-h-0 flex-col overflow-hidden rounded-xs border border-[#aaaaaa]/25 bg-[#1e2124]",
         className,
       )}
     >
@@ -458,7 +458,7 @@ export function BizLogPanel({
                         <button
                           type="button"
                           onClick={() => handleCopyError(entry)}
-                          className="plt-mono inline-flex items-center gap-1 rounded-[2px] border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
+                          className="plt-mono inline-flex items-center gap-1 rounded-xs border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
                         >
                           {entry.error_code}
                           {copiedId === entry.id ? (
@@ -502,7 +502,7 @@ export function BizLogPanel({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
         >
-          <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+          <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
             <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-4 py-3">
               <div className="flex items-center gap-2">
                 <span className="plt-mono text-[11px] text-[#767676]">/0.2.1</span>
@@ -544,7 +544,7 @@ export function BizLogPanel({
               </select>
 
               {downloadError && (
-                <span className="text-[11px] text-[var(--plt-error)]">{downloadError}</span>
+                <span className="text-[11px] text-(--plt-error)">{downloadError}</span>
               )}
 
               {selectedDate && (
@@ -552,7 +552,7 @@ export function BizLogPanel({
                   type="button"
                   disabled={downloadingLog}
                   onClick={() => void handleDownloadHistoryLog()}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {t("ui.logs.download_daily_log")}

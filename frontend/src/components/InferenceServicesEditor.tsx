@@ -181,7 +181,7 @@ export function InferenceServicesEditor({
         <button
           type="button"
           onClick={handleAdd}
-          className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
+          className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5"
         >
           <Plus className="h-3.5 w-3.5" />
           {t("ui.modal.service_add")}
@@ -201,7 +201,7 @@ export function InferenceServicesEditor({
                 type="button"
                 onClick={() => setSelectedIdx(idx)}
                 className={clsx(
-                  "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                  "w-full rounded-xs border px-3 py-2 text-left transition-colors",
                   active
                     ? "border-white bg-[#1e2124]"
                     : "border-[#aaaaaa]/20 bg-[#1e2124]/40 hover:border-[#aaaaaa]/50",
@@ -213,7 +213,7 @@ export function InferenceServicesEditor({
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {mode && (
-                      <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
+                      <span className="plt-mono rounded-xs border border-[#aaaaaa]/30 bg-[#141619] px-1 text-[9px] text-[#aaaaaa] uppercase">
                         {mode}
                       </span>
                     )}
@@ -231,7 +231,7 @@ export function InferenceServicesEditor({
                   </span>
                   <span
                     className={clsx(
-                      "plt-mono shrink-0 rounded-[2px] px-1 text-[9px]",
+                      "plt-mono shrink-0 rounded-xs px-1 text-[9px]",
                       boundCount > 0
                         ? "border border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
                         : "border border-[#aaaaaa]/20 bg-[#141619] text-[#767676]",
@@ -271,7 +271,7 @@ export function InferenceServicesEditor({
                     onChange={(e) =>
                       updateCurrent({ ...currentService, service_id: e.target.value.trim() })
                     }
-                    className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                    className="plt-mono w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                   />
                 </div>
                 <div className="space-y-1">
@@ -282,7 +282,7 @@ export function InferenceServicesEditor({
                     id="svc-name-input"
                     value={currentService.name}
                     onChange={(e) => updateCurrent({ ...currentService, name: e.target.value })}
-                    className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                    className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                   />
                 </div>
               </div>
@@ -304,7 +304,7 @@ export function InferenceServicesEditor({
                       params: {},
                     });
                   }}
-                  className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
+                  className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
                 >
                   {driverMetas.map((dm) => (
                     <option key={dm.name} value={dm.name}>
@@ -317,7 +317,7 @@ export function InferenceServicesEditor({
                 )}
               </div>
 
-              <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+              <div className="rounded-xs border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
                 <div className="mb-3 text-xs font-semibold text-white">
                   {t("ui.modal.service_params_title")}
                 </div>
@@ -331,7 +331,7 @@ export function InferenceServicesEditor({
                 />
               </div>
 
-              <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+              <label className="flex items-center justify-between rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                 <div>
                   <div className="font-medium text-white">{t("ui.modal.service_enable_title")}</div>
                   <div className="text-[11px] text-[#767676]">
@@ -371,7 +371,7 @@ export function InferenceServicesEditor({
                   type="button"
                   disabled={saving}
                   onClick={handleRemove}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("ui.modal.delete")}
@@ -382,7 +382,7 @@ export function InferenceServicesEditor({
                 disabled={saving || hasJsonError || hasInvalidService}
                 onClick={() => void handleSave()}
                 className={clsx(
-                  "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
+                  "inline-flex items-center gap-1.5 rounded-sm px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
                   dirty
                     ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
                     : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
@@ -421,7 +421,7 @@ export function InferenceServicesEditor({
                   {t("ui.inspector.bound_cameras", { count: boundStreams.length })}
                 </div>
                 {boundStreams.length === 0 ? (
-                  <div className="rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124]/60 p-3 text-[11px] leading-relaxed text-[#767676]">
+                  <div className="rounded-xs border border-[#aaaaaa]/20 bg-[#1e2124]/60 p-3 text-[11px] leading-relaxed text-[#767676]">
                     {t("ui.inspector.no_bound_cameras")}
                   </div>
                 ) : (
@@ -431,7 +431,7 @@ export function InferenceServicesEditor({
                         key={st.stream_id}
                         type="button"
                         onClick={() => onJumpToCamera?.(st.stream_id)}
-                        className="group flex w-full items-center justify-between gap-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
+                        className="group flex w-full items-center justify-between gap-2 rounded-xs border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -469,7 +469,7 @@ export function InferenceServicesEditor({
                       <div
                         key={rm.name}
                         className={clsx(
-                          "flex items-center justify-between gap-2 rounded-[2px] border px-2.5 py-1.5",
+                          "flex items-center justify-between gap-2 rounded-xs border px-2.5 py-1.5",
                           ok
                             ? "border-[#2b5945]/70 bg-[#2b5945]/15 text-white"
                             : "border-[#aaaaaa]/15 bg-[#1e2124]/40 text-[#767676]",
@@ -487,7 +487,7 @@ export function InferenceServicesEditor({
               </div>
 
               {/* 零重启热切换提示 */}
-              <div className="rounded-[2px] border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
+              <div className="rounded-xs border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
                 {t("ui.inspector.service_hot_swap")}
               </div>
             </>

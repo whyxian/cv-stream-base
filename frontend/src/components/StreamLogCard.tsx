@@ -49,7 +49,7 @@ export function StreamLogCard({
   return (
     <div
       className={clsx(
-        "flex gap-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]/60 p-2",
+        "flex gap-2 rounded-xs border border-[#aaaaaa]/25 bg-[#1e2124]/60 p-2",
         orientation === "horizontal" ? "flex-row" : "flex-col",
         className,
       )}
@@ -87,7 +87,7 @@ export function StreamLogCard({
 
       {/* 2.5) 点击底部进度条展开按钮时，在画面与专属日志框之间原地渲染完整 SVG 状态机拓扑 */}
       {expandedSnapshot && expandedSpec && (
-        <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-2">
+        <div className="rounded-xs border border-[#aaaaaa]/25 bg-[#141619] p-2">
           <RuleStateSvgGraph spec={expandedSpec} snapshot={expandedSnapshot} />
         </div>
       )}

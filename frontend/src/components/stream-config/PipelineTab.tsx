@@ -18,12 +18,12 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
   if (mode === "reconnect") {
     return (
       <div className="space-y-4">
-        <label className="flex items-center justify-between rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2.5">
+        <label className="flex items-center justify-between rounded-xs border border-(--plt-hairline) bg-(--plt-floor) px-3 py-2.5">
           <div>
-            <div className="font-medium text-[var(--plt-ink-on-dark)]">
+            <div className="font-medium text-(--plt-ink-on-dark)">
               {t("ui.modal.infinite_retry_title")}
             </div>
-            <div className="text-[11px] text-[var(--plt-graphite)]">
+            <div className="text-[11px] text-(--plt-graphite)">
               {t("ui.modal.infinite_retry_desc")}
             </div>
           </div>
@@ -39,16 +39,13 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
                 },
               })
             }
-            className="h-4 w-4 accent-[var(--plt-accent)]"
+            className="h-4 w-4 accent-(--plt-accent)"
           />
         </label>
 
         {draft.reconnect.max_retries >= 0 && (
           <div className="space-y-1">
-            <label
-              htmlFor="pipe-max-retries"
-              className="block font-medium text-[var(--plt-silver)]"
-            >
+            <label htmlFor="pipe-max-retries" className="block font-medium text-(--plt-silver)">
               {t("ui.modal.max_retries_label")}
             </label>
             <ClearableNumberInput
@@ -65,14 +62,14 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
                   },
                 })
               }
-              className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+              className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
             />
           </div>
         )}
 
         <div className="grid grid-cols-3 gap-4">
           <div className="space-y-1">
-            <label htmlFor="pipe-base-delay" className="block font-medium text-[var(--plt-silver)]">
+            <label htmlFor="pipe-base-delay" className="block font-medium text-(--plt-silver)">
               {t("ui.modal.base_delay_label")}
             </label>
             <ClearableNumberInput
@@ -90,11 +87,11 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
                   },
                 })
               }
-              className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+              className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
             />
           </div>
           <div className="space-y-1">
-            <label htmlFor="pipe-max-delay" className="block font-medium text-[var(--plt-silver)]">
+            <label htmlFor="pipe-max-delay" className="block font-medium text-(--plt-silver)">
               {t("ui.modal.max_delay_label")}
             </label>
             <ClearableNumberInput
@@ -111,14 +108,11 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
                   },
                 })
               }
-              className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+              className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
             />
           </div>
           <div className="space-y-1">
-            <label
-              htmlFor="pipe-backoff-factor"
-              className="block font-medium text-[var(--plt-silver)]"
-            >
+            <label htmlFor="pipe-backoff-factor" className="block font-medium text-(--plt-silver)">
               {t("ui.modal.backoff_factor_label")}
             </label>
             <ClearableNumberInput
@@ -136,7 +130,7 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
                   },
                 })
               }
-              className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+              className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
             />
           </div>
         </div>
@@ -146,12 +140,12 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
 
   return (
     <div className="space-y-4">
-      <label className="flex items-center justify-between rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2.5">
+      <label className="flex items-center justify-between rounded-xs border border-(--plt-hairline) bg-(--plt-floor) px-3 py-2.5">
         <div>
-          <div className="font-medium text-[var(--plt-ink-on-dark)]">
+          <div className="font-medium text-(--plt-ink-on-dark)">
             {t("ui.modal.enable_publish_title")}
           </div>
-          <div className="text-[11px] text-[var(--plt-graphite)]">
+          <div className="text-[11px] text-(--plt-graphite)">
             {t("ui.modal.enable_publish_desc")}
           </div>
         </div>
@@ -159,13 +153,13 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
           type="checkbox"
           checked={draft.publish_enabled}
           onChange={(e) => onChange({ ...draft, publish_enabled: e.target.checked })}
-          className="h-4 w-4 accent-[var(--plt-accent)]"
+          className="h-4 w-4 accent-(--plt-accent)"
         />
       </label>
 
       <div className="grid grid-cols-3 gap-4">
         <div className="space-y-1">
-          <label htmlFor="pipe-publish-fps" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="pipe-publish-fps" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.publish_fps_label")}
           </label>
           <ClearableNumberInput
@@ -175,14 +169,11 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             value={draft.publish_fps}
             fallbackValue={12}
             onChangeValue={(next) => onChange({ ...draft, publish_fps: next })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label
-            htmlFor="pipe-publish-width"
-            className="block font-medium text-[var(--plt-silver)]"
-          >
+          <label htmlFor="pipe-publish-width" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.publish_width_label")}
           </label>
           <ClearableNumberInput
@@ -193,14 +184,11 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             value={draft.publish_width}
             fallbackValue={1280}
             onChangeValue={(next) => onChange({ ...draft, publish_width: next })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label
-            htmlFor="pipe-publish-height"
-            className="block font-medium text-[var(--plt-silver)]"
-          >
+          <label htmlFor="pipe-publish-height" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.publish_height_label")}
           </label>
           <ClearableNumberInput
@@ -211,17 +199,14 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             value={draft.publish_height}
             fallbackValue={720}
             onChangeValue={(next) => onChange({ ...draft, publish_height: next })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1">
-          <label
-            htmlFor="pipe-publish-bitrate"
-            className="block font-medium text-[var(--plt-silver)]"
-          >
+          <label htmlFor="pipe-publish-bitrate" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.publish_bitrate_label")}
           </label>
           <input
@@ -229,14 +214,14 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             value={draft.publish_bitrate}
             onChange={(e) => onChange({ ...draft, publish_bitrate: e.target.value })}
             placeholder={t("ui.modal.publish_bitrate_placeholder")}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="pipe-encoder" className="block font-medium text-[var(--plt-silver)]">
+          <label htmlFor="pipe-encoder" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.encoder_label")}
             {meta?.recommended_encoder && (
-              <span className="plt-mono ml-2 font-normal text-[var(--plt-accent-bright)]">
+              <span className="plt-mono ml-2 font-normal text-(--plt-accent-bright)">
                 {t("ui.modal.encoder_recommended", {
                   encoder: meta.recommended_encoder,
                 })}
@@ -247,7 +232,7 @@ export function PipelineTab({ mode, draft, meta, onChange }: PipelineTabProps) {
             id="pipe-encoder"
             value={draft.publish_encoder}
             onChange={(e) => onChange({ ...draft, publish_encoder: e.target.value })}
-            className="plt-mono w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-1.5 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           >
             {(meta?.encoders ?? ["auto", "libx264", "h264_nvenc"]).map((enc) => (
               <option key={enc} value={enc}>

@@ -594,30 +594,28 @@ export function StreamConfigWorkspace({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--plt-surface)]">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
       {/* 工作区顶栏：标明 /02 摄像头接入 与批量导入导出工具 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--plt-hairline)] px-6 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--plt-hairline) px-6 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <span className="plt-mono text-[11px] text-[var(--plt-graphite)]">/02</span>
-            <Cctv className="h-4 w-4 text-[var(--plt-silver)]" />
-            <h2 className="text-sm font-semibold text-[var(--plt-ink-on-dark)]">
+            <span className="plt-mono text-[11px] text-(--plt-graphite)">/02</span>
+            <Cctv className="h-4 w-4 text-(--plt-silver)" />
+            <h2 className="text-sm font-semibold text-(--plt-ink-on-dark)">
               {t("ui.nav.cameras")}
             </h2>
-            <span className="plt-mono text-[10px] tracking-[0.06em] text-[var(--plt-graphite)] uppercase">
+            <span className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
               {t("ui.nav.cameras_tag")}
             </span>
           </div>
-          <p className="mt-0.5 text-[11px] text-[var(--plt-graphite)]">
-            {t("ui.nav.cameras_desc")}
-          </p>
+          <p className="mt-0.5 text-[11px] text-(--plt-graphite)">{t("ui.nav.cameras_desc")}</p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void handleExport()}
-            className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--plt-hairline-strong)] bg-transparent px-2.5 py-1 text-xs text-[var(--plt-silver)] hover:border-white hover:text-white"
+            className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
           >
             <Download className="h-3.5 w-3.5" />
             {t("ui.modal.export_json")}
@@ -625,7 +623,7 @@ export function StreamConfigWorkspace({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--plt-hairline-strong)] bg-transparent px-2.5 py-1 text-xs text-[var(--plt-silver)] hover:border-white hover:text-white"
+            className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
           >
             <Upload className="h-3.5 w-3.5" />
             {t("ui.modal.import_json")}
@@ -652,8 +650,8 @@ export function StreamConfigWorkspace({
         />
 
         {/* 中央 4-Tab 表单区（占 46%） */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--plt-surface)]">
-          <div className="border-b border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-6 py-2">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
+          <div className="border-b border-(--plt-hairline) bg-(--plt-floor) px-6 py-2">
             <div role="tablist" className="flex w-full items-center gap-1">
               {(
                 [
@@ -672,8 +670,8 @@ export function StreamConfigWorkspace({
                   className={clsx(
                     "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
                     activeTab === tab.id
-                      ? "bg-white text-[var(--plt-surface)]"
-                      : "text-[var(--plt-silver)] hover:bg-white/10 hover:text-white",
+                      ? "bg-white text-(--plt-surface)"
+                      : "text-(--plt-silver) hover:bg-white/10 hover:text-white",
                   )}
                 >
                   {tab.label}
@@ -684,12 +682,12 @@ export function StreamConfigWorkspace({
 
           <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
             {loadingConfig ? (
-              <div className="flex h-full items-center justify-center text-[var(--plt-silver)]">
+              <div className="flex h-full items-center justify-center text-(--plt-silver)">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 {t("ui.modal.loading_config")}
               </div>
             ) : loadError ? (
-              <div className="rounded-[2px] border border-[var(--plt-error)]/45 bg-[var(--plt-error)]/10 px-4 py-3 text-xs text-[var(--plt-error)]">
+              <div className="rounded-xs border border-(--plt-error)/45 bg-(--plt-error)/10 px-4 py-3 text-xs text-(--plt-error)">
                 {loadError}
               </div>
             ) : (
@@ -722,16 +720,14 @@ export function StreamConfigWorkspace({
             )}
           </div>
 
-          <div className="border-t border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-6 py-3">
+          <div className="border-t border-(--plt-hairline) bg-(--plt-floor) px-6 py-3">
             <div className="flex w-full items-center justify-between gap-3">
               <div className="min-w-0 flex-1 text-xs">
                 {feedback && (
                   <span
                     className={clsx(
                       "truncate",
-                      feedback.type === "ok"
-                        ? "text-[var(--plt-accent-bright)]"
-                        : "text-[var(--plt-error)]",
+                      feedback.type === "ok" ? "text-(--plt-accent-bright)" : "text-(--plt-error)",
                     )}
                   >
                     {feedback.text}
@@ -744,7 +740,7 @@ export function StreamConfigWorkspace({
                   type="button"
                   disabled={saving}
                   onClick={() => void handleDelete()}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--plt-error)]/50 bg-[var(--plt-error)]/10 px-3 py-1.5 text-xs font-medium text-[var(--plt-error)] hover:bg-[var(--plt-error)]/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-error)/50 bg-(--plt-error)/10 px-3 py-1.5 text-xs font-medium text-(--plt-error) hover:bg-(--plt-error)/20 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("ui.modal.delete")}
@@ -759,7 +755,7 @@ export function StreamConfigWorkspace({
                     !draft.rtsp_url
                   }
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-white px-4 py-1.5 text-xs font-semibold text-[var(--plt-surface)] hover:bg-[#e6e6e6] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-sm bg-white px-4 py-1.5 text-xs font-semibold text-(--plt-surface) hover:bg-[#e6e6e6] disabled:opacity-50"
                 >
                   {saving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

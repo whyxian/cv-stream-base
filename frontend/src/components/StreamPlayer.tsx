@@ -103,7 +103,7 @@ export function StreamPlayer({
       onClick={onFocus}
       onDoubleClick={onDoubleClick}
       className={clsx(
-        "group relative flex flex-col overflow-hidden rounded-[2px] border bg-[#1e2124] transition-colors",
+        "group relative flex flex-col overflow-hidden rounded-xs border bg-[#1e2124] transition-colors",
         isActive ? "border-white/85" : "border-[#aaaaaa]/25 hover:border-[#aaaaaa]/55",
         className,
       )}
@@ -241,7 +241,7 @@ export function StreamPlayer({
       </div>
 
       {/* 视频画面区域 */}
-      <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-[var(--plt-floor)]">
+      <div className="relative flex min-h-[180px] flex-1 items-center justify-center bg-(--plt-floor)">
         {/* muted + playsInline 满足浏览器自动播放策略，确保 WebRTC 流无需手动点击即可直接起播 */}
         <video
           ref={videoRef}
@@ -262,7 +262,7 @@ export function StreamPlayer({
                   : t("ui.player.waiting_stream")}
             </div>
             {errorText && (
-              <div className="plt-mono max-w-xs truncate rounded-[2px] border border-[#ff4136]/40 bg-[#1e2124] px-2 py-1 text-[10px] text-[#ff4136]">
+              <div className="plt-mono max-w-xs truncate rounded-xs border border-[#ff4136]/40 bg-[#1e2124] px-2 py-1 text-[10px] text-[#ff4136]">
                 {errorText}
               </div>
             )}

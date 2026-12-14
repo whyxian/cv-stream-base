@@ -281,7 +281,7 @@ export function StreamWall({
   return (
     <div className={clsx("flex h-full min-h-0 flex-col gap-2", className)}>
       {/* 视频墙顶部工具栏（Palantir /0.1 十进制章节索引 + 1px 细线框） */}
-      <div className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124] px-3 py-2">
+      <div className="flex items-center justify-between rounded-xs border border-[#aaaaaa]/25 bg-[#1e2124] px-3 py-2">
         <div className="flex items-center gap-2.5 text-xs">
           <span className="plt-mono text-[11px] text-[#767676]">/0.1</span>
           <span className="font-semibold tracking-[0.02em] text-white">{t("ui.wall.title")}</span>
@@ -307,7 +307,7 @@ export function StreamWall({
           )}
         </div>
 
-        <div className="flex items-center gap-0.5 rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
+        <div className="flex items-center gap-0.5 rounded-sm border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
           {LAYOUT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             // 双击任意画面放大（maximizedSlot !== null）时，同步高亮“单画面”Tab，与当前单屏视觉状态保持一致

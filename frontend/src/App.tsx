@@ -262,7 +262,7 @@ export function App() {
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#aaaaaa]/25 bg-[#1e2124] px-4 py-2">
         <div className="flex items-center gap-3">
           {/* 品牌几何标识：森林绿 #2b5945 圆点 + 精密线框 */}
-          <div className="flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#aaaaaa]/35 bg-[#141619]">
+          <div className="flex h-7 w-7 items-center justify-center rounded-xs border border-[#aaaaaa]/35 bg-[#141619]">
             <span className="h-2.5 w-2.5 rounded-full bg-[#2b5945] ring-1 ring-[#3d8b68]" />
           </div>
           <div className="flex items-baseline gap-2.5">
@@ -275,7 +275,7 @@ export function App() {
 
         {/* 中央上下文控件：监控大屏显示布局切换，配置工作区显示实时运行态势摘要 */}
         {activeView === "monitor" ? (
-          <div className="flex items-center rounded-[4px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
+          <div className="flex items-center rounded-sm border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
             <button
               type="button"
               onClick={() => setDemoMode("control-room")}
@@ -304,7 +304,7 @@ export function App() {
             </button>
           </div>
         ) : (
-          <div className="plt-mono inline-flex items-center gap-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-1 text-[11px] text-[#aaaaaa]">
+          <div className="plt-mono inline-flex items-center gap-2 rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-3 py-1 text-[11px] text-[#aaaaaa]">
             <span
               className={clsx(
                 "h-1.5 w-1.5 rounded-full",
@@ -332,7 +332,7 @@ export function App() {
                 setServerPopoverOpen((v) => !v);
               }}
               className={clsx(
-                "plt-mono inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2.5 text-xs transition-colors",
+                "plt-mono inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors",
                 serverPopoverOpen
                   ? "border-white bg-white/10 text-white"
                   : "border-[#aaaaaa]/30 bg-[#141619] text-[#aaaaaa] hover:border-white hover:text-white",
@@ -351,7 +351,7 @@ export function App() {
             {serverPopoverOpen && (
               <form
                 onSubmit={(e) => void handleSaveApiUrl(e)}
-                className="absolute right-0 top-full z-40 mt-2 w-80 rounded-[2px] border border-[#aaaaaa]/40 bg-[#1e2124] p-3 shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+                className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] p-3 shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
               >
                 <div className="mb-1 text-xs font-semibold text-white">
                   {t("ui.app.server_popover_title")}
@@ -365,12 +365,12 @@ export function App() {
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
                     placeholder={t("ui.app.api_placeholder")}
-                    className="plt-mono min-w-0 flex-1 rounded-[4px] border border-[#aaaaaa]/35 bg-[#141619] px-2.5 py-1.5 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
+                    className="plt-mono min-w-0 flex-1 rounded-sm border border-[#aaaaaa]/35 bg-[#141619] px-2.5 py-1.5 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
                   />
                   <button
                     type="submit"
                     disabled={connecting}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-[4px] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6] disabled:opacity-60"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] transition-colors hover:bg-[#e6e6e6] disabled:opacity-60"
                   >
                     {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
                     {connecting ? t("ui.app.connecting") : t("ui.app.connect")}
@@ -389,13 +389,13 @@ export function App() {
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
                     placeholder={t("ui.app.api_token_placeholder")}
-                    className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/35 bg-[#141619] px-2.5 py-1.5 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
+                    className="plt-mono w-full rounded-sm border border-[#aaaaaa]/35 bg-[#141619] px-2.5 py-1.5 text-xs text-white placeholder:text-[#767676] outline-none focus:border-white"
                   />
                 </div>
                 {connectFeedback && (
                   <div
                     className={clsx(
-                      "plt-mono mt-2 rounded-[2px] border px-2 py-1 text-[11px]",
+                      "plt-mono mt-2 rounded-xs border px-2 py-1 text-[11px]",
                       connectFeedback.type === "ok"
                         ? "border-[#2b5945] bg-[#2b5945]/25 text-[#9ad9bc]"
                         : "border-[#ff4136]/50 bg-[#ff4136]/15 text-[#ff857e]",
@@ -417,7 +417,7 @@ export function App() {
               disabled={refreshing}
               onClick={() => void handleManualRefresh()}
               className={clsx(
-                "inline-flex h-7 w-7 items-center justify-center rounded-[4px] border transition-colors",
+                "inline-flex h-7 w-7 items-center justify-center rounded-sm border transition-colors",
                 refreshDone
                   ? "border-[#3d8b68] bg-[#2b5945]/25 text-[#3d8b68]"
                   : "border-[#aaaaaa]/30 text-[#aaaaaa] hover:border-white hover:text-white",
@@ -433,12 +433,12 @@ export function App() {
 
           {/* Palantir 紧凑战术语言切换器（中 / EN） */}
           <Tooltip label={t("ui.app.switch_language")}>
-            <div className="plt-mono inline-flex h-7 items-center rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]">
+            <div className="plt-mono inline-flex h-7 items-center rounded-sm border border-[#aaaaaa]/30 bg-[#141619] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setLocale("zh-CN")}
                 className={clsx(
-                  "inline-flex h-full items-center rounded-[2px] px-1.5 font-medium transition-colors",
+                  "inline-flex h-full items-center rounded-xs px-1.5 font-medium transition-colors",
                   locale === "zh-CN"
                     ? "bg-[#2b5945] text-white"
                     : "text-[#aaaaaa] hover:text-white",
@@ -450,7 +450,7 @@ export function App() {
                 type="button"
                 onClick={() => setLocale("en-US")}
                 className={clsx(
-                  "inline-flex h-full items-center rounded-[2px] px-1.5 font-medium transition-colors",
+                  "inline-flex h-full items-center rounded-xs px-1.5 font-medium transition-colors",
                   locale === "en-US"
                     ? "bg-[#2b5945] text-white"
                     : "text-[#aaaaaa] hover:text-white",

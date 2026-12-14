@@ -62,10 +62,7 @@ export function RulesTab({
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        <label
-          htmlFor="rules-service-select"
-          className="block font-medium text-[var(--plt-silver)]"
-        >
+        <label htmlFor="rules-service-select" className="block font-medium text-(--plt-silver)">
           {t("ui.modal.inference_label")}
         </label>
         <select
@@ -77,7 +74,7 @@ export function RulesTab({
               inference_service_id: e.target.value,
             })
           }
-          className="w-full rounded-[4px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-3 py-2 text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+          className="w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-2 text-(--plt-ink-on-dark) outline-none focus:border-white"
         >
           {!hasSelectedService && draft.inference_service_id && (
             <option value={draft.inference_service_id}>
@@ -90,21 +87,21 @@ export function RulesTab({
             </option>
           ))}
         </select>
-        <p className="text-[11px] text-[var(--plt-graphite)]">
+        <p className="text-[11px] text-(--plt-graphite)">
           {currentDriverMeta?.description ? `${currentDriverMeta.description} · ` : ""}
           {t("ui.modal.inference_service_hint")}
         </p>
       </div>
 
       {/* 单流后处理规则链配置区 */}
-      <div className="rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)]/70 p-4">
+      <div className="rounded-xs border border-(--plt-hairline) bg-(--plt-floor)/70 p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-[var(--plt-ink-on-dark)]">
+            <span className="text-xs font-semibold text-(--plt-ink-on-dark)">
               {t("ui.modal.rules_section_title")}
             </span>
             {currentOutputMode && (
-              <span className="plt-mono rounded-[2px] border border-[var(--plt-hairline)] bg-[var(--plt-surface)] px-1.5 py-0 text-[10px] text-[var(--plt-silver)] uppercase">
+              <span className="plt-mono rounded-xs border border-(--plt-hairline) bg-(--plt-surface) px-1.5 py-0 text-[10px] text-(--plt-silver) uppercase">
                 {currentOutputMode}
               </span>
             )}
@@ -121,7 +118,7 @@ export function RulesTab({
                   rules: [...existingRules, { rule: nextRule, enabled: true, params: {} }],
                 });
               }}
-              className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--plt-hairline-strong)] px-2 py-1 text-[11px] font-medium text-[var(--plt-ink-on-dark)] hover:border-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-[3px] border border-(--plt-hairline-strong) px-2 py-1 text-[11px] font-medium text-(--plt-ink-on-dark) hover:border-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
               {t("ui.modal.rules_add")}
@@ -130,7 +127,7 @@ export function RulesTab({
         </div>
 
         {(draft.rules ?? []).length === 0 ? (
-          <p className="py-2 text-[11px] text-[var(--plt-graphite)]">{t("ui.modal.rules_empty")}</p>
+          <p className="py-2 text-[11px] text-(--plt-graphite)">{t("ui.modal.rules_empty")}</p>
         ) : (
           <div className="space-y-3">
             {(draft.rules ?? []).map((binding, rIdx) => {
@@ -148,10 +145,8 @@ export function RulesTab({
                 <div
                   key={`${binding.rule}-${rIdx}`}
                   className={clsx(
-                    "space-y-2.5 rounded-[2px] border bg-[var(--plt-surface)] p-3",
-                    isIncompatible
-                      ? "border-[var(--plt-error)]/70"
-                      : "border-[var(--plt-hairline)]",
+                    "space-y-2.5 rounded-xs border bg-(--plt-surface) p-3",
+                    isIncompatible ? "border-(--plt-error)/70" : "border-(--plt-hairline)",
                   )}
                 >
                   <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +162,7 @@ export function RulesTab({
                         };
                         onChange({ ...draft, rules: nextRules });
                       }}
-                      className="min-w-[180px] flex-1 rounded-[3px] border border-[var(--plt-hairline)] bg-[var(--plt-floor)] px-2.5 py-1 text-xs text-[var(--plt-ink-on-dark)] outline-none focus:border-white"
+                      className="min-w-[180px] flex-1 rounded-[3px] border border-(--plt-hairline) bg-(--plt-floor) px-2.5 py-1 text-xs text-(--plt-ink-on-dark) outline-none focus:border-white"
                     >
                       {dropdownRules.map((rm) => {
                         const usedByOther = existingRules.some(
@@ -180,7 +175,7 @@ export function RulesTab({
                         );
                       })}
                     </select>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--plt-silver)]">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-(--plt-silver)">
                       <input
                         type="checkbox"
                         checked={binding.enabled}
@@ -192,7 +187,7 @@ export function RulesTab({
                           };
                           onChange({ ...draft, rules: nextRules });
                         }}
-                        className="h-3.5 w-3.5 accent-[var(--plt-accent)]"
+                        className="h-3.5 w-3.5 accent-(--plt-accent)"
                       />
                       {t("ui.modal.rules_enabled")}
                     </label>
@@ -202,13 +197,13 @@ export function RulesTab({
                         const nextRules = (draft.rules ?? []).filter((_, idx) => idx !== rIdx);
                         onChange({ ...draft, rules: nextRules });
                       }}
-                      className="rounded-[3px] border border-[var(--plt-error)]/40 px-2 py-0.5 text-[11px] text-[var(--plt-error)] hover:bg-[var(--plt-error)]/15"
+                      className="rounded-[3px] border border-(--plt-error)/40 px-2 py-0.5 text-[11px] text-(--plt-error) hover:bg-(--plt-error)/15"
                     >
                       {t("ui.modal.rules_remove")}
                     </button>
                   </div>
                   {isIncompatible && ruleMeta && currentOutputMode && (
-                    <div className="rounded-[2px] border border-[var(--plt-error)]/50 bg-[var(--plt-error)]/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
+                    <div className="rounded-xs border border-(--plt-error)/50 bg-(--plt-error)/15 px-2.5 py-1.5 text-[11px] text-[#ff857e]">
                       {t("ui.modal.rules_incompatible", {
                         mode: currentOutputMode,
                         supported: ruleMeta.supported_modes.join(" / "),
@@ -216,7 +211,7 @@ export function RulesTab({
                     </div>
                   )}
                   {ruleMeta?.description && (
-                    <p className="text-[11px] text-[var(--plt-graphite)]">{ruleMeta.description}</p>
+                    <p className="text-[11px] text-(--plt-graphite)">{ruleMeta.description}</p>
                   )}
                   <DynamicParamsForm
                     schema={ruleMeta?.params_schema}

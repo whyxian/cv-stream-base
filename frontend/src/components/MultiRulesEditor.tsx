@@ -226,7 +226,7 @@ export function MultiRulesEditor({
             type="button"
             disabled={!nextAvailablePreset}
             onClick={handleAdd}
-            className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
+            className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-dashed border-[#aaaaaa]/45 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-white hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5" />
             {t("ui.modal.multi_add")}
@@ -243,7 +243,7 @@ export function MultiRulesEditor({
                 type="button"
                 onClick={() => setSelectedIdx(idx)}
                 className={clsx(
-                  "w-full rounded-[2px] border px-3 py-2 text-left transition-colors",
+                  "w-full rounded-xs border px-3 py-2 text-left transition-colors",
                   hasConflict
                     ? "border-[#ff4136] bg-[#ff4136]/10"
                     : active
@@ -297,7 +297,7 @@ export function MultiRulesEditor({
                     onChange={(e) =>
                       updateCurrent({ ...currentRule, rule_id: e.target.value.trim() })
                     }
-                    className="plt-mono w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                    className="plt-mono w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                   />
                 </div>
                 <div className="space-y-1">
@@ -308,11 +308,11 @@ export function MultiRulesEditor({
                     id="multi-rule-name"
                     value={currentRule.name}
                     onChange={(e) => updateCurrent({ ...currentRule, name: e.target.value })}
-                    className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
+                    className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-1.5 text-white outline-none focus:border-white"
                   />
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                  <div className="mt-1.5 flex items-start gap-2 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 p-2 text-[11px] text-(--plt-warning) xl:hidden">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
@@ -320,7 +320,7 @@ export function MultiRulesEditor({
               </div>
 
               {/* 多选参与联合判定的摄像头 */}
-              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] p-3">
+              <div className="space-y-2 rounded-xs border border-[#aaaaaa]/25 bg-[#141619] p-3">
                 <div className="font-medium text-white">{t("ui.modal.multi_streams_label")}</div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {streams.map((st) => {
@@ -329,7 +329,7 @@ export function MultiRulesEditor({
                       <label
                         key={st.stream_id}
                         className={clsx(
-                          "flex cursor-pointer items-center gap-2 rounded-[2px] border px-2.5 py-1.5 transition-colors",
+                          "flex cursor-pointer items-center gap-2 rounded-xs border px-2.5 py-1.5 transition-colors",
                           checked
                             ? "border-[#3d8b68] bg-[#2b5945]/25 text-white"
                             : "border-[#aaaaaa]/25 bg-[#1e2124] text-[#aaaaaa] hover:border-[#aaaaaa]/60",
@@ -352,7 +352,7 @@ export function MultiRulesEditor({
                   })}
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                  <div className="mt-1.5 flex items-start gap-2 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 p-2 text-[11px] text-(--plt-warning) xl:hidden">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
@@ -369,7 +369,7 @@ export function MultiRulesEditor({
                   onChange={(e) =>
                     updateCurrent({ ...currentRule, rule: e.target.value, params: {} })
                   }
-                  className="w-full rounded-[4px] border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
+                  className="w-full rounded-sm border border-[#aaaaaa]/30 bg-[#141619] px-3 py-2 text-white outline-none focus:border-white"
                 >
                   {multiRuleMetas.map((rm) => (
                     <option key={rm.name} value={rm.name}>
@@ -382,7 +382,7 @@ export function MultiRulesEditor({
                 )}
               </div>
 
-              <div className="rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
+              <div className="rounded-xs border border-[#aaaaaa]/25 bg-[#141619]/70 p-4">
                 <div className="mb-3 text-xs font-semibold text-white">
                   {t("ui.modal.multi_params_title")}
                 </div>
@@ -394,7 +394,7 @@ export function MultiRulesEditor({
                 />
               </div>
 
-              <label className="flex items-center justify-between rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
+              <label className="flex items-center justify-between rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-3 py-2.5">
                 <div>
                   <div className="font-medium text-white">{t("ui.modal.multi_enable_title")}</div>
                   <div className="text-[11px] text-[#767676]">
@@ -440,7 +440,7 @@ export function MultiRulesEditor({
                   type="button"
                   disabled={saving}
                   onClick={handleRemove}
-                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-[#ff4136]/50 bg-[#ff4136]/10 px-3 py-1.5 text-xs font-medium text-[#ff4136] hover:bg-[#ff4136]/20 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("ui.modal.delete")}
@@ -451,7 +451,7 @@ export function MultiRulesEditor({
                 disabled={saving || duplicateIndexSet.size > 0 || hasJsonError || hasInvalidRule}
                 onClick={() => void handleSave()}
                 className={clsx(
-                  "inline-flex items-center gap-1.5 rounded-[4px] px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
+                  "inline-flex items-center gap-1.5 rounded-sm px-4 py-1.5 text-xs font-semibold disabled:opacity-50",
                   dirty
                     ? "bg-white text-[#1e2124] hover:bg-[#e6e6e6]"
                     : "border border-[#aaaaaa]/40 bg-white/90 text-[#1e2124] hover:bg-white",
@@ -491,7 +491,7 @@ export function MultiRulesEditor({
                   })}
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2.5 text-[11px] text-[var(--plt-warning)]">
+                  <div className="flex items-start gap-2 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 p-2.5 text-[11px] text-(--plt-warning)">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
@@ -504,7 +504,7 @@ export function MultiRulesEditor({
                         key={sid}
                         type="button"
                         onClick={() => onJumpToCamera?.(sid)}
-                        className="group flex w-full items-center justify-between gap-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
+                        className="group flex w-full items-center justify-between gap-2 rounded-xs border border-[#aaaaaa]/20 bg-[#1e2124] px-3 py-2 text-left transition-colors hover:border-white/50"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -528,14 +528,14 @@ export function MultiRulesEditor({
                   })}
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                  <div className="mt-1.5 flex items-start gap-2 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 p-2 text-[11px] text-(--plt-warning) xl:hidden">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2 rounded-[2px] border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
+              <div className="space-y-2 rounded-xs border border-[#aaaaaa]/20 bg-[#1e2124] p-3">
                 <div className="plt-mono text-[10px] tracking-[0.06em] text-[#767676] uppercase">
                   {t("ui.inspector.multi_summary")}
                 </div>
@@ -557,14 +557,14 @@ export function MultiRulesEditor({
                   </div>
                 </div>
                 {currentRule.stream_ids.length < 2 && (
-                  <div className="mt-1.5 flex items-start gap-2 rounded-[2px] border border-[var(--plt-warning)]/50 bg-[var(--plt-warning)]/10 p-2 text-[11px] text-[var(--plt-warning)] xl:hidden">
+                  <div className="mt-1.5 flex items-start gap-2 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 p-2 text-[11px] text-(--plt-warning) xl:hidden">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{t("ui.inspector.multi_need_two")}</span>
                   </div>
                 )}
               </div>
 
-              <div className="rounded-[2px] border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
+              <div className="rounded-xs border border-[#2b5945]/50 bg-[#2b5945]/10 p-3 text-[11px] leading-relaxed text-[#9ad9bc]">
                 {t("ui.inspector.multi_hot_reload")}
               </div>
             </>

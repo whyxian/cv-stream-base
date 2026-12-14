@@ -128,7 +128,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
   return (
     <section
       className={clsx(
-        "flex shrink-0 flex-col rounded-[2px] border border-[#aaaaaa]/25 bg-[#1e2124]",
+        "flex shrink-0 flex-col rounded-xs border border-[#aaaaaa]/25 bg-[#1e2124]",
         className,
       )}
     >
@@ -140,7 +140,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
             {t("ui.fsm.panel_title")}
           </span>
           {!spec.is_linear && (
-            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#d4a017]/40 bg-[#d4a017]/15 px-1.5 py-0.5 text-[10px] text-[#d4a017]">
+            <span className="inline-flex items-center gap-1 rounded-xs border border-[#d4a017]/40 bg-[#d4a017]/15 px-1.5 py-0.5 text-[10px] text-[#d4a017]">
               <GitBranch className="h-2.5 w-2.5" />
               DAG
             </span>
@@ -154,7 +154,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
                 type="button"
                 onClick={() => setTab("focus")}
                 className={clsx(
-                  "rounded-[2px] px-1.5 py-0.5 transition-colors",
+                  "rounded-xs px-1.5 py-0.5 transition-colors",
                   effectiveTab === "focus"
                     ? "bg-white font-medium text-[#1e2124]"
                     : "text-[#aaaaaa]",
@@ -166,7 +166,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
                 type="button"
                 onClick={() => setTab("multi")}
                 className={clsx(
-                  "rounded-[2px] px-1.5 py-0.5 transition-colors",
+                  "rounded-xs px-1.5 py-0.5 transition-colors",
                   effectiveTab === "multi"
                     ? "bg-white font-medium text-[#1e2124]"
                     : "text-[#aaaaaa]",
@@ -199,21 +199,21 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
           {/* 规则元数据与运行态遥测摘要 */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+              <span className="plt-mono rounded-xs border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
                 {ownerLabel}
               </span>
               <span className="truncate font-medium text-white">{ruleMeta.label}</span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span
-                className={clsx("rounded-[2px] border px-1.5 py-0.5 text-[10px]", statusBadge.cls)}
+                className={clsx("rounded-xs border px-1.5 py-0.5 text-[10px]", statusBadge.cls)}
               >
                 {statusBadge.label}
               </span>
-              <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+              <span className="plt-mono rounded-xs border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
                 {elapsedSec.toFixed(1)}s
               </span>
-              <span className="plt-mono rounded-[2px] border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+              <span className="plt-mono rounded-xs border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
                 {t("ui.fsm.cycle_label", { count: snapshot.cycle_count })}
               </span>
             </div>
@@ -237,7 +237,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
                     type="button"
                     onClick={() => setSelectedRuleKey(item.snapshot.state_key)}
                     className={clsx(
-                      "rounded-[2px] border px-2 py-0.5 text-[10px] transition-colors",
+                      "rounded-xs border px-2 py-0.5 text-[10px] transition-colors",
                       selected
                         ? "border-white bg-white/10 font-medium text-white"
                         : "border-[#aaaaaa]/20 bg-[#141619] text-[#aaaaaa] hover:text-white",
@@ -252,7 +252,7 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
           )}
 
           {/* 完整 SVG 状态机拓扑图 */}
-          <div className="rounded-[2px] border border-[#aaaaaa]/20 bg-[#141619] p-2">
+          <div className="rounded-xs border border-[#aaaaaa]/20 bg-[#141619] p-2">
             <RuleStateSvgGraph spec={spec} snapshot={snapshot} />
           </div>
         </div>
