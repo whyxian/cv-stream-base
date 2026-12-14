@@ -8,17 +8,37 @@ interface ElectronTtsBridge {
   stopSpeak?: () => Promise<{ ok: boolean }>;
 }
 
-function getDesktopTtsBridge(): ElectronTtsBridge | undefined {
-  return (window as Window & { cvDesktop?: ElectronTtsBridge }).cvDesktop;
-}
-
-/**
- * 1) 服务端预录/统一 TTS 音频流驱动：
- * 当后端在 VoicePayload.audio_url 中显式下发音频地址时优先播放，便于未来接入统一神经网络语音或现场录音文件。
- */
 const AUDIO_URL_TIMEOUT_MS = 15_000;
 const ALLOWED_AUDIO_PROTOCOLS = new Set(["http:", "https:", "blob:", "data:"]);
 
+const getDesktopTtsBridge = (): ElectronTtsBridge | undefined =>
+  (window as Window & { cvDesktop?: ElectronTtsBridge }).cvDesktop;
+const clamp = (val: number, min: number, max: number, fallback: number): number =>
+  Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+const clearTimer = (id: ReturnType<typeof globalThis.setTimeout> | null): null => {
+  if (id !== null) globalThis.clearTimeout(id);
+  return null;
+};
+
+function createSettler(cleanup: () => void): (cb: () => void) => void {
+  let settled = false;
+  return (cb) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    cb();
+  };
+}
+
+function getAudioContextCtor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  );
+}
+
+/** 1) 服务端预录/统一 TTS 音频流驱动（后端下发 VoicePayload.audio_url 时优先播放）。 */
 export class AudioUrlProvider implements VoiceProvider {
   readonly id = "audio-url" as const;
   private activeAudio: HTMLAudioElement | null = null;
@@ -30,9 +50,7 @@ export class AudioUrlProvider implements VoiceProvider {
 
   speak(_text: string, opts: VoiceSpeakOptions): Promise<void> {
     const url = opts.audioUrl;
-    if (!url) {
-      return Promise.reject(new Error("audio_url is empty"));
-    }
+    if (!url) return Promise.reject(new Error("audio_url is empty"));
     let parsed: URL;
     try {
       const base =
@@ -50,62 +68,36 @@ export class AudioUrlProvider implements VoiceProvider {
     this.stop();
     return new Promise((resolve, reject) => {
       const audio = new Audio(parsed.toString());
-      audio.volume = Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : 1.0;
-      audio.playbackRate = Number.isFinite(opts.rate)
-        ? Math.max(0.5, Math.min(2.0, opts.rate))
-        : 1.0;
+      audio.volume = clamp(opts.volume, 0, 1, 1.0);
+      audio.playbackRate = clamp(opts.rate, 0.5, 2.0, 1.0);
       this.activeAudio = audio;
 
-      let settled = false;
       let loadTimer: ReturnType<typeof globalThis.setTimeout> | null = globalThis.setTimeout(() => {
         loadTimer = null;
         audio.pause();
         finish(() => reject(new Error(`Audio playback timed out: ${url}`)));
       }, AUDIO_URL_TIMEOUT_MS);
 
-      const clearLoadTimer = () => {
-        if (loadTimer !== null) {
-          globalThis.clearTimeout(loadTimer);
-          loadTimer = null;
-        }
+      const clearLoad = () => {
+        loadTimer = clearTimer(loadTimer);
       };
-
-      const cleanup = () => {
-        clearLoadTimer();
-        audio.onended = null;
-        audio.onerror = null;
-        audio.onplaying = null;
-        audio.oncanplay = null;
+      const finish = createSettler(() => {
+        clearLoad();
+        audio.onended = audio.onerror = audio.onplaying = audio.oncanplay = null;
         audio.removeAttribute("src");
         audio.load();
         if (this.activeAudio === audio) {
           this.activeAudio = null;
           this.activeStop = null;
         }
-      };
-      const finish = (cb: () => void) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        cb();
-      };
+      });
 
       // 主动打断时必须 resolve 当前 Promise，避免 VoiceAnnouncer.drain() 永久挂起死锁
-      this.activeStop = () => {
-        finish(resolve);
-      };
-
-      audio.onplaying = clearLoadTimer;
-      audio.oncanplay = clearLoadTimer;
-      audio.onended = () => {
-        finish(resolve);
-      };
-      audio.onerror = () => {
-        finish(() => reject(new Error(`Failed to play audio_url: ${url}`)));
-      };
-      void audio.play().catch((err) => {
-        finish(() => reject(err));
-      });
+      this.activeStop = () => finish(resolve);
+      audio.onplaying = audio.oncanplay = clearLoad;
+      audio.onended = () => finish(resolve);
+      audio.onerror = () => finish(() => reject(new Error(`Failed to play audio_url: ${url}`)));
+      void audio.play().catch((err) => finish(() => reject(err)));
     });
   }
 
@@ -118,9 +110,7 @@ export class AudioUrlProvider implements VoiceProvider {
   }
 }
 
-/**
- * 2) 浏览器标准 Web Speech API 驱动（Web / Electron 首选，零后端开销、支持中英语音包匹配）。
- */
+/** 2) 浏览器标准 Web Speech API 驱动（Web / Electron 首选，零后端开销、支持中英语音包匹配）。 */
 export class WebSpeechProvider implements VoiceProvider {
   readonly id = "web-speech" as const;
   private cachedVoices: SpeechSynthesisVoice[] = [];
@@ -128,15 +118,12 @@ export class WebSpeechProvider implements VoiceProvider {
   private activeResolve: (() => void) | null = null;
 
   constructor() {
-    if (this.isSupported()) {
-      const synth = window.speechSynthesis;
+    if (!this.isSupported()) return;
+    const synth = window.speechSynthesis;
+    this.cachedVoices = synth.getVoices();
+    synth.addEventListener?.("voiceschanged", () => {
       this.cachedVoices = synth.getVoices();
-      if (typeof synth.addEventListener === "function") {
-        synth.addEventListener("voiceschanged", () => {
-          this.cachedVoices = synth.getVoices();
-        });
-      }
-    }
+    });
   }
 
   isSupported(): boolean {
@@ -144,36 +131,27 @@ export class WebSpeechProvider implements VoiceProvider {
   }
 
   speak(text: string, opts: VoiceSpeakOptions): Promise<void> {
-    if (!this.isSupported()) {
-      return Promise.reject(new Error("Web Speech API unavailable"));
-    }
+    if (!this.isSupported()) return Promise.reject(new Error("Web Speech API unavailable"));
     this.stop();
 
     return new Promise((resolve, reject) => {
       const synth = window.speechSynthesis;
       synth.cancel();
-
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = opts.locale;
-      utter.rate = Math.max(0.5, Math.min(2.0, opts.rate));
-      utter.volume = Math.max(0, Math.min(1, opts.volume));
+      utter.rate = clamp(opts.rate, 0.5, 2.0, 1.0);
+      utter.volume = clamp(opts.volume, 0, 1, 1.0);
       // 持有实例引用防止 Chromium 播报途中触发 GC 提前丢弃事件监听
       this.activeUtterance = utter;
 
-      // 按当前语言尽量匹配对应语音包（如 zh-CN / en-US）
       const voices = this.cachedVoices.length > 0 ? this.cachedVoices : synth.getVoices();
-      if (this.cachedVoices.length === 0 && voices.length > 0) {
-        this.cachedVoices = voices;
-      }
-      const langPrefix = opts.locale.toLowerCase().slice(0, 2);
+      if (this.cachedVoices.length === 0 && voices.length > 0) this.cachedVoices = voices;
+      const lower = opts.locale.toLowerCase();
       const matched =
-        voices.find((v) => v.lang.toLowerCase() === opts.locale.toLowerCase()) ??
-        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (matched) {
-        utter.voice = matched;
-      }
+        voices.find((v) => v.lang.toLowerCase() === lower) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith(lower.slice(0, 2)));
+      if (matched) utter.voice = matched;
 
-      let settled = false;
       let started = false;
       // Chromium 长句防静默保活：每 10s 轻触发一次 pause/resume
       const keepaliveTimer = globalThis.setInterval(() => {
@@ -182,107 +160,69 @@ export class WebSpeechProvider implements VoiceProvider {
           synth.resume();
         }
       }, 10_000);
+      const guardTimer = globalThis.setTimeout(
+        () => {
+          synth.cancel();
+          finish(
+            started ? resolve : () => reject(new Error("WebSpeech did not start within timeout")),
+          );
+        },
+        Math.max(15_000, text.length * 400),
+      );
 
-      // 保护定时器：按文本长度动态缩放超时，若从未触发 onstart 则 reject 以便触发原生 TTS / 提示音降级
-      const guardTimeoutMs = Math.max(15_000, text.length * 400);
-      const guardTimer = globalThis.setTimeout(() => {
-        synth.cancel();
-        if (!started) {
-          finish(() => reject(new Error("WebSpeech did not start within timeout")));
-        } else {
-          finish(resolve);
-        }
-      }, guardTimeoutMs);
-
-      const cleanup = () => {
+      const finish = createSettler(() => {
         globalThis.clearTimeout(guardTimer);
         globalThis.clearInterval(keepaliveTimer);
-        utter.onstart = null;
-        utter.onend = null;
-        utter.onerror = null;
-        if (this.activeUtterance === utter) {
-          this.activeUtterance = null;
-        }
-        if (this.activeResolve === onStop) {
-          this.activeResolve = null;
-        }
-      };
-
-      const finish = (cb: () => void) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        cb();
-      };
-
-      const onStop = () => {
-        finish(resolve);
-      };
+        utter.onstart = utter.onend = utter.onerror = null;
+        if (this.activeUtterance === utter) this.activeUtterance = null;
+        if (this.activeResolve === onStop) this.activeResolve = null;
+      });
+      const onStop = () => finish(resolve);
       this.activeResolve = onStop;
 
       utter.onstart = () => {
         started = true;
       };
-      utter.onend = () => {
-        finish(resolve);
-      };
+      utter.onend = () => finish(resolve);
       utter.onerror = (ev) => {
         // interrupted / canceled 属于主动打断，按正常结束处理避免误触发降级
-        if (ev.error === "interrupted" || ev.error === "canceled") {
-          finish(resolve);
-          return;
-        }
+        if (ev.error === "interrupted" || ev.error === "canceled") return finish(resolve);
         finish(() => reject(new Error(`WebSpeech error: ${ev.error}`)));
       };
-
       synth.speak(utter);
     });
   }
 
   stop(): void {
-    if (this.isSupported()) {
-      window.speechSynthesis.cancel();
-    }
+    if (this.isSupported()) window.speechSynthesis.cancel();
     this.activeResolve?.();
   }
 }
 
-/**
- * 3) Electron 主进程系统原生 TTS 兜底驱动（macOS say / Windows SAPI / Linux espeak-ng）。
- */
+/** 3) Electron 主进程系统原生 TTS 兜底驱动（macOS say / Windows SAPI / Linux espeak-ng）。 */
 export class ElectronNativeTtsProvider implements VoiceProvider {
   readonly id = "electron-native" as const;
-
   isSupported(): boolean {
     return typeof getDesktopTtsBridge()?.speak === "function";
   }
 
   async speak(text: string, opts: VoiceSpeakOptions): Promise<void> {
     const bridge = getDesktopTtsBridge();
-    if (!bridge?.speak) {
-      throw new Error("Electron native TTS bridge unavailable");
-    }
+    if (!bridge?.speak) throw new Error("Electron native TTS bridge unavailable");
     const res = await bridge.speak(text, {
       rate: opts.rate,
       volume: opts.volume,
       locale: opts.locale,
     });
-    if (!res.ok) {
-      throw new Error(res.error || "Electron native TTS failed");
-    }
+    if (!res.ok) throw new Error(res.error || "Electron native TTS failed");
   }
 
   stop(): void {
-    const bridge = getDesktopTtsBridge();
-    if (bridge?.stopSpeak) {
-      void bridge.stopSpeak();
-    }
+    void getDesktopTtsBridge()?.stopSpeak?.();
   }
 }
 
-/**
- * 4) 极端无任何语音包环境的 Web Audio 战术提示音兜底，确保现场绝不静默漏警。
- */
+/** 4) 极端无任何语音包环境的 Web Audio 战术提示音兜底，确保现场绝不静默漏警。 */
 export class BeepFallbackProvider implements VoiceProvider {
   readonly id = "beep-fallback" as const;
   private ctx: AudioContext | null = null;
@@ -292,30 +232,18 @@ export class BeepFallbackProvider implements VoiceProvider {
   private speakGen = 0;
 
   isSupported(): boolean {
-    return (
-      typeof window !== "undefined" &&
-      (typeof AudioContext !== "undefined" ||
-        typeof (window as Window & { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext !== "undefined")
-    );
+    return Boolean(getAudioContextCtor());
   }
 
   async speak(_text: string, opts: VoiceSpeakOptions): Promise<void> {
-    if (!this.isSupported()) return;
-    if (opts.volume <= 0) return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
+    const AudioCtx = getAudioContextCtor();
+    if (!AudioCtx || opts.volume <= 0) return;
 
     this.stop();
     const myGen = ++this.speakGen;
-
-    if (!this.ctx || this.ctx.state === "closed") {
-      this.ctx = new AudioCtx();
-    }
+    if (!this.ctx || this.ctx.state === "closed") this.ctx = new AudioCtx();
     if (this.ctx.state === "suspended") {
-      // 超时保护：防止浏览器自动播放策略挂起 resume() 导致调度队列死锁，并在提前 settle 时清理定时器
+      // 超时保护：防止浏览器自动播放策略挂起 resume() 导致调度队列死锁
       let resumeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
       try {
         await Promise.race([
@@ -325,20 +253,16 @@ export class BeepFallbackProvider implements VoiceProvider {
           }),
         ]);
       } finally {
-        if (resumeTimer !== null) {
-          globalThis.clearTimeout(resumeTimer);
-          resumeTimer = null;
-        }
+        clearTimer(resumeTimer);
       }
-      if (myGen !== this.speakGen) return;
-      if ((this.ctx.state as AudioContextState) !== "running") return;
+      if (myGen !== this.speakGen || (this.ctx.state as AudioContextState) !== "running") return;
     }
     if (myGen !== this.speakGen) return;
 
     const count = opts.priority === "urgent" ? 3 : 2;
     const freq = opts.priority === "urgent" ? 960 : 740;
     const now = this.ctx.currentTime;
-    const gainPeak = Math.max(0.01, Math.min(1, opts.volume) * 0.25);
+    const gainPeak = Math.max(0.01, clamp(opts.volume, 0, 1, 1.0) * 0.25);
 
     for (let i = 0; i < count; i++) {
       const osc = this.ctx.createOscillator();
@@ -365,22 +289,13 @@ export class BeepFallbackProvider implements VoiceProvider {
     }
 
     await new Promise<void>((resolve) => {
-      this.activeResolve = () => {
-        if (this.activeTimer !== null) {
-          globalThis.clearTimeout(this.activeTimer);
-          this.activeTimer = null;
-        }
+      const done = () => {
+        this.activeTimer = clearTimer(this.activeTimer);
         this.activeResolve = null;
         resolve();
       };
-      this.activeTimer = globalThis.setTimeout(
-        () => {
-          this.activeTimer = null;
-          this.activeResolve = null;
-          resolve();
-        },
-        count * 180 + 80,
-      );
+      this.activeResolve = done;
+      this.activeTimer = globalThis.setTimeout(done, count * 180 + 80);
     });
   }
 

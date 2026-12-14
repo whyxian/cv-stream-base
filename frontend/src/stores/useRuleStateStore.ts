@@ -6,38 +6,30 @@ interface RuleStateStore {
   statesByKey: Record<string, RuleStateSnapshot>;
   /** 最新本地化的后端规则元信息（含各规则的 state_machine 拓扑定义） */
   meta: StreamsMeta | null;
-  /** 更新后端元信息（切换语言或刷新元信息时同步） */
   setMeta: (meta: StreamsMeta | null) => void;
-  /** 建连或规则热重载时全量替换活跃快照 */
   replaceAll: (snapshots: RuleStateSnapshot[]) => void;
-  /** 收到增量 rule_state SSE 事件时原子更新单条状态机快照 */
   upsert: (snapshot: RuleStateSnapshot) => void;
-  /** 切换后端服务地址或断开连接时清空旧状态 */
   clear: () => void;
 }
+
+const isValidSnap = (s: RuleStateSnapshot): boolean =>
+  Boolean(s && typeof s.state_key === "string" && s.state_key);
 
 export const useRuleStateStore = create<RuleStateStore>((set) => ({
   statesByKey: {},
   meta: null,
-
-  setMeta: (meta) => {
-    set({ meta });
-  },
+  setMeta: (meta) => set({ meta }),
 
   replaceAll: (snapshots) => {
     const next: Record<string, RuleStateSnapshot> = {};
     for (const snap of snapshots) {
-      if (snap && typeof snap.state_key === "string" && snap.state_key) {
-        next[snap.state_key] = snap;
-      }
+      if (isValidSnap(snap)) next[snap.state_key] = snap;
     }
     set({ statesByKey: next });
   },
 
   upsert: (snapshot) => {
-    if (!snapshot || typeof snapshot.state_key !== "string" || !snapshot.state_key) {
-      return;
-    }
+    if (!isValidSnap(snapshot)) return;
     set((state) => {
       const existing = state.statesByKey[snapshot.state_key];
       if (
@@ -48,16 +40,9 @@ export const useRuleStateStore = create<RuleStateStore>((set) => ({
       ) {
         return state;
       }
-      return {
-        statesByKey: {
-          ...state.statesByKey,
-          [snapshot.state_key]: snapshot,
-        },
-      };
+      return { statesByKey: { ...state.statesByKey, [snapshot.state_key]: snapshot } };
     });
   },
 
-  clear: () => {
-    set({ statesByKey: {} });
-  },
+  clear: () => set({ statesByKey: {} }),
 }));

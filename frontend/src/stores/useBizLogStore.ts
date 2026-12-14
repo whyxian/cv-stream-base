@@ -31,27 +31,20 @@ let lastApiBaseUrl: string | null = null;
 const seenIds = new Set<string>();
 const clearedIds = new Set<string>();
 
-function normalizeBaseUrl(url: string): string {
-  return url.trim().replace(/\/+$/, "");
-}
+const normalizeBaseUrl = (url: string): string => url.trim().replace(/\/+$/, "");
 
 function sanitizeSseUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl, "http://localhost");
     parsed.searchParams.delete("token");
-    if (/^https?:\/\//i.test(rawUrl)) {
-      return parsed.toString();
-    }
-    return `${parsed.pathname}${parsed.search}`;
+    return /^https?:\/\//i.test(rawUrl) ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
   } catch {
     return rawUrl.replace(/([?&])token=[^&]*(&?)/, (_m, sep, trailing) => (trailing ? sep : ""));
   }
 }
 
 function recordClearedId(id: string): void {
-  if (clearedIds.has(id)) {
-    clearedIds.delete(id);
-  }
+  if (clearedIds.has(id)) clearedIds.delete(id);
   clearedIds.add(id);
   while (clearedIds.size > MAX_CLEARED_IDS) {
     const oldest = clearedIds.values().next().value;
@@ -67,6 +60,17 @@ function clearReconnectTimer(): void {
   }
 }
 
+function onSseJson<T>(es: EventSource, event: string, handler: (data: T) => void): void {
+  es.addEventListener(event, (evt) => {
+    if (activeEventSource !== es) return;
+    try {
+      handler(JSON.parse((evt as MessageEvent<string>).data) as T);
+    } catch {
+      // 忽略格式异常的 SSE 消息
+    }
+  });
+}
+
 export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
   entries: [],
   sseStatus: "disconnected",
@@ -75,25 +79,18 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
   connect: (apiBaseUrl) => {
     const normalizedBaseUrl = normalizeBaseUrl(apiBaseUrl);
     const url = buildBizLogSseUrl(normalizedBaseUrl, 150);
-    // 1) 幂等复用：目标地址（含鉴权参数）未变且连接已存在时直接返回，防止多处挂载重复建连
-    if (activeEventSource && activeRawSseUrl === url) {
-      return;
-    }
+    if (activeEventSource && activeRawSseUrl === url) return;
 
     const isServerSwitch = lastApiBaseUrl !== null && lastApiBaseUrl !== normalizedBaseUrl;
     lastApiBaseUrl = normalizedBaseUrl;
-
-    // 2) 切换后端地址前先关闭旧连接；若服务器地址发生切换则同步清空旧日志条目与状态机快照，
-    //    否则从保留条目重建 seenIds 防止同源重连补发 150 条重复日志
     get().disconnect();
+
     if (isServerSwitch) {
       clearedIds.clear();
       set({ entries: [] });
       useRuleStateStore.getState().setMeta(null);
     } else {
-      for (const entry of get().entries) {
-        seenIds.add(entry.id);
-      }
+      for (const entry of get().entries) seenIds.add(entry.id);
     }
 
     const openEventSource = () => {
@@ -102,7 +99,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
         activeEventSource = null;
       }
 
-      // 每次建连/退避重连时重新拼接 SSE URL，确保能携带最新 apiToken；对外状态仅暴露脱敏后 URL
+      // 每次建连/退避重连时重新拼接 SSE URL，确保携带最新 apiToken；对外仅暴露脱敏后 URL
       const currentUrl = buildBizLogSseUrl(normalizedBaseUrl, 150);
       activeRawSseUrl = currentUrl;
       lastOpenAt = Date.now();
@@ -118,82 +115,51 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
         set({ sseStatus: "connected" });
       };
 
-      // 3) 消费 biz_log 事件：按 entry.id 内存去重，超出上限时按 FIFO 淘汰旧日志并同步清理 seenIds 防内存泄漏
-      es.addEventListener("biz_log", (evt) => {
-        if (activeEventSource !== es) return;
-        try {
-          const entry = JSON.parse((evt as MessageEvent<string>).data) as BizLogEntry;
-          if (!entry || typeof entry.id !== "string") return;
-          if (seenIds.has(entry.id) || clearedIds.has(entry.id)) return;
-          seenIds.add(entry.id);
-          if (entry.voice) {
-            useVoiceStore.getState().handleIncomingLog(entry);
-          }
-          set((state) => {
-            const next = [...state.entries, entry];
-            if (next.length > MAX_IN_MEMORY_LOGS) {
-              const removed = next.splice(0, next.length - MAX_IN_MEMORY_LOGS);
-              for (const item of removed) seenIds.delete(item.id);
+      onSseJson<BizLogEntry>(es, "biz_log", (entry) => {
+        if (!entry || typeof entry.id !== "string") return;
+        if (seenIds.has(entry.id) || clearedIds.has(entry.id)) return;
+        seenIds.add(entry.id);
+        if (entry.voice) useVoiceStore.getState().handleIncomingLog(entry);
+        set((state) => {
+          const next = [...state.entries, entry];
+          if (next.length > MAX_IN_MEMORY_LOGS) {
+            for (const item of next.splice(0, next.length - MAX_IN_MEMORY_LOGS)) {
+              seenIds.delete(item.id);
             }
-            return { entries: next };
-          });
-        } catch {
-          // 忽略格式异常的 SSE 消息
-        }
-      });
-
-      // 3.1) 复用同一条 SSE 连接消费后处理状态机全量快照与增量跃迁事件（不污染业务日志框）
-      es.addEventListener("rule_state_snapshot", (evt) => {
-        if (activeEventSource !== es) return;
-        try {
-          const items = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot[];
-          if (Array.isArray(items)) {
-            useRuleStateStore.getState().replaceAll(items);
           }
-        } catch {
-          // 忽略格式异常的状态机快照
-        }
+          return { entries: next };
+        });
       });
 
-      es.addEventListener("rule_state", (evt) => {
-        if (activeEventSource !== es) return;
-        try {
-          const snap = JSON.parse((evt as MessageEvent<string>).data) as RuleStateSnapshot;
-          if (snap && typeof snap.state_key === "string") {
-            useRuleStateStore.getState().upsert(snap);
-          }
-        } catch {
-          // 忽略格式异常的状态机事件
-        }
+      onSseJson<RuleStateSnapshot[]>(es, "rule_state_snapshot", (items) => {
+        if (Array.isArray(items)) useRuleStateStore.getState().replaceAll(items);
       });
 
-      // 4) 断连处理：浏览器自动重试时保持 connecting；若进入 CLOSED 状态则主动指数退避重建连接，连续快速失败（如鉴权拒绝）后停止空转
+      onSseJson<RuleStateSnapshot>(es, "rule_state", (snap) => {
+        if (snap && typeof snap.state_key === "string") useRuleStateStore.getState().upsert(snap);
+      });
+
       es.onerror = () => {
         if (activeEventSource !== es) return;
         set({ sseStatus: "connecting" });
-        if (es.readyState === EventSource.CLOSED) {
-          es.close();
-          activeEventSource = null;
-          if (Date.now() - lastOpenAt < FAST_FAILURE_WINDOW_MS) {
-            consecutiveFastFailures += 1;
-          } else {
-            consecutiveFastFailures = 0;
-          }
-          if (consecutiveFastFailures >= MAX_CONSECUTIVE_FAST_FAILURES) {
-            activeRawSseUrl = null;
-            set({ sseStatus: "disconnected", connectedUrl: null });
-            return;
-          }
-          if (reconnectTimer === null) {
-            const delayMs = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
-            reconnectAttempt += 1;
-            reconnectTimer = globalThis.setTimeout(() => {
-              reconnectTimer = null;
-              if (get().connectedUrl !== null && lastApiBaseUrl === normalizedBaseUrl) {
-                openEventSource();
-              }
-            }, delayMs);
-          }
+        if (es.readyState !== EventSource.CLOSED) return;
+        es.close();
+        activeEventSource = null;
+        consecutiveFastFailures =
+          Date.now() - lastOpenAt < FAST_FAILURE_WINDOW_MS ? consecutiveFastFailures + 1 : 0;
+        if (consecutiveFastFailures >= MAX_CONSECUTIVE_FAST_FAILURES) {
+          activeRawSseUrl = null;
+          set({ sseStatus: "disconnected", connectedUrl: null });
+          return;
+        }
+        if (reconnectTimer === null) {
+          const delayMs = Math.min(30_000, 1000 * 2 ** reconnectAttempt++);
+          reconnectTimer = globalThis.setTimeout(() => {
+            reconnectTimer = null;
+            if (get().connectedUrl !== null && lastApiBaseUrl === normalizedBaseUrl) {
+              openEventSource();
+            }
+          }, delayMs);
         }
       };
     };
@@ -218,9 +184,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
   // 全量清空或按单路 streamId 清理时，记录已清理 ID 防止 SSE 重连补发复活旧日志
   clear: (streamId) => {
     if (!streamId) {
-      for (const entry of get().entries) {
-        recordClearedId(entry.id);
-      }
+      for (const entry of get().entries) recordClearedId(entry.id);
       seenIds.clear();
       set({ entries: [] });
       return;
