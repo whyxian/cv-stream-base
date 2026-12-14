@@ -9,6 +9,15 @@ export interface FeedbackMessage {
 }
 
 export interface ConfigSplitLayoutProps {
+  header: ReactNode;
+  sidebar: ReactNode;
+  centerHeader?: ReactNode;
+  footer?: ReactNode;
+  inspector?: ReactNode;
+  children: ReactNode;
+}
+
+export interface ConfigHeaderProps {
   /** 步骤索引徽章，如 /01、/02、/03 */
   step: string;
   icon: ReactNode;
@@ -17,100 +26,50 @@ export interface ConfigSplitLayoutProps {
   subtitle: string;
   dirty?: boolean;
   dirtyLabel?: string;
-  headerActions?: ReactNode;
-  sidebar: ReactNode;
-  centerHeader?: ReactNode;
+  actions?: ReactNode;
+}
+
+export interface ConfigFooterProps {
+  feedback?: FeedbackMessage | null;
+  feedbackNode?: ReactNode;
+  extra?: ReactNode;
+  dirty?: boolean;
+  saving?: boolean;
+  onReset?: () => void;
+  resetLabel?: string;
+  resetDisabled?: boolean;
+  onDelete?: () => void;
+  deleteLabel?: string;
+  deleteDisabled?: boolean;
+  onSave?: () => void;
+  saveLabel?: string;
+  saveDisabled?: boolean;
+}
+
+export interface ConfigCenterStateProps {
   loading?: boolean;
   loadingText?: string;
   error?: string | null;
   empty?: boolean;
   emptyText?: string;
   children: ReactNode;
-  inspector?: ReactNode;
-  feedback?: FeedbackMessage | null;
-  feedbackNode?: ReactNode;
-  onDelete?: () => void;
-  deleteLabel?: string;
-  deleteDisabled?: boolean;
-  onReset?: () => void;
-  resetLabel?: string;
-  resetDisabled?: boolean;
-  onSave?: () => void;
-  saveLabel?: string;
-  saveDisabled?: boolean;
-  saving?: boolean;
-  footerExtra?: ReactNode;
 }
 
 /**
  * 三栏配置工作区通用布局外壳（Palantir Gotham 暗色战术风）：
- * 统一承载顶栏（步骤徽章、标题、脏状态徽标、扩展操作）、20% 左侧列表、46% 中央表单+粘性底栏、34% 右侧实时检查器。
+ * 通过 header / sidebar / centerHeader / children / footer / inspector 显式插槽组合，避免巨型扁平 Props。
  */
 export function ConfigSplitLayout({
-  step,
-  icon,
-  title,
-  tag,
-  subtitle,
-  dirty = false,
-  dirtyLabel,
-  headerActions,
+  header,
   sidebar,
   centerHeader,
-  loading = false,
-  loadingText,
-  error,
-  empty = false,
-  emptyText,
-  children,
+  footer,
   inspector,
-  feedback,
-  feedbackNode,
-  onDelete,
-  deleteLabel,
-  deleteDisabled = false,
-  onReset,
-  resetLabel,
-  resetDisabled = false,
-  onSave,
-  saveLabel,
-  saveDisabled = false,
-  saving = false,
-  footerExtra,
+  children,
 }: ConfigSplitLayoutProps) {
-  const { t } = useI18n();
-  const hasFooter = Boolean(
-    onDelete || onReset || onSave || feedback || feedbackNode || footerExtra,
-  );
-
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
-      {/* 工作区顶栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--plt-hairline) px-6 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <span className="plt-mono text-[11px] text-(--plt-graphite)">{step}</span>
-            <span className="text-(--plt-silver)">{icon}</span>
-            <h2 className="text-sm font-semibold text-(--plt-ink-on-dark)">{title}</h2>
-            <span className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
-              {tag}
-            </span>
-            {dirty && (
-              <span
-                className="inline-flex items-center gap-1 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 px-1.5 py-0.5 text-[10px] text-(--plt-warning)"
-                aria-live="polite"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-(--plt-warning)" />
-                {dirtyLabel && <span className="plt-mono">{dirtyLabel}</span>}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-[11px] text-(--plt-graphite)">{subtitle}</p>
-        </div>
-        {headerActions && <div className="flex items-center gap-2">{headerActions}</div>}
-      </div>
-
-      {/* 三栏主体 */}
+      {header}
       <div
         className={clsx(
           "flex min-h-0 flex-1 overflow-hidden xl:grid",
@@ -120,97 +79,169 @@ export function ConfigSplitLayout({
         )}
       >
         {sidebar}
-
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
           {centerHeader}
-          <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
-            {loading ? (
-              <div className="flex h-full items-center justify-center text-(--plt-silver)">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                {loadingText ?? t("ui.modal.loading_config")}
-              </div>
-            ) : error ? (
-              <div className="rounded-xs border border-(--plt-error)/45 bg-(--plt-error)/10 px-4 py-3 text-xs text-(--plt-error)">
-                {error}
-              </div>
-            ) : empty ? (
-              <div className="flex h-full items-center justify-center text-(--plt-graphite)">
-                {emptyText}
-              </div>
-            ) : (
-              children
-            )}
-          </div>
+          <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">{children}</div>
+          {footer}
+        </div>
+        {inspector}
+      </div>
+    </div>
+  );
+}
 
-          {hasFooter && (
-            <div className="border-t border-(--plt-hairline) bg-(--plt-floor) px-6 py-3">
-              <div className="flex w-full items-center justify-between gap-3">
-                <div className="min-w-0 flex-1 text-xs">
-                  {feedbackNode ??
-                    (feedback && (
-                      <span
-                        className={clsx(
-                          "truncate",
-                          feedback.type === "ok"
-                            ? "text-(--plt-accent-bright)"
-                            : "text-(--plt-error)",
-                        )}
-                      >
-                        {feedback.text}
-                      </span>
-                    ))}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {footerExtra}
-                  {onReset && (
-                    <button
-                      type="button"
-                      disabled={saving || resetDisabled}
-                      onClick={onReset}
-                      className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-3 py-1.5 text-xs font-medium text-(--plt-silver) hover:border-white hover:text-white disabled:opacity-50"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      {resetLabel}
-                    </button>
-                  )}
-                  {onDelete && (
-                    <button
-                      type="button"
-                      disabled={saving || deleteDisabled}
-                      onClick={onDelete}
-                      className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-error)/50 bg-(--plt-error)/10 px-3 py-1.5 text-xs font-medium text-(--plt-error) hover:bg-(--plt-error)/20 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {deleteLabel ?? t("ui.modal.delete")}
-                    </button>
-                  )}
-                  {onSave && (
-                    <button
-                      type="button"
-                      disabled={saving || saveDisabled}
-                      onClick={onSave}
-                      className={clsx(
-                        "inline-flex items-center gap-1.5 rounded-sm px-4 py-1.5 text-xs font-semibold text-(--plt-surface) disabled:opacity-50",
-                        dirty
-                          ? "bg-white hover:bg-[#e6e6e6]"
-                          : "border border-(--plt-hairline-strong) bg-white/90 hover:bg-white",
-                      )}
-                    >
-                      {saving ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" />
-                      )}
-                      {saveLabel}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+/** 工作区顶栏：承载步骤徽章、标题、脏状态指示与右侧扩展操作。 */
+export function ConfigHeader({
+  step,
+  icon,
+  title,
+  tag,
+  subtitle,
+  dirty = false,
+  dirtyLabel,
+  actions,
+}: ConfigHeaderProps) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--plt-hairline) px-6 py-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2.5">
+          <span className="plt-mono text-[11px] text-(--plt-graphite)">{step}</span>
+          <span className="text-(--plt-silver)">{icon}</span>
+          <h2 className="text-sm font-semibold text-(--plt-ink-on-dark)">{title}</h2>
+          <span className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
+            {tag}
+          </span>
+          {dirty && (
+            <span
+              className="inline-flex items-center gap-1 rounded-xs border border-(--plt-warning)/50 bg-(--plt-warning)/10 px-1.5 py-0.5 text-[10px] text-(--plt-warning)"
+              aria-live="polite"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-(--plt-warning)" />
+              {dirtyLabel && <span className="plt-mono">{dirtyLabel}</span>}
+            </span>
           )}
         </div>
+        <p className="mt-0.5 text-[11px] text-(--plt-graphite)">{subtitle}</p>
+      </div>
+      {actions && <div className="flex items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
 
-        {inspector}
+/** 中央编辑区状态容器：统一处理加载中、错误提示与空态。 */
+export function ConfigCenterState({
+  loading = false,
+  loadingText,
+  error,
+  empty = false,
+  emptyText,
+  children,
+}: ConfigCenterStateProps) {
+  const { t } = useI18n();
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center text-(--plt-silver)">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        {loadingText ?? t("ui.modal.loading_config")}
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="rounded-xs border border-(--plt-error)/45 bg-(--plt-error)/10 px-4 py-3 text-xs text-(--plt-error)">
+        {error}
+      </div>
+    );
+  }
+  if (empty) {
+    return (
+      <div className="flex h-full items-center justify-center text-(--plt-graphite)">
+        {emptyText}
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+/** 工作区粘性底栏：统一承载反馈消息与重置/删除/保存操作。 */
+export function ConfigFooter({
+  feedback,
+  feedbackNode,
+  extra,
+  dirty = false,
+  saving = false,
+  onReset,
+  resetLabel,
+  resetDisabled = false,
+  onDelete,
+  deleteLabel,
+  deleteDisabled = false,
+  onSave,
+  saveLabel,
+  saveDisabled = false,
+}: ConfigFooterProps) {
+  const { t } = useI18n();
+  return (
+    <div className="border-t border-(--plt-hairline) bg-(--plt-floor) px-6 py-3">
+      <div className="flex w-full items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 text-xs">
+          {feedbackNode ??
+            (feedback && (
+              <span
+                className={clsx(
+                  "truncate",
+                  feedback.type === "ok" ? "text-(--plt-accent-bright)" : "text-(--plt-error)",
+                )}
+              >
+                {feedback.text}
+              </span>
+            ))}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {extra}
+          {onReset && (
+            <button
+              type="button"
+              disabled={saving || resetDisabled}
+              onClick={onReset}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-3 py-1.5 text-xs font-medium text-(--plt-silver) hover:border-white hover:text-white disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {resetLabel}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              disabled={saving || deleteDisabled}
+              onClick={onDelete}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-error)/50 bg-(--plt-error)/10 px-3 py-1.5 text-xs font-medium text-(--plt-error) hover:bg-(--plt-error)/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {deleteLabel ?? t("ui.modal.delete")}
+            </button>
+          )}
+          {onSave && (
+            <button
+              type="button"
+              disabled={saving || saveDisabled}
+              onClick={onSave}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-sm px-4 py-1.5 text-xs font-semibold text-(--plt-surface) disabled:opacity-50",
+                dirty
+                  ? "bg-white hover:bg-[#e6e6e6]"
+                  : "border border-(--plt-hairline-strong) bg-white/90 hover:bg-white",
+              )}
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              {saveLabel}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

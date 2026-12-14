@@ -6,7 +6,10 @@ import { fetchInferenceServices, saveInferenceServices } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { InferenceMeta, InferenceServiceConfig, RuleMeta } from "../types";
 import {
+  ConfigCenterState,
   ConfigField,
+  ConfigFooter,
+  ConfigHeader,
   ConfigInspector,
   ConfigListItem,
   ConfigParamsCard,
@@ -168,21 +171,27 @@ export function InferenceServicesEditor({
   return (
     <>
       <ConfigSplitLayout
-        step="/01"
-        icon={<Cpu className="h-4 w-4" />}
-        title={t("ui.nav.services")}
-        tag={t("ui.nav.services_tag")}
-        subtitle={t("ui.nav.services_desc")}
-        dirty={dirty}
-        loading={loading}
-        empty={!currentService}
-        emptyText={t("ui.modal.service_empty")}
-        feedback={feedback}
-        onDelete={currentService ? () => setConfirmDeleteOpen(true) : undefined}
-        onSave={() => void handleSave()}
-        saveLabel={t("ui.modal.service_save")}
-        saveDisabled={hasJsonError || hasInvalidService}
-        saving={saving}
+        header={
+          <ConfigHeader
+            step="/01"
+            icon={<Cpu className="h-4 w-4" />}
+            title={t("ui.nav.services")}
+            tag={t("ui.nav.services_tag")}
+            subtitle={t("ui.nav.services_desc")}
+            dirty={dirty}
+          />
+        }
+        footer={
+          <ConfigFooter
+            feedback={feedback}
+            dirty={dirty}
+            saving={saving}
+            onDelete={currentService ? () => setConfirmDeleteOpen(true) : undefined}
+            onSave={() => void handleSave()}
+            saveLabel={t("ui.modal.service_save")}
+            saveDisabled={hasJsonError || hasInvalidService}
+          />
+        }
         sidebar={
           <ConfigSidebar
             action={
@@ -282,74 +291,82 @@ export function InferenceServicesEditor({
           </ConfigInspector>
         }
       >
-        {currentService && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <ConfigField htmlFor="svc-id-input" label={t("ui.modal.service_id")}>
-                <input
-                  id="svc-id-input"
-                  value={currentService.service_id}
-                  onChange={(e) =>
-                    updateCurrent({ ...currentService, service_id: e.target.value.trim() })
-                  }
-                  className={clsx("plt-mono", INPUT_CLS)}
-                />
-              </ConfigField>
-              <ConfigField htmlFor="svc-name-input" label={t("ui.modal.service_name")}>
-                <input
-                  id="svc-name-input"
-                  value={currentService.name}
-                  onChange={(e) => updateCurrent({ ...currentService, name: e.target.value })}
-                  className={INPUT_CLS}
-                />
-              </ConfigField>
-            </div>
+        <ConfigCenterState
+          loading={loading}
+          empty={!currentService}
+          emptyText={t("ui.modal.service_empty")}
+        >
+          {currentService && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <ConfigField htmlFor="svc-id-input" label={t("ui.modal.service_id")}>
+                  <input
+                    id="svc-id-input"
+                    value={currentService.service_id}
+                    onChange={(e) =>
+                      updateCurrent({ ...currentService, service_id: e.target.value.trim() })
+                    }
+                    className={clsx("plt-mono", INPUT_CLS)}
+                  />
+                </ConfigField>
+                <ConfigField htmlFor="svc-name-input" label={t("ui.modal.service_name")}>
+                  <input
+                    id="svc-name-input"
+                    value={currentService.name}
+                    onChange={(e) => updateCurrent({ ...currentService, name: e.target.value })}
+                    className={INPUT_CLS}
+                  />
+                </ConfigField>
+              </div>
 
-            <ConfigField
-              htmlFor="svc-driver-select"
-              label={t("ui.modal.service_driver")}
-              hint={currentDriverMeta?.description}
-            >
-              <select
-                id="svc-driver-select"
-                value={currentService.driver}
-                onChange={(e) => {
-                  const nextDriver = e.target.value;
-                  const nextMeta = driverMetas.find((d) => d.name === nextDriver);
-                  updateCurrent({
-                    ...currentService,
-                    driver: nextDriver,
-                    output_mode: nextMeta?.output_mode ?? "json",
-                    params: {},
-                  });
-                }}
-                className="w-full rounded-sm border border-(--plt-hairline-strong) bg-(--plt-floor) px-3 py-2 text-white outline-none focus:border-white"
+              <ConfigField
+                htmlFor="svc-driver-select"
+                label={t("ui.modal.service_driver")}
+                hint={currentDriverMeta?.description}
               >
-                {driverMetas.map((dm) => (
-                  <option key={dm.name} value={dm.name}>
-                    {dm.label} ({dm.name} · {dm.output_mode.toUpperCase()})
-                  </option>
-                ))}
-              </select>
-            </ConfigField>
+                <select
+                  id="svc-driver-select"
+                  value={currentService.driver}
+                  onChange={(e) => {
+                    const nextDriver = e.target.value;
+                    const nextMeta = driverMetas.find((d) => d.name === nextDriver);
+                    updateCurrent({
+                      ...currentService,
+                      driver: nextDriver,
+                      output_mode: nextMeta?.output_mode ?? "json",
+                      params: {},
+                    });
+                  }}
+                  className="w-full rounded-sm border border-(--plt-hairline-strong) bg-(--plt-floor) px-3 py-2 text-white outline-none focus:border-white"
+                >
+                  {driverMetas.map((dm) => (
+                    <option key={dm.name} value={dm.name}>
+                      {dm.label} ({dm.name} · {dm.output_mode.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+              </ConfigField>
 
-            <ConfigParamsCard title={t("ui.modal.service_params_title")}>
-              <DynamicParamsForm
-                schema={currentDriverMeta?.params_schema}
-                value={currentService.params}
-                onChange={(nextParams) => updateCurrent({ ...currentService, params: nextParams })}
-                onValidationChange={setHasJsonError}
+              <ConfigParamsCard title={t("ui.modal.service_params_title")}>
+                <DynamicParamsForm
+                  schema={currentDriverMeta?.params_schema}
+                  value={currentService.params}
+                  onChange={(nextParams) =>
+                    updateCurrent({ ...currentService, params: nextParams })
+                  }
+                  onValidationChange={setHasJsonError}
+                />
+              </ConfigParamsCard>
+
+              <ConfigToggleCard
+                title={t("ui.modal.service_enable_title")}
+                description={t("ui.modal.service_enable_desc")}
+                checked={currentService.enabled}
+                onChange={(checked) => updateCurrent({ ...currentService, enabled: checked })}
               />
-            </ConfigParamsCard>
-
-            <ConfigToggleCard
-              title={t("ui.modal.service_enable_title")}
-              description={t("ui.modal.service_enable_desc")}
-              checked={currentService.enabled}
-              onChange={(checked) => updateCurrent({ ...currentService, enabled: checked })}
-            />
-          </div>
-        )}
+            </div>
+          )}
+        </ConfigCenterState>
       </ConfigSplitLayout>
 
       <ConfirmDialog

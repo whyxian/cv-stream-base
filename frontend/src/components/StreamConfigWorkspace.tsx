@@ -14,7 +14,13 @@ import {
 } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
-import { ConfigSplitLayout, type FeedbackMessage } from "./ConfigSplitLayout";
+import {
+  ConfigCenterState,
+  ConfigFooter,
+  ConfigHeader,
+  ConfigSplitLayout,
+  type FeedbackMessage,
+} from "./ConfigSplitLayout";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { BasicTab } from "./stream-config/BasicTab";
 import { CameraSidebar } from "./stream-config/CameraSidebar";
@@ -522,52 +528,61 @@ export function StreamConfigWorkspace({
   return (
     <>
       <ConfigSplitLayout
-        step="/02"
-        icon={<Cctv className="h-4 w-4" />}
-        title={t("ui.nav.cameras")}
-        tag={t("ui.nav.cameras_tag")}
-        subtitle={t("ui.nav.cameras_desc")}
-        dirty={pendingSaveCount > 0}
-        loading={loadingConfig}
-        error={loadError}
-        feedback={feedback}
-        onDelete={handleDelete}
-        onSave={() => void handleSave()}
-        saveLabel={
-          pendingSaveCount > 1
-            ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
-            : isCreating
-              ? t("ui.modal.save_create")
-              : t("ui.modal.save_update")
+        header={
+          <ConfigHeader
+            step="/02"
+            icon={<Cctv className="h-4 w-4" />}
+            title={t("ui.nav.cameras")}
+            tag={t("ui.nav.cameras_tag")}
+            subtitle={t("ui.nav.cameras_desc")}
+            dirty={pendingSaveCount > 0}
+            actions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleExport()}
+                  className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t("ui.modal.export_json")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {t("ui.modal.import_json")}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json"
+                  onChange={(e) => void handleImportFile(e)}
+                  className="hidden"
+                />
+              </>
+            }
+          />
         }
-        saveDisabled={Boolean(loadError) || hasRuleJsonError || !draft.stream_id || !draft.rtsp_url}
-        saving={saving}
-        headerActions={
-          <>
-            <button
-              type="button"
-              onClick={() => void handleExport()}
-              className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {t("ui.modal.export_json")}
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {t("ui.modal.import_json")}
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              onChange={(e) => void handleImportFile(e)}
-              className="hidden"
-            />
-          </>
+        footer={
+          <ConfigFooter
+            feedback={feedback}
+            dirty={pendingSaveCount > 0}
+            saving={saving}
+            onDelete={handleDelete}
+            onSave={() => void handleSave()}
+            saveLabel={
+              pendingSaveCount > 1
+                ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
+                : isCreating
+                  ? t("ui.modal.save_create")
+                  : t("ui.modal.save_update")
+            }
+            saveDisabled={
+              Boolean(loadError) || hasRuleJsonError || !draft.stream_id || !draft.rtsp_url
+            }
+          />
         }
         sidebar={
           <CameraSidebar
@@ -618,32 +633,34 @@ export function StreamConfigWorkspace({
           />
         }
       >
-        <div className="space-y-4">
-          {activeTab === "ingest" && (
-            <BasicTab
-              draft={draft}
-              isCreating={isCreating}
-              probing={probing}
-              probeResult={probeResult}
-              onChange={setDraft}
-              onProbe={() => void handleProbe()}
-            />
-          )}
-          {(activeTab === "reconnect" || activeTab === "publish") && (
-            <PipelineTab mode={activeTab} draft={draft} meta={meta} onChange={setDraft} />
-          )}
-          {activeTab === "inference" && (
-            <RulesTab
-              draft={draft}
-              meta={meta}
-              currentDriverMeta={currentDriverMeta}
-              currentOutputMode={currentOutputMode}
-              compatibleSingleRules={compatibleSingleRules}
-              onChange={setDraft}
-              onValidationChange={setHasRuleJsonError}
-            />
-          )}
-        </div>
+        <ConfigCenterState loading={loadingConfig} error={loadError}>
+          <div className="space-y-4">
+            {activeTab === "ingest" && (
+              <BasicTab
+                draft={draft}
+                isCreating={isCreating}
+                probing={probing}
+                probeResult={probeResult}
+                onChange={setDraft}
+                onProbe={() => void handleProbe()}
+              />
+            )}
+            {(activeTab === "reconnect" || activeTab === "publish") && (
+              <PipelineTab mode={activeTab} draft={draft} meta={meta} onChange={setDraft} />
+            )}
+            {activeTab === "inference" && (
+              <RulesTab
+                draft={draft}
+                meta={meta}
+                currentDriverMeta={currentDriverMeta}
+                currentOutputMode={currentOutputMode}
+                compatibleSingleRules={compatibleSingleRules}
+                onChange={setDraft}
+                onValidationChange={setHasRuleJsonError}
+              />
+            )}
+          </div>
+        </ConfigCenterState>
       </ConfigSplitLayout>
 
       <ConfirmDialog

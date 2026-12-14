@@ -169,7 +169,7 @@ class _BaseStateMachineRule:
 
     def __init__(self, voice_enabled: bool) -> None:
         self._voice_enabled = voice_enabled
-        self._step_idx = 0
+        self._step_index = 0
         self._entered_mono: float | None = None
         self._entered_wall: float | None = None
         self._cycle_count = 0
@@ -177,12 +177,14 @@ class _BaseStateMachineRule:
 
     def _step_timing(self, snapshot: FrameInferenceSnapshot) -> tuple[bool, float]:
         if self._entered_mono is None:
-            self._entered_mono, self._entered_wall = snapshot.mono_ts, snapshot.wall_ts
+            self._entered_mono = snapshot.mono_ts
+            self._entered_wall = snapshot.wall_ts
             return True, 0.0
         return False, max(0.0, snapshot.mono_ts - self._entered_mono)
 
     def _touch_entry(self, snapshot: FrameInferenceSnapshot) -> None:
-        self._entered_mono, self._entered_wall = snapshot.mono_ts, snapshot.wall_ts
+        self._entered_mono = snapshot.mono_ts
+        self._entered_wall = snapshot.wall_ts
 
     def _emit_snapshot(
         self,
@@ -225,8 +227,11 @@ class _BaseStateMachineRule:
         return _warn(msg_key, self._rule_name, msg_params, detail, voice)
 
     def reset(self) -> None:
-        self._step_idx = self._cycle_count = 0
-        self._entered_mono = self._entered_wall = self._last_snapshot = None
+        self._step_index = 0
+        self._cycle_count = 0
+        self._entered_mono = None
+        self._entered_wall = None
+        self._last_snapshot = None
 
 
 _ACTION_STEP_IDS: tuple[str, ...] = ("A", "B", "C", "D", "E")
@@ -253,8 +258,10 @@ class ActionSequenceParams(_VoiceParamsBase):
     @classmethod
     def _validate_step_labels(cls, value: str) -> str:
         labels = [s.strip() for s in value.split(",") if s.strip()]
-        if len(labels) != len(_ACTION_STEP_IDS) or len(set(labels)) != len(labels):
-            raise ValueError(f"step_labels must contain {len(_ACTION_STEP_IDS)} unique non-empty labels")
+        if len(labels) != len(_ACTION_STEP_IDS):
+            raise ValueError(f"step_labels must contain {len(_ACTION_STEP_IDS)} non-empty labels")
+        if len(set(labels)) != len(labels):
+            raise ValueError("step_labels must not contain duplicate labels")
         return ",".join(labels)
 
 
@@ -281,22 +288,24 @@ class ActionSequenceRule(_BaseStateMachineRule):
         is_first, elapsed = self._step_timing(snapshot)
         if is_first:
             self._status = "active"
-        expected = self._step_labels[(self._step_idx + 1) % len(_ACTION_STEP_IDS)]
+        expected = self._step_labels[(self._step_index + 1) % len(_ACTION_STEP_IDS)]
         label_hit = any(d.label == expected or d.state == expected for d in snapshot.result.detections)
         demo_hit = self._demo_step_interval_sec > 0 and elapsed >= self._demo_step_interval_sec
 
         if label_hit or demo_hit:
-            if self._step_idx == len(_ACTION_STEP_IDS) - 1:
+            if self._step_index == len(_ACTION_STEP_IDS) - 1:
                 self._cycle_count += 1
-                self._step_idx, self._status = 0, "active"
+                self._step_index = 0
+                self._status = "active"
             else:
-                self._step_idx += 1
-                self._status = "completed" if self._step_idx == len(_ACTION_STEP_IDS) - 1 else "active"
+                self._step_index += 1
+                self._status = "completed" if self._step_index == len(_ACTION_STEP_IDS) - 1 else "active"
             self._touch_entry(snapshot)
             self._timeout_alerted = False
         elif self._status != "completed" and elapsed >= self._step_timeout_sec and not self._timeout_alerted:
-            self._timeout_alerted, self._status = True, "fault"
-            sid = _ACTION_STEP_IDS[self._step_idx]
+            self._timeout_alerted = True
+            self._status = "fault"
+            sid = _ACTION_STEP_IDS[self._step_index]
             alerts = self._step_warn(
                 snapshot,
                 "log.biz.rule_step_timeout",
@@ -308,17 +317,21 @@ class ActionSequenceRule(_BaseStateMachineRule):
                 {"step": sid},
             )
 
-        st: Literal["active", "completed", "fault"] = (
-            "fault" if self._status == "fault" else "completed" if self._status == "completed" else "active"
-        )
+        if self._status == "fault":
+            st: Literal["active", "completed", "fault"] = "fault"
+        elif self._status == "completed":
+            st = "completed"
+        else:
+            st = "active"
         self._emit_snapshot(
-            snapshot, _ACTION_STEP_IDS[self._step_idx], list(_ACTION_STEP_IDS[: self._step_idx + 1]), st
+            snapshot, _ACTION_STEP_IDS[self._step_index], list(_ACTION_STEP_IDS[: self._step_index + 1]), st
         )
         return alerts
 
     def reset(self) -> None:
         super().reset()
-        self._timeout_alerted, self._status = False, "idle"
+        self._timeout_alerted = False
+        self._status = "idle"
 
 
 QC_BRANCH_STATE_MACHINE = StateMachineSpec(
@@ -372,15 +385,15 @@ class QcBranchFlowRule(_BaseStateMachineRule):
         scenario = _QC_DEMO_SCENARIOS[self._scenario_idx]
 
         if elapsed >= self._step_interval:
-            if self._step_idx >= len(scenario) - 1:
+            if self._step_index >= len(scenario) - 1:
                 self._cycle_count += 1
                 self._scenario_idx = (self._scenario_idx + 1) % len(_QC_DEMO_SCENARIOS)
-                self._step_idx = 0
+                self._step_index = 0
                 scenario = _QC_DEMO_SCENARIOS[self._scenario_idx]
             else:
-                self._step_idx += 1
+                self._step_index += 1
             self._touch_entry(snapshot)
-            if scenario[self._step_idx] == "D2":
+            if scenario[self._step_index] == "D2":
                 alerts = self._step_warn(
                     snapshot,
                     "log.biz.rule_qc_scrap",
@@ -391,11 +404,14 @@ class QcBranchFlowRule(_BaseStateMachineRule):
                     max(5.0, self._step_interval * 2),
                 )
 
-        cur = scenario[self._step_idx]
-        st: Literal["active", "completed", "fault"] = (
-            "fault" if cur == "D2" else "completed" if cur == "D1" else "active"
-        )
-        self._emit_snapshot(snapshot, cur, list(scenario[: self._step_idx + 1]), st)
+        cur = scenario[self._step_index]
+        if cur == "D2":
+            st: Literal["active", "completed", "fault"] = "fault"
+        elif cur == "D1":
+            st = "completed"
+        else:
+            st = "active"
+        self._emit_snapshot(snapshot, cur, list(scenario[: self._step_index + 1]), st)
         return alerts
 
     def reset(self) -> None:

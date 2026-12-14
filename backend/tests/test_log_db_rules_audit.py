@@ -271,7 +271,7 @@ def test_builtin_single_rules_window_hits_zero_mono_ts_and_label_validation() ->
     qc_rule.evaluate(make_snapshot(mono_ts=0.0))
     assert qc_rule._entered_mono == 0.0
     qc_rule.evaluate(make_snapshot(mono_ts=0.0))
-    assert qc_rule._step_idx == 0
+    assert qc_rule._step_index == 0
 
 
 def test_normalize_locale_rejects_invalid_q_values() -> None:

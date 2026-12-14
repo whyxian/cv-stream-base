@@ -50,6 +50,11 @@ def resolve_ffmpeg_binary(ffmpeg_bin: str = "ffmpeg") -> str | None:
     return None
 
 
+def _has_encoder_token(stdout: str, encoder: str) -> bool:
+    """精确匹配 `ffmpeg -encoders` 输出中的编码器名称，避免子串误判。"""
+    return encoder in {p[1] for line in stdout.splitlines() if len(p := line.split()) >= 2}
+
+
 def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
     """自动探测当前主机可用的最佳 H.264 编码器（优先硬编，不可用时回退 libx264）。"""
     resolved = resolve_ffmpeg_binary(ffmpeg_bin)
@@ -64,19 +69,36 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
         with _ENCODER_CACHE_LOCK:
             if resolved in _DETECTED_ENCODER_CACHE:
                 return _DETECTED_ENCODER_CACHE[resolved]
-        detected, transient_error = "libx264", False
+        detected = "libx264"
+        transient_error = False
         try:
             proc = subprocess.run(
                 [resolved, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=5, check=False
             )
         except Exception:
-            transient_error, proc = True, None
+            transient_error = True
+            proc = None
         if proc is not None:
-            tokens = {p[1] for line in proc.stdout.splitlines() if len(p := line.split()) >= 2}
             for enc in _HW_ENCODER_CANDIDATES:
-                if enc not in tokens:
+                if not _has_encoder_token(proc.stdout, enc):
                     continue
-                smoke = f"{resolved} -hide_banner -loglevel error -f lavfi -i color=c=black:s=160x120:r=5 -frames:v 1 -c:v {enc} -f null -".split()
+                smoke = [
+                    resolved,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=160x120:r=5",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    enc,
+                    "-f",
+                    "null",
+                    "-",
+                ]
                 try:
                     if subprocess.run(smoke, capture_output=True, timeout=5, check=False).returncode == 0:
                         detected = enc
@@ -176,8 +198,10 @@ class VideoPublisher:
                 raise RuntimeError("Cannot change resolution while VideoPublisher is running")
             with self._config_lock:
                 # H.264 编码要求宽高均为偶数
-                self._width, self._height = max(2, w // 2 * 2), max(2, h // 2 * 2)
-                self._placeholder_frame = self._placeholder_bytes = None
+                self._width = max(2, w // 2 * 2)
+                self._height = max(2, h // 2 * 2)
+                self._placeholder_frame = None
+                self._placeholder_bytes = None
         return self
 
     def set_bitrate(self, bitrate: str) -> VideoPublisher:
@@ -201,7 +225,8 @@ class VideoPublisher:
             self._keepalive_enabled = enabled
             if placeholder_text is not None:
                 self._placeholder_text = placeholder_text
-                self._placeholder_frame = self._placeholder_bytes = None
+                self._placeholder_frame = None
+                self._placeholder_bytes = None
         return self
 
     def start(self) -> VideoPublisher:
@@ -296,11 +321,14 @@ class VideoPublisher:
         with self._metrics_lock:
             enc = self._metrics.encoder
         gop = str(max(int(round(fps)), 10))
-        cmd = (
-            f"{self._ffmpeg_bin} -hide_banner -loglevel warning -f rawvideo -vcodec rawvideo -pix_fmt bgr24 "
-            f"-s {width}x{height} -r {fps} -i - -an -c:v {enc} -pix_fmt yuv420p "
-            f"-b:v {bitrate} -maxrate {bitrate} -bufsize {bitrate} -g {gop}"
-        ).split()
+        cmd = [
+            self._ffmpeg_bin,
+            *(
+                f"-hide_banner -loglevel warning -f rawvideo -vcodec rawvideo -pix_fmt bgr24 "
+                f"-s {width}x{height} -r {fps} -i - -an -c:v {enc} -pix_fmt yuv420p "
+                f"-b:v {bitrate} -maxrate {bitrate} -bufsize {bitrate} -g {gop}"
+            ).split(),
+        ]
         cmd.extend(_ENCODER_ARGS.get(enc, ()))
         cmd.extend(["-f", "rtsp", "-rtsp_transport", "tcp", "-timeout", "5000000", target_url])
         return cmd

@@ -1045,11 +1045,98 @@ class ScopedLogger:
     ) -> None:
         self._emit_dev("ERROR", message, code=code, exc=exc, write_ai=True, capture_source=True, context=context)
 
-    def biz_info(self, biz_msg: str = "", *, deduplicate: bool = False, **kwargs: Any) -> BizLogEntry | None:
-        return self._emit_biz("INFO", biz_msg, deduplicate=deduplicate, **kwargs)
+    def biz_info(
+        self,
+        biz_msg: str = "",
+        *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
+        code: ErrorCode | str | None = None,
+        hint: str | None = None,
+        dev_msg: str | None = None,
+        context: dict[str, Any] | None = None,
+        exc: BaseException | None = None,
+        deduplicate: bool = False,
+        frame_id: int | None = None,
+        trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
+    ) -> BizLogEntry | None:
+        return self._emit_biz(
+            "INFO",
+            biz_msg,
+            message_key=message_key,
+            message_params=message_params,
+            code=code,
+            hint=hint,
+            dev_msg=dev_msg,
+            context=context,
+            exc=exc,
+            deduplicate=deduplicate,
+            frame_id=frame_id,
+            trace_id=trace_id,
+            voice=voice,
+        )
 
-    def biz_warning(self, biz_msg: str = "", *, deduplicate: bool = True, **kwargs: Any) -> BizLogEntry | None:
-        return self._emit_biz("WARNING", biz_msg, deduplicate=deduplicate, **kwargs)
+    def biz_warning(
+        self,
+        biz_msg: str = "",
+        *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
+        code: ErrorCode | str | None = None,
+        hint: str | None = None,
+        dev_msg: str | None = None,
+        context: dict[str, Any] | None = None,
+        exc: BaseException | None = None,
+        deduplicate: bool = True,
+        frame_id: int | None = None,
+        trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
+    ) -> BizLogEntry | None:
+        return self._emit_biz(
+            "WARNING",
+            biz_msg,
+            message_key=message_key,
+            message_params=message_params,
+            code=code,
+            hint=hint,
+            dev_msg=dev_msg,
+            context=context,
+            exc=exc,
+            deduplicate=deduplicate,
+            frame_id=frame_id,
+            trace_id=trace_id,
+            voice=voice,
+        )
 
-    def biz_error(self, biz_msg: str = "", *, deduplicate: bool = True, **kwargs: Any) -> BizLogEntry | None:
-        return self._emit_biz("ERROR", biz_msg, deduplicate=deduplicate, **kwargs)
+    def biz_error(
+        self,
+        biz_msg: str = "",
+        *,
+        message_key: str | None = None,
+        message_params: dict[str, Any] | None = None,
+        code: ErrorCode | str | None = None,
+        hint: str | None = None,
+        dev_msg: str | None = None,
+        context: dict[str, Any] | None = None,
+        exc: BaseException | None = None,
+        deduplicate: bool = True,
+        frame_id: int | None = None,
+        trace_id: str | None = None,
+        voice: dict[str, Any] | None = None,
+    ) -> BizLogEntry | None:
+        return self._emit_biz(
+            "ERROR",
+            biz_msg,
+            message_key=message_key,
+            message_params=message_params,
+            code=code,
+            hint=hint,
+            dev_msg=dev_msg,
+            context=context,
+            exc=exc,
+            deduplicate=deduplicate,
+            frame_id=frame_id,
+            trace_id=trace_id,
+            voice=voice,
+        )

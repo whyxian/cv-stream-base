@@ -6,7 +6,10 @@ import { fetchMultiStreamRules, saveMultiStreamRules } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { MultiStreamRuleConfig, RuleMeta } from "../types";
 import {
+  ConfigCenterState,
   ConfigField,
+  ConfigFooter,
+  ConfigHeader,
   ConfigInspector,
   ConfigListItem,
   ConfigParamsCard,
@@ -216,28 +219,34 @@ export function MultiRulesEditor({
   return (
     <>
       <ConfigSplitLayout
-        step="/03"
-        icon={<GitMerge className="h-4 w-4" />}
-        title={t("ui.nav.rules")}
-        tag={t("ui.nav.rules_tag")}
-        subtitle={t("ui.nav.rules_desc")}
-        dirty={dirty}
-        loading={loading}
-        empty={!currentRule}
-        emptyText={t("ui.modal.multi_empty")}
-        feedback={feedback}
-        feedbackNode={
-          duplicateIndexSet.size > 0 ? (
-            <span className="truncate text-(--plt-error)">
-              {t("ui.modal.multi_duplicate_warn")}
-            </span>
-          ) : undefined
+        header={
+          <ConfigHeader
+            step="/03"
+            icon={<GitMerge className="h-4 w-4" />}
+            title={t("ui.nav.rules")}
+            tag={t("ui.nav.rules_tag")}
+            subtitle={t("ui.nav.rules_desc")}
+            dirty={dirty}
+          />
         }
-        onDelete={currentRule ? () => setConfirmDeleteOpen(true) : undefined}
-        onSave={() => void handleSave()}
-        saveLabel={t("ui.modal.multi_save")}
-        saveDisabled={duplicateIndexSet.size > 0 || hasJsonError || hasInvalidRule}
-        saving={saving}
+        footer={
+          <ConfigFooter
+            feedback={feedback}
+            feedbackNode={
+              duplicateIndexSet.size > 0 ? (
+                <span className="truncate text-(--plt-error)">
+                  {t("ui.modal.multi_duplicate_warn")}
+                </span>
+              ) : undefined
+            }
+            dirty={dirty}
+            saving={saving}
+            onDelete={currentRule ? () => setConfirmDeleteOpen(true) : undefined}
+            onSave={() => void handleSave()}
+            saveLabel={t("ui.modal.multi_save")}
+            saveDisabled={duplicateIndexSet.size > 0 || hasJsonError || hasInvalidRule}
+          />
+        }
         sidebar={
           <ConfigSidebar
             action={
@@ -331,101 +340,107 @@ export function MultiRulesEditor({
           </ConfigInspector>
         }
       >
-        {currentRule && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <ConfigField htmlFor="multi-rule-id" label={t("ui.modal.multi_rule_id")}>
-                <input
-                  id="multi-rule-id"
-                  value={currentRule.rule_id}
-                  onChange={(e) =>
-                    updateCurrent({ ...currentRule, rule_id: e.target.value.trim() })
-                  }
-                  className={clsx("plt-mono", INPUT_CLS)}
-                />
-              </ConfigField>
-              <ConfigField htmlFor="multi-rule-name" label={t("ui.modal.multi_rule_name")}>
-                <input
-                  id="multi-rule-name"
-                  value={currentRule.name}
-                  onChange={(e) => updateCurrent({ ...currentRule, name: e.target.value })}
-                  className={INPUT_CLS}
-                />
-              </ConfigField>
-            </div>
-
-            <div className="space-y-2 rounded-xs border border-(--plt-hairline) bg-(--plt-floor) p-3">
-              <div className="font-medium text-white">{t("ui.modal.multi_streams_label")}</div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {streams.map((st) => {
-                  const checked = currentRule.stream_ids.includes(st.stream_id);
-                  return (
-                    <label
-                      key={st.stream_id}
-                      className={clsx(
-                        "flex cursor-pointer items-center gap-2 rounded-xs border px-2.5 py-1.5 transition-colors",
-                        checked
-                          ? "border-(--plt-accent-bright) bg-(--plt-accent)/25 text-white"
-                          : "border-(--plt-hairline) bg-(--plt-surface) text-(--plt-silver) hover:border-(--plt-hairline-strong)",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleStreamId(st.stream_id)}
-                        className="h-3.5 w-3.5 accent-(--plt-accent)"
-                      />
-                      <span className="truncate text-[11px]">
-                        {st.name}{" "}
-                        <span className="plt-mono text-[10px] text-(--plt-graphite)">
-                          ({st.stream_id})
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
+        <ConfigCenterState
+          loading={loading}
+          empty={!currentRule}
+          emptyText={t("ui.modal.multi_empty")}
+        >
+          {currentRule && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <ConfigField htmlFor="multi-rule-id" label={t("ui.modal.multi_rule_id")}>
+                  <input
+                    id="multi-rule-id"
+                    value={currentRule.rule_id}
+                    onChange={(e) =>
+                      updateCurrent({ ...currentRule, rule_id: e.target.value.trim() })
+                    }
+                    className={clsx("plt-mono", INPUT_CLS)}
+                  />
+                </ConfigField>
+                <ConfigField htmlFor="multi-rule-name" label={t("ui.modal.multi_rule_name")}>
+                  <input
+                    id="multi-rule-name"
+                    value={currentRule.name}
+                    onChange={(e) => updateCurrent({ ...currentRule, name: e.target.value })}
+                    className={INPUT_CLS}
+                  />
+                </ConfigField>
               </div>
-              <div className="xl:hidden">{needTwoWarning}</div>
-            </div>
 
-            <ConfigField
-              htmlFor="multi-rule-type"
-              label={t("ui.modal.multi_rule_type")}
-              hint={currentRuleMeta?.description}
-            >
-              <select
-                id="multi-rule-type"
-                value={currentRule.rule}
-                onChange={(e) =>
-                  updateCurrent({ ...currentRule, rule: e.target.value, params: {} })
-                }
-                className="w-full rounded-sm border border-(--plt-hairline-strong) bg-(--plt-floor) px-3 py-2 text-white outline-none focus:border-white"
+              <div className="space-y-2 rounded-xs border border-(--plt-hairline) bg-(--plt-floor) p-3">
+                <div className="font-medium text-white">{t("ui.modal.multi_streams_label")}</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {streams.map((st) => {
+                    const checked = currentRule.stream_ids.includes(st.stream_id);
+                    return (
+                      <label
+                        key={st.stream_id}
+                        className={clsx(
+                          "flex cursor-pointer items-center gap-2 rounded-xs border px-2.5 py-1.5 transition-colors",
+                          checked
+                            ? "border-(--plt-accent-bright) bg-(--plt-accent)/25 text-white"
+                            : "border-(--plt-hairline) bg-(--plt-surface) text-(--plt-silver) hover:border-(--plt-hairline-strong)",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStreamId(st.stream_id)}
+                          className="h-3.5 w-3.5 accent-(--plt-accent)"
+                        />
+                        <span className="truncate text-[11px]">
+                          {st.name}{" "}
+                          <span className="plt-mono text-[10px] text-(--plt-graphite)">
+                            ({st.stream_id})
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="xl:hidden">{needTwoWarning}</div>
+              </div>
+
+              <ConfigField
+                htmlFor="multi-rule-type"
+                label={t("ui.modal.multi_rule_type")}
+                hint={currentRuleMeta?.description}
               >
-                {multiRuleMetas.map((rm) => (
-                  <option key={rm.name} value={rm.name}>
-                    {rm.label} ({rm.name})
-                  </option>
-                ))}
-              </select>
-            </ConfigField>
+                <select
+                  id="multi-rule-type"
+                  value={currentRule.rule}
+                  onChange={(e) =>
+                    updateCurrent({ ...currentRule, rule: e.target.value, params: {} })
+                  }
+                  className="w-full rounded-sm border border-(--plt-hairline-strong) bg-(--plt-floor) px-3 py-2 text-white outline-none focus:border-white"
+                >
+                  {multiRuleMetas.map((rm) => (
+                    <option key={rm.name} value={rm.name}>
+                      {rm.label} ({rm.name})
+                    </option>
+                  ))}
+                </select>
+              </ConfigField>
 
-            <ConfigParamsCard title={t("ui.modal.multi_params_title")}>
-              <DynamicParamsForm
-                schema={currentRuleMeta?.params_schema}
-                value={currentRule.params}
-                onChange={(nextParams) => updateCurrent({ ...currentRule, params: nextParams })}
-                onValidationChange={setHasJsonError}
+              <ConfigParamsCard title={t("ui.modal.multi_params_title")}>
+                <DynamicParamsForm
+                  schema={currentRuleMeta?.params_schema}
+                  value={currentRule.params}
+                  onChange={(nextParams) => updateCurrent({ ...currentRule, params: nextParams })}
+                  onValidationChange={setHasJsonError}
+                />
+              </ConfigParamsCard>
+
+              <ConfigToggleCard
+                title={t("ui.modal.multi_enable_title")}
+                description={t("ui.modal.multi_enable_desc")}
+                checked={currentRule.enabled}
+                onChange={(checked) => updateCurrent({ ...currentRule, enabled: checked })}
               />
-            </ConfigParamsCard>
-
-            <ConfigToggleCard
-              title={t("ui.modal.multi_enable_title")}
-              description={t("ui.modal.multi_enable_desc")}
-              checked={currentRule.enabled}
-              onChange={(checked) => updateCurrent({ ...currentRule, enabled: checked })}
-            />
-          </div>
-        )}
+            </div>
+          )}
+        </ConfigCenterState>
       </ConfigSplitLayout>
 
       <ConfirmDialog
