@@ -20,58 +20,284 @@ import type { BizLogEntry, BizLogLevel } from "../types";
 import { Tooltip } from "./Tooltip";
 
 export interface BizLogPanelProps {
-  /**
-   * - "fixed"：固定绑定单个 `streamId`（适合“每路视频流配一个独立日志框”的场景）。
-   * - "switchable"：提供流切换下拉框，并支持开启“跟随当前选中画面”联动。
-   */
   mode: "fixed" | "switchable";
-  /** `mode="fixed"` 时必填的流 ID。 */
   streamId?: string;
-  /** 视频墙当前选中的焦点流 ID（开启“跟随选中画面”时生效）。 */
   activeStreamId?: string | null;
-  /** `mode="switchable"` 时是否默认开启跟随焦点画面。 */
   defaultFollowFocus?: boolean;
   title?: string;
   compact?: boolean;
   className?: string;
 }
 
-const LEVEL_STYLES: Record<
-  BizLogLevel,
-  { dot: string; labelKey: MessageKey; text: string; border: string }
-> = {
+const LVL: Record<BizLogLevel, { dot: string; key: MessageKey; text: string; border: string }> = {
   INFO: {
-    dot: "bg-[#3d8b68]",
-    labelKey: "ui.logs.level_info",
-    text: "text-[#aaaaaa]",
-    border: "border-l-[#2b5945]",
+    dot: "bg-(--plt-accent-bright)",
+    key: "ui.logs.level_info",
+    text: "text-(--plt-silver)",
+    border: "border-l-(--plt-accent)",
   },
   WARNING: {
-    dot: "bg-[#d4a017]",
-    labelKey: "ui.logs.level_warning",
-    text: "text-[#d4a017]",
-    border: "border-l-[#d4a017]",
+    dot: "bg-(--plt-warning)",
+    key: "ui.logs.level_warning",
+    text: "text-(--plt-warning)",
+    border: "border-l-(--plt-warning)",
   },
   ERROR: {
-    dot: "bg-[#ff4136]",
-    labelKey: "ui.logs.level_error",
-    text: "text-[#ff4136]",
-    border: "border-l-[#ff4136]",
+    dot: "bg-(--plt-error)",
+    key: "ui.logs.level_error",
+    text: "text-(--plt-error)",
+    border: "border-l-(--plt-error)",
   },
 };
 
-function formatTime(iso: string): string {
-  const idx = iso.indexOf("T");
-  if (idx === -1) return iso;
-  return iso.slice(idx + 1, idx + 9);
+const MONO_TAG = "plt-mono border border-(--plt-hairline) bg-(--plt-surface) px-1.5 text-[10px]";
+const FIELD_CLS =
+  "plt-mono rounded-[3px] border border-(--plt-hairline) bg-(--plt-surface) text-white outline-none focus:border-white";
+const fmtTime = (iso: string) =>
+  iso.includes("T") ? iso.slice(iso.indexOf("T") + 1, iso.indexOf("T") + 9) : iso;
+
+function LogEntryRow({
+  entry,
+  loc,
+  showStream,
+  fullTs,
+  copied,
+  onCopy,
+}: {
+  entry: BizLogEntry;
+  loc: { message: string; hint?: string | null };
+  showStream?: boolean;
+  fullTs?: boolean;
+  copied?: boolean;
+  onCopy?: (e: BizLogEntry) => void;
+}) {
+  const { t } = useI18n();
+  const s = LVL[entry.level];
+  return (
+    <div
+      className={clsx(
+        "border-l-2",
+        fullTs ? "px-4 py-2.5" : "px-3 py-2 transition-colors hover:bg-(--plt-surface)/80",
+        s.border,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={clsx(
+              "plt-mono text-(--plt-graphite)",
+              fullTs ? "text-[11px]" : "text-[10px]",
+            )}
+          >
+            {fullTs ? entry.ts : fmtTime(entry.ts)}
+          </span>
+          <span className="inline-flex items-center gap-1 text-[10px] font-medium">
+            <span className={clsx("h-1.5 w-1.5 rounded-full", s.dot)} />
+            <span className={s.text}>{t(s.key)}</span>
+          </span>
+          {showStream && (entry.stream_name || entry.stream_id) && (
+            <span className={clsx(MONO_TAG, "text-(--plt-silver)")}>
+              {entry.stream_name || entry.stream_id}
+            </span>
+          )}
+          {entry.error_code &&
+            (onCopy ? (
+              <Tooltip label={t("ui.logs.copy_error")} align="left">
+                <button
+                  type="button"
+                  onClick={() => onCopy(entry)}
+                  className="plt-mono inline-flex items-center gap-1 rounded-xs border border-(--plt-error)/50 bg-(--plt-error)/15 px-1.5 text-[10px] font-semibold text-(--plt-error) hover:bg-(--plt-error)/25"
+                >
+                  {entry.error_code}
+                  {copied ? (
+                    <Check className="h-2.5 w-2.5 text-(--plt-accent-bright)" />
+                  ) : (
+                    <Copy className="h-2.5 w-2.5" />
+                  )}
+                </button>
+              </Tooltip>
+            ) : (
+              <span className="plt-mono text-[11px] font-semibold text-(--plt-error)">
+                {entry.error_code}
+              </span>
+            ))}
+        </div>
+        {!fullTs && entry.repeat_count > 1 && (
+          <span className={clsx(MONO_TAG, "text-(--plt-warning)")}>×{entry.repeat_count}</span>
+        )}
+      </div>
+      <p className={clsx("mt-1 text-white/90", !fullTs && "leading-relaxed")}>{loc.message}</p>
+      {loc.hint && (
+        <p className="mt-0.5 text-[11px] text-(--plt-graphite)">
+          {t("ui.logs.hint_prefix", { hint: loc.hint })}
+        </p>
+      )}
+    </div>
+  );
 }
 
-/**
- * 通用现场业务日志展示框（Palantir Gotham 暗色战术风），同时覆盖两种常见形态：
- *   1) 单流专属日志框（`mode="fixed"`）
- *   2) 全局可切换 / 跟随画面焦点的日志框（`mode="switchable"`）
- * 内置近 15 天历史复盘弹窗与一键导出 `.log` 文件供 IT 排查。
- */
+function LogHistoryModal({
+  apiBaseUrl,
+  streamId,
+  level,
+  keyword,
+  onClose,
+}: {
+  apiBaseUrl: string;
+  streamId: string | null;
+  level: BizLogLevel | "ALL";
+  keyword: string;
+  onClose: () => void;
+}) {
+  const { t, formatBizLog } = useI18n();
+  const [dates, setDates] = useState<string[]>([]);
+  const [date, setDate] = useState("");
+  const [entries, setEntries] = useState<BizLogEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [dlErr, setDlErr] = useState<string | null>(null);
+  const titleId = useId();
+  const dateId = useId();
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void fetchBizLogDates(apiBaseUrl, ctrl.signal)
+      .then((list) => {
+        if (!ctrl.signal.aborted) {
+          setDates(list);
+          if (list.length > 0) setDate((c) => c || list[0]);
+        }
+      })
+      .catch(() => !ctrl.signal.aborted && setDates([]));
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      ctrl.abort();
+      window.removeEventListener("keydown", onKey);
+      if (prev?.isConnected) prev.focus();
+    };
+  }, [apiBaseUrl, onClose]);
+
+  useEffect(() => {
+    if (!date) return;
+    const ctrl = new AbortController();
+    setLoading(true);
+    void fetchBizLogHistory(
+      apiBaseUrl,
+      {
+        date,
+        streamId: streamId ?? undefined,
+        level: level === "ALL" ? "" : level,
+        keyword: keyword || undefined,
+      },
+      ctrl.signal,
+    )
+      .then((list) => !ctrl.signal.aborted && setEntries(list))
+      .catch(() => !ctrl.signal.aborted && setEntries([]))
+      .finally(() => !ctrl.signal.aborted && setLoading(false));
+    return () => ctrl.abort();
+  }, [date, apiBaseUrl, streamId, level, keyword]);
+
+  const handleDownload = async () => {
+    if (!date || downloading) return;
+    setDownloading(true);
+    setDlErr(null);
+    try {
+      await downloadBizLogFile(apiBaseUrl, date, "log");
+    } catch (err) {
+      setDlErr(err instanceof Error ? err.message : t("ui.logs.download_failed"));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+    >
+      <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-xs border border-(--plt-hairline-strong) bg-(--plt-surface) shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+        <div className="flex items-center justify-between border-b border-(--plt-hairline) px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="plt-mono text-[11px] text-(--plt-graphite)">/0.2.1</span>
+            <History className="h-4 w-4 text-(--plt-silver)" />
+            <span id={titleId} className="text-sm font-semibold text-white">
+              {t("ui.logs.history_title")}
+            </span>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            aria-label={t("ui.common.close")}
+            onClick={onClose}
+            className="rounded-[3px] p-1 text-(--plt-silver) hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-(--plt-hairline) bg-(--plt-floor) px-4 py-2.5">
+          <label htmlFor={dateId} className="text-xs text-(--plt-silver)">
+            {t("ui.logs.select_date")}
+          </label>
+          <select
+            id={dateId}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className={clsx(FIELD_CLS, "px-2 py-1 text-xs")}
+          >
+            {dates.length === 0 ? (
+              <option value="">{t("ui.logs.no_history_files")}</option>
+            ) : (
+              dates.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))
+            )}
+          </select>
+          {dlErr && <span className="text-[11px] text-(--plt-error)">{dlErr}</span>}
+          {date && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={() => void handleDownload()}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-white px-3 py-1.5 text-xs font-semibold text-(--plt-surface) hover:bg-[#e6e6e6] disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("ui.logs.download_daily_log")}
+            </button>
+          )}
+        </div>
+        <div className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-(--plt-floor) text-xs">
+          {loading ? (
+            <div className="py-12 text-center text-(--plt-silver)">
+              {t("ui.logs.loading_history")}
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="py-12 text-center text-(--plt-graphite)">
+              {t("ui.logs.empty_history")}
+            </div>
+          ) : (
+            entries.map((e) => <LogEntryRow key={e.id} entry={e} loc={formatBizLog(e)} fullTs />)
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 通用现场业务日志展示框（Palantir Gotham 暗色战术风） */
 export function BizLogPanel({
   mode,
   streamId,
@@ -88,47 +314,28 @@ export function BizLogPanel({
   const sseStatus = useBizLogStore((s) => s.sseStatus);
   const clearLogs = useBizLogStore((s) => s.clear);
 
-  const [selectedStream, setSelectedStream] = useState<string>("all");
-  const [followFocus, setFollowFocus] = useState<boolean>(defaultFollowFocus);
+  const [selectedStream, setSelectedStream] = useState("all");
+  const [followFocus, setFollowFocus] = useState(defaultFollowFocus);
   const [levelFilter, setLevelFilter] = useState<BizLogLevel | "ALL">("ALL");
-  const [keyword, setKeyword] = useState<string>("");
-  const [debouncedKeyword, setDebouncedKeyword] = useState<string>("");
-  const [paused, setPaused] = useState<boolean>(false);
+  const [keyword, setKeyword] = useState("");
+  const [debouncedKw, setDebouncedKw] = useState("");
+  const [paused, setPaused] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  // 历史复盘弹窗状态
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [dates, setDates] = useState<string[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>("");
-  const [historyEntries, setHistoryEntries] = useState<BizLogEntry[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [downloadingLog, setDownloadingLog] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const historyTitleId = useId();
-  const historyDateId = useId();
-  const historyCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedKeyword(keyword.trim());
-    }, 300);
-    return () => window.clearTimeout(timer);
+    const tm = window.setTimeout(() => setDebouncedKw(keyword.trim()), 300);
+    return () => window.clearTimeout(tm);
   }, [keyword]);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  // 1) 双模式目标流解析：
-  //    - fixed 模式：锁定组件绑定的单个 streamId（单流专属日志框）
-  //    - switchable 模式：开启“跟随焦点”且存在有效焦点流时追踪 activeStreamId，否则按手动下拉框过滤（all 代表全量）
   const effectiveStreamId =
     mode === "fixed"
       ? (streamId ?? null)
@@ -137,258 +344,154 @@ export function BizLogPanel({
         : selectedStream === "all"
           ? null
           : selectedStream;
-
   const localizedEntries = useMemo(
-    () => entries.map((entry) => ({ entry, localized: formatBizLog(entry) })),
+    () => entries.map((entry) => ({ entry, loc: formatBizLog(entry) })),
     [entries, formatBizLog],
   );
 
-  // 2) 对实时日志池执行组合过滤：流 ID -> 级别 -> 多字段关键词（当前语言翻译正文、排查建议、错误码、流名称）
   const filteredEntries = useMemo(() => {
-    const kw = debouncedKeyword.toLowerCase();
-    return localizedEntries.filter(({ entry, localized }) => {
+    const kw = debouncedKw.toLowerCase();
+    return localizedEntries.filter(({ entry, loc }) => {
       if (effectiveStreamId && entry.stream_id !== effectiveStreamId) return false;
       if (levelFilter !== "ALL" && entry.level !== levelFilter) return false;
-      if (kw) {
-        const hay =
-          `${localized.message} ${localized.hint ?? ""} ${entry.message} ${entry.error_code ?? ""} ${entry.stream_name ?? ""}`.toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
-      return true;
+      return (
+        !kw ||
+        `${loc.message} ${loc.hint ?? ""} ${entry.message} ${entry.error_code ?? ""} ${entry.stream_name ?? ""}`
+          .toLowerCase()
+          .includes(kw)
+      );
     });
-  }, [localizedEntries, effectiveStreamId, levelFilter, debouncedKeyword]);
+  }, [localizedEntries, effectiveStreamId, levelFilter, debouncedKw]);
 
-  const lastEntryId = filteredEntries[filteredEntries.length - 1]?.entry.id;
-
-  // 3) 未暂停滚屏时，每次新日志到达（即使达到 500 条上限滚动淘汰旧记录）自动滚到底部，方便现场值守持续盯屏
+  const lastId = filteredEntries[filteredEntries.length - 1]?.entry.id;
   useEffect(() => {
-    if (paused || !scrollRef.current || !lastEntryId) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [lastEntryId, paused]);
+    if (!paused && scrollRef.current && lastId)
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [lastId, paused]);
 
-  // 4) 历史复盘弹窗两段式加载：
-  //    4.1) 打开弹窗时先拉取近 15 天有日志落盘的日期列表，若未选日期则默认选中最新一天
-  useEffect(() => {
-    if (!historyOpen) return;
-    setDownloadError(null);
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const available = await fetchBizLogDates(apiBaseUrl, controller.signal);
-        if (controller.signal.aborted) return;
-        setDates(available);
-        if (available.length > 0) {
-          setSelectedDate((cur) => cur || available[0]);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setDates([]);
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, [historyOpen, apiBaseUrl]);
-
-  useEffect(() => {
-    if (!historyOpen) return;
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    historyCloseBtnRef.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setHistoryOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      if (previousFocus?.isConnected) {
-        previousFocus.focus();
-      }
-    };
-  }, [historyOpen]);
-
-  //    4.2) 日期就绪或当前过滤条件（流/级别/防抖关键词）变化时，复用实时面板的过滤条件查询后端历史日志
-  useEffect(() => {
-    if (!historyOpen || !selectedDate) return;
-    const controller = new AbortController();
-    setHistoryLoading(true);
-    void (async () => {
-      try {
-        const list = await fetchBizLogHistory(
-          apiBaseUrl,
-          {
-            date: selectedDate,
-            streamId: effectiveStreamId ?? undefined,
-            level: levelFilter === "ALL" ? "" : levelFilter,
-            keyword: debouncedKeyword || undefined,
-          },
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
-        setHistoryEntries(list);
-      } catch {
-        if (!controller.signal.aborted) {
-          setHistoryEntries([]);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setHistoryLoading(false);
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, [historyOpen, selectedDate, apiBaseUrl, effectiveStreamId, levelFilter, debouncedKeyword]);
-
-  const handleDownloadHistoryLog = async () => {
-    if (!selectedDate || downloadingLog) return;
-    setDownloadingLog(true);
-    setDownloadError(null);
-    try {
-      await downloadBizLogFile(apiBaseUrl, selectedDate, "log");
-    } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : t("ui.logs.download_failed"));
-    } finally {
-      setDownloadingLog(false);
-    }
-  };
-
-  // 5) 一键复制单条错误摘要（时间 + 错误码 + 流名 + 当前语言翻译后的内容）便于发给 IT 排查，1.5s 后复位图标状态
-  const handleCopyError = (entry: BizLogEntry) => {
-    const localized = formatBizLog(entry);
-    const text = `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${localized.message}`;
-    void navigator.clipboard?.writeText(text);
+  const handleCopy = (entry: BizLogEntry) => {
+    void navigator.clipboard?.writeText(
+      `[${entry.ts}] ${entry.error_code ?? ""} ${entry.stream_name ?? entry.stream_id ?? ""} ${formatBizLog(entry).message}`,
+    );
     setCopiedId(entry.id);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-    }
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
-      setCopiedId((cur) => (cur === entry.id ? null : cur));
+      setCopiedId((c) => (c === entry.id ? null : c));
       copyTimerRef.current = null;
     }, 1500);
   };
 
+  const actions = [
+    ...(mode === "switchable"
+      ? [
+          {
+            k: "follow",
+            l: t("ui.logs.toggle_follow_focus"),
+            fn: () => setFollowFocus((v) => !v),
+            cls: followFocus
+              ? "bg-white text-(--plt-surface)"
+              : "text-(--plt-silver) hover:bg-white/10 hover:text-white",
+            icon: <Link2 className="h-3.5 w-3.5" />,
+          },
+        ]
+      : []),
+    {
+      k: "pause",
+      l: paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll"),
+      fn: () => setPaused((p) => !p),
+      cls: paused
+        ? "bg-(--plt-warning)/20 text-(--plt-warning)"
+        : "text-(--plt-silver) hover:bg-white/10 hover:text-white",
+      icon: paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />,
+    },
+    {
+      k: "history",
+      l: t("ui.logs.open_history"),
+      fn: () => setHistoryOpen(true),
+      cls: "text-(--plt-silver) hover:bg-white/10 hover:text-white",
+      icon: <History className="h-3.5 w-3.5" />,
+    },
+    {
+      k: "clear",
+      l: t("ui.logs.clear_display"),
+      fn: () => clearLogs(effectiveStreamId ?? undefined),
+      cls: "text-(--plt-silver) hover:bg-white/10 hover:text-(--plt-error)",
+      icon: <Trash2 className="h-3.5 w-3.5" />,
+    },
+  ];
+  const dotCls =
+    sseStatus === "connected"
+      ? "bg-(--plt-accent-bright)"
+      : sseStatus === "connecting"
+        ? "animate-pulse bg-(--plt-warning)"
+        : "bg-(--plt-error)";
+
   return (
     <div
       className={clsx(
-        "relative flex min-h-0 flex-col overflow-hidden rounded-xs border border-[#aaaaaa]/25 bg-[#1e2124]",
+        "relative flex min-h-0 flex-col overflow-hidden rounded-xs border border-(--plt-hairline) bg-(--plt-surface)",
         className,
       )}
     >
-      {/* 日志框标题与操作栏 */}
       <div
         className={clsx(
-          "flex flex-wrap items-center justify-between gap-2 border-b border-[#aaaaaa]/20 bg-[#1e2124] px-3",
+          "flex flex-wrap items-center justify-between gap-2 border-b border-(--plt-hairline) bg-(--plt-surface) px-3",
           compact ? "py-1.5" : "py-2",
         )}
       >
         <div className="flex items-center gap-2">
-          {!compact && <span className="plt-mono text-[11px] text-[#767676]">/0.2</span>}
+          {!compact && <span className="plt-mono text-[11px] text-(--plt-graphite)">/0.2</span>}
           <Tooltip label={t("ui.logs.sse_channel", { status: sseStatus })} align="left">
-            <span
-              className={clsx(
-                "h-2 w-2 rounded-full",
-                sseStatus === "connected"
-                  ? "bg-[#3d8b68]"
-                  : sseStatus === "connecting"
-                    ? "bg-[#d4a017] animate-pulse"
-                    : "bg-[#ff4136]",
-              )}
-            />
+            <span className={clsx("h-2 w-2 rounded-full", dotCls)} />
           </Tooltip>
           <span className="text-xs font-semibold tracking-[0.02em] text-white">
             {title || (mode === "fixed" ? t("ui.logs.title_fixed") : t("ui.logs.title_switchable"))}
           </span>
-          <span className="plt-mono border border-[#aaaaaa]/20 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
+          <span className="plt-mono border border-(--plt-hairline) bg-(--plt-floor) px-1.5 py-0.5 text-[10px] text-(--plt-silver)">
             {filteredEntries.length}
           </span>
         </div>
-
         <div className="flex items-center gap-1">
           {mode === "switchable" && (
-            <>
-              <select
-                aria-label={t("ui.logs.all_streams")}
-                value={followFocus ? "__follow__" : selectedStream}
-                onChange={(e) => {
-                  if (e.target.value === "__follow__") {
-                    setFollowFocus(true);
-                  } else {
-                    setFollowFocus(false);
-                    setSelectedStream(e.target.value);
-                  }
-                }}
-                className="max-w-[140px] rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] px-1.5 py-0.5 text-[11px] text-white outline-none focus:border-white"
-              >
-                <option value="all">{t("ui.logs.all_streams")}</option>
-                <option value="__follow__">{t("ui.logs.follow_focus")}</option>
-                {streams.map((s) => (
-                  <option key={s.stream_id} value={s.stream_id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <Tooltip label={t("ui.logs.toggle_follow_focus")}>
-                <button
-                  type="button"
-                  aria-label={t("ui.logs.toggle_follow_focus")}
-                  onClick={() => setFollowFocus((v) => !v)}
-                  className={clsx(
-                    "rounded-[3px] p-1 transition-colors",
-                    followFocus
-                      ? "bg-white text-[#1e2124]"
-                      : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-                  )}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-            </>
+            <select
+              aria-label={t("ui.logs.all_streams")}
+              value={followFocus ? "__follow__" : selectedStream}
+              onChange={(e) => {
+                if (e.target.value === "__follow__") setFollowFocus(true);
+                else {
+                  setFollowFocus(false);
+                  setSelectedStream(e.target.value);
+                }
+              }}
+              className="max-w-[140px] rounded-[3px] border border-(--plt-hairline) bg-(--plt-floor) px-1.5 py-0.5 text-[11px] text-white outline-none focus:border-white"
+            >
+              <option value="all">{t("ui.logs.all_streams")}</option>
+              <option value="__follow__">{t("ui.logs.follow_focus")}</option>
+              {streams.map((s) => (
+                <option key={s.stream_id} value={s.stream_id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           )}
-
-          <Tooltip label={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}>
-            <button
-              type="button"
-              aria-label={paused ? t("ui.logs.resume_scroll") : t("ui.logs.pause_scroll")}
-              onClick={() => setPaused((p) => !p)}
-              className={clsx(
-                "rounded-[3px] p-1",
-                paused
-                  ? "bg-[#d4a017]/20 text-[#d4a017]"
-                  : "text-[#aaaaaa] hover:bg-white/10 hover:text-white",
-              )}
-            >
-              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            </button>
-          </Tooltip>
-          <Tooltip label={t("ui.logs.open_history")}>
-            <button
-              type="button"
-              aria-label={t("ui.logs.open_history")}
-              onClick={() => setHistoryOpen(true)}
-              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-            >
-              <History className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip label={t("ui.logs.clear_display")}>
-            <button
-              type="button"
-              aria-label={t("ui.logs.clear_display")}
-              onClick={() => clearLogs(effectiveStreamId ?? undefined)}
-              className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-[#ff4136]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
+          {actions.map((a) => (
+            <Tooltip key={a.k} label={a.l}>
+              <button
+                type="button"
+                aria-label={a.l}
+                onClick={a.fn}
+                className={clsx("rounded-[3px] p-1 transition-colors", a.cls)}
+              >
+                {a.icon}
+              </button>
+            </Tooltip>
+          ))}
         </div>
       </div>
 
-      {/* 级别筛选与关键词搜索栏（紧凑模式下同样保留，仅收紧内边距以节省卡片高度） */}
       <div
         className={clsx(
-          "flex flex-wrap items-center gap-1.5 border-b border-[#aaaaaa]/20 bg-[#141619]",
+          "flex flex-wrap items-center gap-1.5 border-b border-(--plt-hairline) bg-(--plt-floor)",
           compact ? "px-2.5 py-1" : "px-3 py-1.5",
         )}
       >
@@ -400,203 +503,57 @@ export function BizLogPanel({
             className={clsx(
               "rounded-[3px] px-2 py-0.5 text-[11px] font-medium transition-colors",
               levelFilter === lvl
-                ? "bg-white text-[#1e2124]"
-                : "border border-[#aaaaaa]/20 bg-[#1e2124] text-[#aaaaaa] hover:text-white",
+                ? "bg-white text-(--plt-surface)"
+                : "border border-(--plt-hairline) bg-(--plt-surface) text-(--plt-silver) hover:text-white",
             )}
           >
-            {lvl === "ALL" ? t("ui.logs.level_all") : t(LEVEL_STYLES[lvl].labelKey)}
+            {lvl === "ALL" ? t("ui.logs.level_all") : t(LVL[lvl].key)}
           </button>
         ))}
-
         <div className="relative ml-auto min-w-[110px] max-w-[180px] flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#767676]" />
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-(--plt-graphite)" />
           <input
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder={t("ui.logs.search_placeholder")}
-            className="plt-mono w-full rounded-[3px] border border-[#aaaaaa]/25 bg-[#1e2124] py-0.5 pl-6 pr-2 text-[11px] text-white placeholder:text-[#767676] outline-none focus:border-white"
+            className={clsx(
+              FIELD_CLS,
+              "w-full py-0.5 pl-6 pr-2 text-[11px] placeholder:text-(--plt-graphite)",
+            )}
           />
         </div>
       </div>
 
-      {/* 实时日志列表（Palantir feed-row 1px 细线分隔风格；支持一键切语言实时重渲染） */}
       <div
         ref={scrollRef}
-        className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs"
+        className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-(--plt-floor) text-xs"
       >
         {filteredEntries.length === 0 ? (
-          <div className="flex h-full min-h-[100px] items-center justify-center text-[#767676]">
+          <div className="flex h-full min-h-[100px] items-center justify-center text-(--plt-graphite)">
             {t("ui.logs.empty")}
           </div>
         ) : (
-          filteredEntries.map(({ entry, localized }) => {
-            const style = LEVEL_STYLES[entry.level];
-            return (
-              <div
-                key={entry.id}
-                className={clsx(
-                  "border-l-2 px-3 py-2 transition-colors hover:bg-[#1e2124]/80",
-                  style.border,
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="plt-mono text-[10px] text-[#767676]">
-                      {formatTime(entry.ts)}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-medium">
-                      <span className={clsx("h-1.5 w-1.5 rounded-full", style.dot)} />
-                      <span className={style.text}>{t(style.labelKey)}</span>
-                    </span>
-                    {mode === "switchable" && (entry.stream_name || entry.stream_id) && (
-                      <span className="plt-mono border border-[#aaaaaa]/20 bg-[#1e2124] px-1.5 py-0 text-[10px] text-[#aaaaaa]">
-                        {entry.stream_name || entry.stream_id}
-                      </span>
-                    )}
-                    {entry.error_code && (
-                      <Tooltip label={t("ui.logs.copy_error")} align="left">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyError(entry)}
-                          className="plt-mono inline-flex items-center gap-1 rounded-xs border border-[#ff4136]/50 bg-[#ff4136]/15 px-1.5 py-0 text-[10px] font-semibold text-[#ff4136] hover:bg-[#ff4136]/25"
-                        >
-                          {entry.error_code}
-                          {copiedId === entry.id ? (
-                            <Check className="h-2.5 w-2.5 text-[#3d8b68]" />
-                          ) : (
-                            <Copy className="h-2.5 w-2.5" />
-                          )}
-                        </button>
-                      </Tooltip>
-                    )}
-                  </div>
-                  {entry.repeat_count > 1 && (
-                    <span className="plt-mono border border-[#aaaaaa]/20 bg-[#1e2124] px-1.5 text-[10px] text-[#d4a017]">
-                      ×{entry.repeat_count}
-                    </span>
-                  )}
-                </div>
-
-                <p className="mt-1 leading-relaxed text-white/90">{localized.message}</p>
-                {localized.hint && (
-                  <p className="mt-0.5 text-[11px] text-[#767676]">
-                    {t("ui.logs.hint_prefix", { hint: localized.hint })}
-                  </p>
-                )}
-              </div>
-            );
-          })
+          filteredEntries.map(({ entry, loc }) => (
+            <LogEntryRow
+              key={entry.id}
+              entry={entry}
+              loc={loc}
+              showStream={mode === "switchable"}
+              copied={copiedId === entry.id}
+              onCopy={handleCopy}
+            />
+          ))
         )}
       </div>
 
-      {/* 近 15 天历史日志复盘弹窗（零毛玻璃、硬朗 2px 边框） */}
       {historyOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={historyTitleId}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setHistoryOpen(false);
-            }
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-        >
-          <div className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
-            <div className="flex items-center justify-between border-b border-[#aaaaaa]/25 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <span className="plt-mono text-[11px] text-[#767676]">/0.2.1</span>
-                <History className="h-4 w-4 text-[#aaaaaa]" />
-                <span id={historyTitleId} className="text-sm font-semibold text-white">
-                  {t("ui.logs.history_title")}
-                </span>
-              </div>
-              <button
-                ref={historyCloseBtnRef}
-                type="button"
-                aria-label={t("ui.common.close")}
-                onClick={() => setHistoryOpen(false)}
-                className="rounded-[3px] p-1 text-[#aaaaaa] hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-b border-[#aaaaaa]/20 bg-[#141619] px-4 py-2.5">
-              <label htmlFor={historyDateId} className="text-xs text-[#aaaaaa]">
-                {t("ui.logs.select_date")}
-              </label>
-              <select
-                id={historyDateId}
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="plt-mono rounded-[3px] border border-[#aaaaaa]/30 bg-[#1e2124] px-2 py-1 text-xs text-white outline-none focus:border-white"
-              >
-                {dates.length === 0 ? (
-                  <option value="">{t("ui.logs.no_history_files")}</option>
-                ) : (
-                  dates.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))
-                )}
-              </select>
-
-              {downloadError && (
-                <span className="text-[11px] text-(--plt-error)">{downloadError}</span>
-              )}
-
-              {selectedDate && (
-                <button
-                  type="button"
-                  disabled={downloadingLog}
-                  onClick={() => void handleDownloadHistoryLog()}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-sm bg-white px-3 py-1.5 text-xs font-semibold text-[#1e2124] hover:bg-[#e6e6e6] disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t("ui.logs.download_daily_log")}
-                </button>
-              )}
-            </div>
-
-            <div className="flex-1 divide-y divide-[#aaaaaa]/15 overflow-y-auto bg-[#141619] text-xs">
-              {historyLoading ? (
-                <div className="py-12 text-center text-[#aaaaaa]">
-                  {t("ui.logs.loading_history")}
-                </div>
-              ) : historyEntries.length === 0 ? (
-                <div className="py-12 text-center text-[#767676]">{t("ui.logs.empty_history")}</div>
-              ) : (
-                historyEntries.map((entry) => {
-                  const style = LEVEL_STYLES[entry.level];
-                  const localized = formatBizLog(entry);
-                  return (
-                    <div key={entry.id} className={clsx("border-l-2 px-4 py-2.5", style.border)}>
-                      <div className="flex items-center gap-2">
-                        <span className="plt-mono text-[11px] text-[#767676]">{entry.ts}</span>
-                        <span className={clsx("text-[10px] font-medium", style.text)}>
-                          ● {t(style.labelKey)}
-                        </span>
-                        {entry.error_code && (
-                          <span className="plt-mono text-[11px] font-semibold text-[#ff4136]">
-                            {entry.error_code}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-white/90">{localized.message}</p>
-                      {localized.hint && (
-                        <p className="mt-0.5 text-[11px] text-[#767676]">
-                          {t("ui.logs.hint_prefix", { hint: localized.hint })}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
+        <LogHistoryModal
+          apiBaseUrl={apiBaseUrl}
+          streamId={effectiveStreamId}
+          level={levelFilter}
+          keyword={debouncedKw}
+          onClose={() => setHistoryOpen(false)}
+        />
       )}
     </div>
   );

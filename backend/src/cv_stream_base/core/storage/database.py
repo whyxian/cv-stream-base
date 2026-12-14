@@ -5,16 +5,41 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from cv_stream_base.config import InferenceServiceConfig, MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.logging.models import BizLogEntry
 
+_T = TypeVar("_T")
+
+
+class _NamedConfig(Protocol):
+    name: str
+
+    def model_dump_json(self) -> str: ...
+
+
+_CONFIG_TABLES = (
+    ("inference_services", "service_id"),
+    ("streams", "stream_id"),
+    ("multi_stream_rules", "rule_id"),
+)
+
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _parse_json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, str) and raw:
+        with contextlib.suppress(json.JSONDecodeError):
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+    return {}
 
 
 class AppDatabase:
@@ -22,7 +47,7 @@ class AppDatabase:
     基于 Python 标准库 sqlite3（WAL 模式）的轻量级本地数据库。
 
     存储职责划分：
-      - streams  表：动态摄像头全量配置（支持前端热增删改查与原子落盘）。
+      - streams / inference_services / multi_stream_rules：三一等实体热配置持久化。
       - biz_logs 表：第一层现场业务日志的可选双写表（支持跨多天联合检索）。
       - events   表：通用业务告警/质检事件表（支持按工位/任务号/时间段统计与回查）。
     """
@@ -35,11 +60,7 @@ class AppDatabase:
         self._closed = False
         self._local = threading.local()
         self._read_conns: dict[int, sqlite3.Connection] = {}
-        self._conn = sqlite3.connect(
-            str(self.db_path),
-            check_same_thread=False,
-            timeout=10.0,
-        )
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
@@ -50,11 +71,7 @@ class AppDatabase:
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if conn is not None:
             return conn
-        conn = sqlite3.connect(
-            str(self.db_path),
-            check_same_thread=False,
-            timeout=10.0,
-        )
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000;")
         conn.execute("PRAGMA query_only=ON;")
@@ -70,11 +87,9 @@ class AppDatabase:
                 with contextlib.suppress(Exception):
                     old_conn.close()
             alive_tids = {t.ident for t in threading.enumerate() if t.ident is not None}
-            dead_tids = [k for k in self._read_conns if k not in alive_tids]
-            for k in dead_tids:
-                dead_conn = self._read_conns.pop(k)
+            for k in [k for k in self._read_conns if k not in alive_tids]:
                 with contextlib.suppress(Exception):
-                    dead_conn.close()
+                    self._read_conns.pop(k).close()
             self._read_conns[tid] = conn
         self._local.conn = conn
         return conn
@@ -87,109 +102,86 @@ class AppDatabase:
             cur.execute("PRAGMA synchronous=NORMAL;")
             cur.execute("PRAGMA busy_timeout=5000;")
 
-            # 2) 初始化三张核心表及联合索引（配置热更新、跨天业务日志双写查询、业务告警事件归档）
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS inference_services (
-                    service_id  TEXT PRIMARY KEY,
-                    name        TEXT NOT NULL,
-                    config_json TEXT NOT NULL,
-                    updated_at  TEXT NOT NULL
+            # 2) 初始化三一等实体配置表、业务日志表与事件表及其联合索引
+            for table, id_col in _CONFIG_TABLES:
+                cur.execute(
+                    f"CREATE TABLE IF NOT EXISTS {table} "
+                    f"({id_col} TEXT PRIMARY KEY, name TEXT NOT NULL, config_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
                 )
-                """
-            )
-
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS streams (
-                    stream_id   TEXT PRIMARY KEY,
-                    name        TEXT NOT NULL,
-                    config_json TEXT NOT NULL,
-                    updated_at  TEXT NOT NULL
-                )
-                """
-            )
-
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS multi_stream_rules (
-                    rule_id     TEXT PRIMARY KEY,
-                    name        TEXT NOT NULL,
-                    config_json TEXT NOT NULL,
-                    updated_at  TEXT NOT NULL
-                )
-                """
-            )
 
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS biz_logs (
-                    id             TEXT PRIMARY KEY,
-                    ts             TEXT NOT NULL,
-                    date_str       TEXT NOT NULL,
-                    level          TEXT NOT NULL,
-                    stream_id      TEXT,
-                    stream_name    TEXT,
-                    message        TEXT NOT NULL,
-                    message_key    TEXT,
-                    message_params TEXT,
-                    error_code     TEXT,
-                    hint           TEXT,
-                    repeat_count   INTEGER NOT NULL DEFAULT 1
+                    id TEXT PRIMARY KEY, ts TEXT NOT NULL, date_str TEXT NOT NULL, level TEXT NOT NULL,
+                    stream_id TEXT, stream_name TEXT, message TEXT NOT NULL, message_key TEXT,
+                    message_params TEXT, error_code TEXT, hint TEXT, repeat_count INTEGER NOT NULL DEFAULT 1
                 )
                 """
             )
             # 2.1) 兼容升级旧版 SQLite 数据库：若缺失国际化结构化字段则自动补列，零数据迁移成本
             existing_cols = {row["name"] for row in cur.execute("PRAGMA table_info(biz_logs)").fetchall()}
-            if "message_key" not in existing_cols:
-                cur.execute("ALTER TABLE biz_logs ADD COLUMN message_key TEXT")
-            if "message_params" not in existing_cols:
-                cur.execute("ALTER TABLE biz_logs ADD COLUMN message_params TEXT")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)")
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream_ts ON biz_logs (date_str, stream_id, ts DESC)"
-            )
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)")
+            for col in ("message_key", "message_params"):
+                if col not in existing_cols:
+                    cur.execute(f"ALTER TABLE biz_logs ADD COLUMN {col} TEXT")
 
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS events (
-                    id          TEXT PRIMARY KEY,
-                    ts          TEXT NOT NULL,
-                    stream_id   TEXT NOT NULL,
-                    event_type  TEXT NOT NULL,
-                    level       TEXT NOT NULL,
-                    summary     TEXT NOT NULL,
-                    task_id     TEXT,
-                    image_path  TEXT,
-                    detail_json TEXT
+                    id TEXT PRIMARY KEY, ts TEXT NOT NULL, stream_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                    level TEXT NOT NULL, summary TEXT NOT NULL, task_id TEXT, image_path TEXT, detail_json TEXT
                 )
                 """
             )
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_ts_stream ON events (ts, stream_id, event_type)")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_stream_ts ON events (stream_id, ts DESC)")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events (event_type, ts DESC)")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_task_id ON events (task_id)")
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)",
+                "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream_ts ON biz_logs (date_str, stream_id, ts DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)",
+                "CREATE INDEX IF NOT EXISTS idx_events_ts_stream ON events (ts, stream_id, event_type)",
+                "CREATE INDEX IF NOT EXISTS idx_events_stream_ts ON events (stream_id, ts DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events (event_type, ts DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_events_task_id ON events (task_id)",
+            ):
+                cur.execute(idx_sql)
             self._conn.commit()
+
+    # ---- 通用三一等实体配置 CRUD 辅助 ----
+
+    def _insert_config_rows(self, table: str, id_col: str, items: Sequence[_NamedConfig], *, or_replace: bool) -> None:
+        now = _now_iso()
+        verb = "INSERT OR REPLACE" if or_replace else "INSERT"
+        self._conn.executemany(
+            f"{verb} INTO {table} ({id_col}, name, config_json, updated_at) VALUES (?, ?, ?, ?)",
+            [(getattr(item, id_col), item.name, item.model_dump_json(), now) for item in items],
+        )
+
+    def _seed_if_empty(self, table: str, id_col: str, defaults: Sequence[_NamedConfig]) -> int:
+        with self._lock, self._conn:
+            row = self._conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()
+            if row and int(row["cnt"]) > 0:
+                return 0
+            self._insert_config_rows(table, id_col, defaults, or_replace=True)
+            return len(defaults)
+
+    def _replace_rows(self, table: str, id_col: str, items: Sequence[_NamedConfig]) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(f"DELETE FROM {table}")
+            self._insert_config_rows(table, id_col, items, or_replace=False)
+
+    def _list_configs(self, table: str, id_col: str, parser: Callable[[str], _T]) -> list[_T]:
+        rows = self._get_read_conn().execute(f"SELECT config_json FROM {table} ORDER BY {id_col} ASC").fetchall()
+        return [parser(row["config_json"]) for row in rows]
+
+    def _prune_before(self, table: str, col: str, cutoff: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,))
+            self._conn.commit()
+            return cur.rowcount
 
     # ---- 摄像头动态配置 CRUD ----
 
     def seed_streams_if_empty(self, defaults: list[StreamItemConfig]) -> int:
         """首次启动且数据库无摄像头记录时，从 settings.yaml 导入初始配置。"""
-        with self._lock, self._conn:
-            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM streams").fetchone()
-            if row and int(row["cnt"]) > 0:
-                return 0
-            now = _now_iso()
-            for item in defaults:
-                self._conn.execute(
-                    """
-                    INSERT OR REPLACE INTO streams (stream_id, name, config_json, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (item.stream_id, item.name, item.model_dump_json(), now),
-                )
-            return len(defaults)
+        return self._seed_if_empty("streams", "stream_id", defaults)
 
     @staticmethod
     def _parse_stream_config(raw_json: str) -> StreamItemConfig:
@@ -203,39 +195,27 @@ class AppDatabase:
         return StreamItemConfig.model_validate(data)
 
     def list_streams(self) -> list[StreamItemConfig]:
-        rows = self._get_read_conn().execute("SELECT config_json FROM streams ORDER BY stream_id ASC").fetchall()
-        return [self._parse_stream_config(row["config_json"]) for row in rows]
+        return self._list_configs("streams", "stream_id", self._parse_stream_config)
 
     def get_stream(self, stream_id: str) -> StreamItemConfig | None:
         row = (
             self._get_read_conn()
-            .execute(
-                "SELECT config_json FROM streams WHERE stream_id = ?",
-                (stream_id,),
-            )
+            .execute("SELECT config_json FROM streams WHERE stream_id = ?", (stream_id,))
             .fetchone()
         )
-        if row is None:
-            return None
-        return self._parse_stream_config(row["config_json"])
+        return self._parse_stream_config(row["config_json"]) if row is not None else None
 
     def upsert_stream(self, item: StreamItemConfig) -> None:
         with self._lock:
             self._conn.execute(
-                """
-                INSERT OR REPLACE INTO streams (stream_id, name, config_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO streams (stream_id, name, config_json, updated_at) VALUES (?, ?, ?, ?)",
                 (item.stream_id, item.name, item.model_dump_json(), _now_iso()),
             )
             self._conn.commit()
 
     def delete_stream(self, stream_id: str) -> bool:
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM streams WHERE stream_id = ?",
-                (stream_id,),
-            )
+            cur = self._conn.execute("DELETE FROM streams WHERE stream_id = ?", (stream_id,))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -243,81 +223,27 @@ class AppDatabase:
 
     def seed_inference_services_if_empty(self, defaults: list[InferenceServiceConfig]) -> int:
         """首次启动且数据库无推理服务记录时，从 settings.yaml 导入初始服务配置。"""
-        with self._lock, self._conn:
-            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM inference_services").fetchone()
-            if row and int(row["cnt"]) > 0:
-                return 0
-            now = _now_iso()
-            for item in defaults:
-                self._conn.execute(
-                    """
-                    INSERT OR REPLACE INTO inference_services (service_id, name, config_json, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (item.service_id, item.name, item.model_dump_json(), now),
-                )
-            return len(defaults)
+        return self._seed_if_empty("inference_services", "service_id", defaults)
 
     def list_inference_services(self) -> list[InferenceServiceConfig]:
-        rows = (
-            self._get_read_conn()
-            .execute("SELECT config_json FROM inference_services ORDER BY service_id ASC")
-            .fetchall()
-        )
-        return [InferenceServiceConfig.model_validate_json(row["config_json"]) for row in rows]
+        return self._list_configs("inference_services", "service_id", InferenceServiceConfig.model_validate_json)
 
     def replace_inference_services(self, items: list[InferenceServiceConfig]) -> None:
         """以事务方式原子替换全部推理服务配置。"""
-        now = _now_iso()
-        with self._lock, self._conn:
-            self._conn.execute("DELETE FROM inference_services")
-            for item in items:
-                self._conn.execute(
-                    """
-                    INSERT INTO inference_services (service_id, name, config_json, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (item.service_id, item.name, item.model_dump_json(), now),
-                )
+        self._replace_rows("inference_services", "service_id", items)
 
     # ---- 跨摄像头联合规则 CRUD ----
 
     def seed_multi_rules_if_empty(self, defaults: list[MultiStreamRuleConfig]) -> int:
         """首次启动且数据库无跨摄像头规则记录时，从 settings.yaml 导入初始配置。"""
-        with self._lock, self._conn:
-            row = self._conn.execute("SELECT COUNT(*) AS cnt FROM multi_stream_rules").fetchone()
-            if row and int(row["cnt"]) > 0:
-                return 0
-            now = _now_iso()
-            for item in defaults:
-                self._conn.execute(
-                    """
-                    INSERT OR REPLACE INTO multi_stream_rules (rule_id, name, config_json, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (item.rule_id, item.name, item.model_dump_json(), now),
-                )
-            return len(defaults)
+        return self._seed_if_empty("multi_stream_rules", "rule_id", defaults)
 
     def list_multi_rules(self) -> list[MultiStreamRuleConfig]:
-        rows = (
-            self._get_read_conn().execute("SELECT config_json FROM multi_stream_rules ORDER BY rule_id ASC").fetchall()
-        )
-        return [MultiStreamRuleConfig.model_validate_json(row["config_json"]) for row in rows]
+        return self._list_configs("multi_stream_rules", "rule_id", MultiStreamRuleConfig.model_validate_json)
 
     def replace_multi_rules(self, items: list[MultiStreamRuleConfig]) -> None:
         """以事务方式原子替换全部跨摄像头联合规则。"""
-        now = _now_iso()
-        with self._lock, self._conn:
-            self._conn.execute("DELETE FROM multi_stream_rules")
-            for item in items:
-                self._conn.execute(
-                    """
-                    INSERT INTO multi_stream_rules (rule_id, name, config_json, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (item.rule_id, item.name, item.model_dump_json(), now),
-                )
+        self._replace_rows("multi_stream_rules", "rule_id", items)
 
     # ---- L1 现场业务日志双写与跨天检索 ----
 
@@ -362,21 +288,16 @@ class AppDatabase:
         # 1) 动态拼接参数化条件，防止 SQL 注入并尽量命中 (date_str, stream_id, level) 联合索引
         clauses: list[str] = []
         params: list[Any] = []
-        if start_date:
-            clauses.append("date_str >= ?")
-            params.append(start_date)
-        if end_date:
-            clauses.append("date_str <= ?")
-            params.append(end_date)
-        if stream_id:
-            clauses.append("stream_id = ?")
-            params.append(stream_id)
-        if level:
-            clauses.append("level = ?")
-            params.append(level.upper())
-        if error_code:
-            clauses.append("error_code = ?")
-            params.append(error_code)
+        for expr, val in (
+            ("date_str >= ?", start_date),
+            ("date_str <= ?", end_date),
+            ("stream_id = ?", stream_id),
+            ("level = ?", level.upper() if level else None),
+            ("error_code = ?", error_code),
+        ):
+            if val:
+                clauses.append(expr)
+                params.append(val)
         if keyword:
             escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             clauses.append(
@@ -388,39 +309,21 @@ class AppDatabase:
 
         # 2) 先按时间倒序截断最新 limit 条，再在内存中反转为正序，既保证性能又符合日志从旧到新的阅读习惯
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"""
-            SELECT id, ts, level, stream_id, stream_name, message,
-                   message_key, message_params, error_code, hint, repeat_count
-            FROM biz_logs
-            {where}
-            ORDER BY ts DESC
-            LIMIT ?
-        """
-        params.append(limit)
-        rows = self._get_read_conn().execute(sql, params).fetchall()
-
+        sql = (
+            "SELECT id, ts, level, stream_id, stream_name, message, "
+            "message_key, message_params, error_code, hint, repeat_count "
+            f"FROM biz_logs {where} ORDER BY ts DESC LIMIT ?"
+        )
+        rows = self._get_read_conn().execute(sql, [*params, limit]).fetchall()
         entries: list[BizLogEntry] = []
         for row in reversed(rows):
             data = dict(row)
-            raw_params = data.get("message_params")
-            if isinstance(raw_params, str) and raw_params:
-                try:
-                    data["message_params"] = json.loads(raw_params)
-                except json.JSONDecodeError:
-                    data["message_params"] = {}
-            else:
-                data["message_params"] = {}
+            data["message_params"] = _parse_json_dict(data.get("message_params"))
             entries.append(BizLogEntry(**data))
         return entries
 
     def prune_biz_logs_before(self, cutoff_date_str: str) -> int:
-        with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM biz_logs WHERE date_str < ?",
-                (cutoff_date_str,),
-            )
-            self._conn.commit()
-            return cur.rowcount
+        return self._prune_before("biz_logs", "date_str", cutoff_date_str)
 
     # ---- 业务事件记录（供工序违规、安全区闯入、间隙检测 task_id 等扩展） ----
 
@@ -438,11 +341,8 @@ class AppDatabase:
         event_id = uuid.uuid4().hex[:16]
         with self._lock:
             self._conn.execute(
-                """
-                INSERT INTO events (
-                    id, ts, stream_id, event_type, level, summary, task_id, image_path, detail_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                "INSERT INTO events (id, ts, stream_id, event_type, level, summary, task_id, image_path, detail_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     event_id,
                     _now_iso(),
@@ -466,45 +366,25 @@ class AppDatabase:
         task_id: str | None = None,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
-        clauses: list[str] = []
-        params: list[Any] = []
-        if stream_id:
-            clauses.append("stream_id = ?")
-            params.append(stream_id)
-        if event_type:
-            clauses.append("event_type = ?")
-            params.append(event_type)
-        if task_id:
-            clauses.append("task_id = ?")
-            params.append(task_id)
-
+        clauses = [
+            c for c, v in (("stream_id = ?", stream_id), ("event_type = ?", event_type), ("task_id = ?", task_id)) if v
+        ]
+        params: list[Any] = [v for v in (stream_id, event_type, task_id) if v]
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?"
-        params.append(limit)
-        rows = self._get_read_conn().execute(sql, params).fetchall()
-
+        rows = (
+            self._get_read_conn()
+            .execute(f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?", [*params, limit])
+            .fetchall()
+        )
         items: list[dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            raw_detail = item.pop("detail_json", None)
-            if raw_detail:
-                try:
-                    item["detail"] = json.loads(raw_detail)
-                except json.JSONDecodeError:
-                    item["detail"] = {}
-            else:
-                item["detail"] = {}
+            item["detail"] = _parse_json_dict(item.pop("detail_json", None))
             items.append(item)
         return items
 
     def prune_events_before(self, cutoff_iso: str) -> int:
-        with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM events WHERE ts < ?",
-                (cutoff_iso,),
-            )
-            self._conn.commit()
-            return cur.rowcount
+        return self._prune_before("events", "ts", cutoff_iso)
 
     def health_check(self) -> bool:
         """执行轻量级 SELECT 1 探活，验证数据库连接可用。"""

@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Cctv, Download, Loader2, Save, Trash2, Upload } from "lucide-react";
+import { Cctv, Download, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t as translate, useI18n } from "../i18n";
 import {
@@ -14,6 +14,7 @@ import {
 } from "../sdk/api";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { RtspProbeResult, StreamItemConfig, StreamsMeta } from "../types";
+import { ConfigSplitLayout, type FeedbackMessage } from "./ConfigSplitLayout";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { BasicTab } from "./stream-config/BasicTab";
 import { CameraSidebar } from "./stream-config/CameraSidebar";
@@ -81,12 +82,7 @@ function createDefaultDraft(
     aspect_mode: "letterbox",
     transport: "tcp",
     read_timeout_sec: 5,
-    reconnect: {
-      max_retries: -1,
-      base_delay_sec: 1,
-      max_delay_sec: 30,
-      backoff_factor: 2,
-    },
+    reconnect: { max_retries: -1, base_delay_sec: 1, max_delay_sec: 30, backoff_factor: 2 },
     publish_enabled: true,
     publish_fps: 12,
     publish_width: 1280,
@@ -107,6 +103,12 @@ function createDefaultDraft(
       },
     ],
   };
+}
+
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
 }
 
 /**
@@ -134,6 +136,7 @@ export function StreamConfigWorkspace({
     setActiveTabState(tab);
     saveConfigTab(tab);
   }, []);
+
   // 多路草稿暂存池：按 key（已有流为 stream_id，未保存新流为 __new_N）缓存草稿，切换左侧摄像头不丢失未保存改动
   const [newDraftIds, setNewDraftIds] = useState<string[]>([]);
   const [draftsById, setDraftsById] = useState<Record<string, StreamItemConfig>>({});
@@ -152,7 +155,7 @@ export function StreamConfigWorkspace({
   const [saving, setSaving] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<RtspProbeResult | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pendingImportItems, setPendingImportItems] = useState<StreamItemConfig[] | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -183,9 +186,7 @@ export function StreamConfigWorkspace({
     void (async () => {
       try {
         const m = await fetchStreamsMeta(apiBaseUrl);
-        if (!cancelled) {
-          setInternalMeta(m);
-        }
+        if (!cancelled) setInternalMeta(m);
       } catch {
         // 忽略元信息加载错误，表单仍可降级运行
       }
@@ -215,10 +216,8 @@ export function StreamConfigWorkspace({
   // 1.2) 等待 store 初始化完成后再决定初始选中项，避免冷启动时误生成幽灵 __new_1 草稿
   const isStoreReady = storeInitialized ?? (streams.length > 0 || !storeLoading);
   useEffect(() => {
-    if (!isStoreReady) return;
-    if (initBaseRef.current === apiBaseUrl) return;
+    if (!isStoreReady || initBaseRef.current === apiBaseUrl) return;
     initBaseRef.current = apiBaseUrl;
-
     if (initialStreamId && streams.some((s) => s.stream_id === initialStreamId)) {
       setSelectedId(initialStreamId);
     } else if (streams.length > 0) {
@@ -230,8 +229,7 @@ export function StreamConfigWorkspace({
 
   // 1.3) 若未合并 initialized 字段前首轮空列表触发了默认草稿，当真实 streams 到达且草稿未改动时自动收敛到首路摄像头
   useEffect(() => {
-    if (storeInitialized !== undefined) return;
-    if (streams.length === 0) return;
+    if (storeInitialized !== undefined || streams.length === 0) return;
     if (
       selectedId.startsWith("__new_") &&
       newDraftIds.length === 1 &&
@@ -252,7 +250,6 @@ export function StreamConfigWorkspace({
   useEffect(() => {
     if (!selectedId) return;
     setProbeResult(null);
-
     if (selectedId.startsWith("__new_") || draftsRef.current[selectedId]) {
       reqSeqRef.current += 1;
       setLoadingConfig(false);
@@ -261,12 +258,7 @@ export function StreamConfigWorkspace({
 
     const seq = ++reqSeqRef.current;
     setLoadingConfig(true);
-    setLoadErrorById((prev) => {
-      if (!(selectedId in prev)) return prev;
-      const next = { ...prev };
-      delete next[selectedId];
-      return next;
-    });
+    setLoadErrorById((prev) => (selectedId in prev ? omitKey(prev, selectedId) : prev));
     void (async () => {
       try {
         const cfg = await fetchStreamConfig(apiBaseUrl, selectedId);
@@ -277,14 +269,9 @@ export function StreamConfigWorkspace({
         if (reqSeqRef.current !== seq) return;
         const msg = err instanceof Error ? err.message : String(err);
         setLoadErrorById((prev) => ({ ...prev, [selectedId]: msg }));
-        setFeedback({
-          type: "err",
-          text: msg,
-        });
+        setFeedback({ type: "err", text: msg });
       } finally {
-        if (reqSeqRef.current === seq) {
-          setLoadingConfig(false);
-        }
+        if (reqSeqRef.current === seq) setLoadingConfig(false);
       }
     })();
   }, [selectedId, apiBaseUrl]);
@@ -323,7 +310,7 @@ export function StreamConfigWorkspace({
     (rm) => !currentOutputMode || rm.supported_modes.includes(currentOutputMode),
   );
 
-  // 3) 保存前先对 RTSP 地址做轻量连通性探测，提前验证网络/鉴权并回显源流分辨率、帧率与编码
+  // 3) 保存前先对 RTSP 地址做轻量连通性探测
   const handleProbe = async () => {
     setProbing(true);
     setProbeResult(null);
@@ -336,10 +323,7 @@ export function StreamConfigWorkspace({
       });
       setProbeResult(res);
     } catch (err) {
-      setProbeResult({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      setProbeResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
     } finally {
       setProbing(false);
     }
@@ -359,19 +343,11 @@ export function StreamConfigWorkspace({
   // 4) 批量保存：先全量校验所有待保存草稿，再逐路保存并清理对应 dirty/new 状态
   const handleSave = async () => {
     setFeedback(null);
-
-    const toValidate: StreamItemConfig[] = [];
-    for (const sid of dirtyStreamIds) {
-      const d = draftsRef.current[sid];
-      if (d) toValidate.push(d);
-    }
-    for (const tempKey of pendingNewIds) {
-      const d = draftsRef.current[tempKey];
-      if (d) toValidate.push(d);
-    }
-    if (toValidate.length === 0 && !isCreating && selectedId) {
-      toValidate.push(draft);
-    }
+    const toValidate: StreamItemConfig[] = [
+      ...dirtyStreamIds.flatMap((sid) => (draftsRef.current[sid] ? [draftsRef.current[sid]] : [])),
+      ...pendingNewIds.flatMap((k) => (draftsRef.current[k] ? [draftsRef.current[k]] : [])),
+    ];
+    if (toValidate.length === 0 && !isCreating && selectedId) toValidate.push(draft);
 
     for (const item of toValidate) {
       const reason = validateDraftForSave(item);
@@ -399,11 +375,7 @@ export function StreamConfigWorkspace({
         await updateStreamConfig(apiBaseUrl, sid, itemDraft);
         savedCount += 1;
         setSavedConfigsById((prev) => ({ ...prev, [sid]: itemDraft }));
-        setDirtyIds((prev) => {
-          const next = { ...prev };
-          delete next[sid];
-          return next;
-        });
+        setDirtyIds((prev) => omitKey(prev, sid));
       }
 
       for (const tempKey of pendingNewIds) {
@@ -415,12 +387,7 @@ export function StreamConfigWorkspace({
         lastCreatedName = itemDraft.name;
         setNewDraftIds((prev) => prev.filter((k) => k !== tempKey));
         setSavedConfigsById((prev) => ({ ...prev, [itemDraft.stream_id]: itemDraft }));
-        setDraftsById((prev) => {
-          const next = { ...prev };
-          delete next[tempKey];
-          next[itemDraft.stream_id] = itemDraft;
-          return next;
-        });
+        setDraftsById((prev) => ({ ...omitKey(prev, tempKey), [itemDraft.stream_id]: itemDraft }));
         setSelectedId((cur) => (cur === tempKey ? itemDraft.stream_id : cur));
       }
 
@@ -430,24 +397,17 @@ export function StreamConfigWorkspace({
         savedCount = 1;
       }
 
-      if (savedCount > 1) {
-        setFeedback({
-          type: "ok",
-          text: t("ui.modal.feedback_batch_saved", { count: savedCount }),
-        });
-      } else if (createdCount === 1) {
-        setFeedback({
-          type: "ok",
-          text: t("ui.modal.feedback_created", { name: lastCreatedName }),
-        });
-      } else {
-        setFeedback({ type: "ok", text: t("ui.modal.feedback_updated", { name: draft.name }) });
-      }
-    } catch (err) {
       setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : String(err),
+        type: "ok",
+        text:
+          savedCount > 1
+            ? t("ui.modal.feedback_batch_saved", { count: savedCount })
+            : createdCount === 1
+              ? t("ui.modal.feedback_created", { name: lastCreatedName })
+              : t("ui.modal.feedback_updated", { name: draft.name }),
       });
+    } catch (err) {
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : String(err) });
     } finally {
       await refreshStreams();
       setSaving(false);
@@ -455,67 +415,36 @@ export function StreamConfigWorkspace({
   };
 
   // 5) 删除摄像头：待新增卡片直接从本地列表移除；已有摄像头需二次确认后停止后端管线并删库
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (isCreating) {
       const remainingNew = newDraftIds.filter((k) => k !== selectedId);
       setNewDraftIds(remainingNew);
-      setDraftsById((prev) => {
-        const next = { ...prev };
-        delete next[selectedId];
-        return next;
-      });
-      if (remainingNew.length > 0) {
-        setSelectedId(remainingNew[remainingNew.length - 1]);
-      } else if (streams.length > 0) {
-        setSelectedId(streams[0].stream_id);
-      } else {
-        appendNewCameraCard(0);
-      }
+      setDraftsById((prev) => omitKey(prev, selectedId));
+      if (remainingNew.length > 0) setSelectedId(remainingNew[remainingNew.length - 1]);
+      else if (streams.length > 0) setSelectedId(streams[0].stream_id);
+      else appendNewCameraCard(0);
       return;
     }
-
-    const targetId = draft.stream_id;
-    setConfirmDeleteId(targetId);
+    setConfirmDeleteId(draft.stream_id);
   };
 
   const executeDeleteCamera = async (targetId: string) => {
     setConfirmDeleteId(null);
-
     setSaving(true);
     setFeedback(null);
     try {
       await deleteStreamConfig(apiBaseUrl, targetId);
-      setDraftsById((prev) => {
-        const next = { ...prev };
-        delete next[targetId];
-        return next;
-      });
-      setSavedConfigsById((prev) => {
-        const next = { ...prev };
-        delete next[targetId];
-        return next;
-      });
-      setDirtyIds((prev) => {
-        const next = { ...prev };
-        delete next[targetId];
-        return next;
-      });
+      setDraftsById((prev) => omitKey(prev, targetId));
+      setSavedConfigsById((prev) => omitKey(prev, targetId));
+      setDirtyIds((prev) => omitKey(prev, targetId));
       await refreshStreams();
-      // 读取最新 store 状态避免闭包陈旧值
       const remaining = useStreamStore.getState().streams.filter((s) => s.stream_id !== targetId);
-      if (remaining.length > 0) {
-        setSelectedId(remaining[0].stream_id);
-      } else if (newDraftIds.length > 0) {
-        setSelectedId(newDraftIds[0]);
-      } else {
-        appendNewCameraCard(0);
-      }
+      if (remaining.length > 0) setSelectedId(remaining[0].stream_id);
+      else if (newDraftIds.length > 0) setSelectedId(newDraftIds[0]);
+      else appendNewCameraCard(0);
       setFeedback({ type: "ok", text: t("ui.modal.feedback_deleted", { stream_id: targetId }) });
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
     }
@@ -525,10 +454,9 @@ export function StreamConfigWorkspace({
   const handleExport = async () => {
     try {
       const items = await exportStreamConfigs(apiBaseUrl);
-      const blob = new Blob([JSON.stringify({ items }, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify({ items }, null, 2)], { type: "application/json" }),
+      );
       const a = document.createElement("a");
       a.href = url;
       a.download = `cv-streams-${new Date().toISOString().slice(0, 10)}.json`;
@@ -537,10 +465,7 @@ export function StreamConfigWorkspace({
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -555,8 +480,7 @@ export function StreamConfigWorkspace({
       await refreshStreams();
       const latestStreams = useStreamStore.getState().streams;
       if (latestStreams.length > 0) {
-        const stillExists = latestStreams.some((s) => s.stream_id === selectedId);
-        if (!stillExists) {
+        if (!latestStreams.some((s) => s.stream_id === selectedId)) {
           setSelectedId(latestStreams[0].stream_id);
         }
       } else {
@@ -564,10 +488,7 @@ export function StreamConfigWorkspace({
       }
       setFeedback({ type: "ok", text: t("ui.modal.feedback_imported", { count: res.imported }) });
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -575,8 +496,9 @@ export function StreamConfigWorkspace({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as { items?: StreamItemConfig[] } | StreamItemConfig[];
+      const parsed = JSON.parse(await file.text()) as
+        | { items?: StreamItemConfig[] }
+        | StreamItemConfig[];
       const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
       if (pendingSaveCount > 0) {
         setPendingImportItems(items);
@@ -584,83 +506,84 @@ export function StreamConfigWorkspace({
       }
       await executeImportItems(items);
     } catch (err) {
-      setFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : String(err) });
     } finally {
       e.target.value = "";
     }
   };
 
+  const tabs: ReadonlyArray<{ id: ConfigTab; label: string }> = [
+    { id: "ingest", label: t("ui.modal.tab_ingest") },
+    { id: "reconnect", label: t("ui.modal.tab_reconnect") },
+    { id: "publish", label: t("ui.modal.tab_publish") },
+    { id: "inference", label: t("ui.modal.tab_inference") },
+  ];
+
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
-      {/* 工作区顶栏：标明 /02 摄像头接入 与批量导入导出工具 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--plt-hairline) px-6 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <span className="plt-mono text-[11px] text-(--plt-graphite)">/02</span>
-            <Cctv className="h-4 w-4 text-(--plt-silver)" />
-            <h2 className="text-sm font-semibold text-(--plt-ink-on-dark)">
-              {t("ui.nav.cameras")}
-            </h2>
-            <span className="plt-mono text-[10px] tracking-[0.06em] text-(--plt-graphite) uppercase">
-              {t("ui.nav.cameras_tag")}
-            </span>
-          </div>
-          <p className="mt-0.5 text-[11px] text-(--plt-graphite)">{t("ui.nav.cameras_desc")}</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleExport()}
-            className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t("ui.modal.export_json")}
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            {t("ui.modal.import_json")}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            onChange={(e) => void handleImportFile(e)}
-            className="hidden"
+    <>
+      <ConfigSplitLayout
+        step="/02"
+        icon={<Cctv className="h-4 w-4" />}
+        title={t("ui.nav.cameras")}
+        tag={t("ui.nav.cameras_tag")}
+        subtitle={t("ui.nav.cameras_desc")}
+        dirty={pendingSaveCount > 0}
+        loading={loadingConfig}
+        error={loadError}
+        feedback={feedback}
+        onDelete={handleDelete}
+        onSave={() => void handleSave()}
+        saveLabel={
+          pendingSaveCount > 1
+            ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
+            : isCreating
+              ? t("ui.modal.save_create")
+              : t("ui.modal.save_update")
+        }
+        saveDisabled={Boolean(loadError) || hasRuleJsonError || !draft.stream_id || !draft.rtsp_url}
+        saving={saving}
+        headerActions={
+          <>
+            <button
+              type="button"
+              onClick={() => void handleExport()}
+              className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("ui.modal.export_json")}
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-sm border border-(--plt-hairline-strong) bg-transparent px-2.5 py-1 text-xs text-(--plt-silver) hover:border-white hover:text-white"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {t("ui.modal.import_json")}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+          </>
+        }
+        sidebar={
+          <CameraSidebar
+            streams={streams}
+            newDraftIds={newDraftIds}
+            draftsById={draftsById}
+            dirtyIds={dirtyIds}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onAddNew={() => appendNewCameraCard(streams.length + newDraftIds.length)}
           />
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 overflow-hidden xl:grid xl:grid-cols-[minmax(240px,20%)_minmax(480px,46%)_minmax(340px,34%)]">
-        <CameraSidebar
-          streams={streams}
-          newDraftIds={newDraftIds}
-          draftsById={draftsById}
-          dirtyIds={dirtyIds}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          onAddNew={() => appendNewCameraCard(streams.length + newDraftIds.length)}
-        />
-
-        {/* 中央 4-Tab 表单区（占 46%） */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--plt-surface)">
+        }
+        centerHeader={
           <div className="border-b border-(--plt-hairline) bg-(--plt-floor) px-6 py-2">
             <div role="tablist" className="flex w-full items-center gap-1">
-              {(
-                [
-                  { id: "ingest", label: t("ui.modal.tab_ingest") },
-                  { id: "reconnect", label: t("ui.modal.tab_reconnect") },
-                  { id: "publish", label: t("ui.modal.tab_publish") },
-                  { id: "inference", label: t("ui.modal.tab_inference") },
-                ] as const
-              ).map((tab) => (
+              {tabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
@@ -679,113 +602,49 @@ export function StreamConfigWorkspace({
               ))}
             </div>
           </div>
-
-          <div className="flex-1 overflow-y-auto px-6 py-5 text-xs">
-            {loadingConfig ? (
-              <div className="flex h-full items-center justify-center text-(--plt-silver)">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                {t("ui.modal.loading_config")}
-              </div>
-            ) : loadError ? (
-              <div className="rounded-xs border border-(--plt-error)/45 bg-(--plt-error)/10 px-4 py-3 text-xs text-(--plt-error)">
-                {loadError}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {activeTab === "ingest" && (
-                  <BasicTab
-                    draft={draft}
-                    isCreating={isCreating}
-                    probing={probing}
-                    probeResult={probeResult}
-                    onChange={setDraft}
-                    onProbe={() => void handleProbe()}
-                  />
-                )}
-                {(activeTab === "reconnect" || activeTab === "publish") && (
-                  <PipelineTab mode={activeTab} draft={draft} meta={meta} onChange={setDraft} />
-                )}
-                {activeTab === "inference" && (
-                  <RulesTab
-                    draft={draft}
-                    meta={meta}
-                    currentDriverMeta={currentDriverMeta}
-                    currentOutputMode={currentOutputMode}
-                    compatibleSingleRules={compatibleSingleRules}
-                    onChange={setDraft}
-                    onValidationChange={setHasRuleJsonError}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-(--plt-hairline) bg-(--plt-floor) px-6 py-3">
-            <div className="flex w-full items-center justify-between gap-3">
-              <div className="min-w-0 flex-1 text-xs">
-                {feedback && (
-                  <span
-                    className={clsx(
-                      "truncate",
-                      feedback.type === "ok" ? "text-(--plt-accent-bright)" : "text-(--plt-error)",
-                    )}
-                  >
-                    {feedback.text}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleDelete()}
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-(--plt-error)/50 bg-(--plt-error)/10 px-3 py-1.5 text-xs font-medium text-(--plt-error) hover:bg-(--plt-error)/20 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("ui.modal.delete")}
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    saving ||
-                    Boolean(loadError) ||
-                    hasRuleJsonError ||
-                    !draft.stream_id ||
-                    !draft.rtsp_url
-                  }
-                  onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1.5 rounded-sm bg-white px-4 py-1.5 text-xs font-semibold text-(--plt-surface) hover:bg-[#e6e6e6] disabled:opacity-50"
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  {pendingSaveCount > 1
-                    ? t("ui.modal.save_all_dirty", { count: pendingSaveCount })
-                    : isCreating
-                      ? t("ui.modal.save_create")
-                      : t("ui.modal.save_update")}
-                </button>
-              </div>
-            </div>
-          </div>
+        }
+        inspector={
+          <LiveInspector
+            selectedId={selectedId}
+            isCreating={isCreating}
+            isDirty={Boolean(dirtyIds[selectedId])}
+            draft={draft}
+            savedConfig={isCreating ? null : (savedConfigsById[selectedId] ?? null)}
+            meta={meta}
+            currentLiveSummary={currentLiveSummary}
+            currentService={currentService}
+            enabledRulesCount={enabledRulesCount}
+            onJumpToService={onJumpToService}
+          />
+        }
+      >
+        <div className="space-y-4">
+          {activeTab === "ingest" && (
+            <BasicTab
+              draft={draft}
+              isCreating={isCreating}
+              probing={probing}
+              probeResult={probeResult}
+              onChange={setDraft}
+              onProbe={() => void handleProbe()}
+            />
+          )}
+          {(activeTab === "reconnect" || activeTab === "publish") && (
+            <PipelineTab mode={activeTab} draft={draft} meta={meta} onChange={setDraft} />
+          )}
+          {activeTab === "inference" && (
+            <RulesTab
+              draft={draft}
+              meta={meta}
+              currentDriverMeta={currentDriverMeta}
+              currentOutputMode={currentOutputMode}
+              compatibleSingleRules={compatibleSingleRules}
+              onChange={setDraft}
+              onValidationChange={setHasRuleJsonError}
+            />
+          )}
         </div>
-
-        <LiveInspector
-          selectedId={selectedId}
-          isCreating={isCreating}
-          isDirty={Boolean(dirtyIds[selectedId])}
-          draft={draft}
-          savedConfig={isCreating ? null : (savedConfigsById[selectedId] ?? null)}
-          meta={meta}
-          currentLiveSummary={currentLiveSummary}
-          currentService={currentService}
-          enabledRulesCount={enabledRulesCount}
-          onJumpToService={onJumpToService}
-        />
-      </div>
+      </ConfigSplitLayout>
 
       <ConfirmDialog
         open={confirmDeleteId !== null}
@@ -813,6 +672,6 @@ export function StreamConfigWorkspace({
           void executeImportItems(items);
         }}
       />
-    </div>
+    </>
   );
 }

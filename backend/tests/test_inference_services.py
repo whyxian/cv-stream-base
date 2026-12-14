@@ -1,108 +1,60 @@
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
+from conftest import make_frame_packet, make_service_cfg, make_snapshot
 from fastapi.testclient import TestClient
 
-from cv_stream_base.config import (
-    AppSettings,
-    InferenceServiceConfig,
-    LoggingConfig,
-    StorageConfig,
-)
+from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.ingest import FramePacket
-from cv_stream_base.inference import (
-    BUILTIN_INFERENCE_CLIENTS,
-    BUILTIN_INFERENCE_SPECS,
-    InferenceServiceRegistry,
-)
-from cv_stream_base.main import create_app
+from cv_stream_base.core.pipeline.models import AlgoResult, Detection
+from cv_stream_base.core.pipeline.renderer import BBoxLayer, FrameRenderer, HudLayer
+from cv_stream_base.inference import BUILTIN_INFERENCE_CLIENTS, BUILTIN_INFERENCE_SPECS, InferenceServiceRegistry
+from cv_stream_base.rules.builtin_single import ConsecutiveAlertRule
 
 
 def test_inference_service_registry_zero_restart_hot_swap() -> None:
     """验证 ManagedInferenceProxy 在服务参数热更新后下一帧即命中新实例，无需重建管线。"""
     registry = InferenceServiceRegistry(
-        driver_factories=BUILTIN_INFERENCE_CLIENTS,
-        driver_specs=BUILTIN_INFERENCE_SPECS,
+        driver_factories=BUILTIN_INFERENCE_CLIENTS, driver_specs=BUILTIN_INFERENCE_SPECS
     )
     registry.configure(
-        [
-            InferenceServiceConfig(
-                service_id="svc_a1",
-                name="动作识别 A1",
-                driver="mock_json",
-                enabled=True,
-                params={"alert_every_frames": 100, "alert_burst_frames": 1},
-            )
-        ]
+        [make_service_cfg("svc_a1", name="动作识别 A1", params={"alert_every_frames": 100, "alert_burst_frames": 1})]
     )
     proxy = registry.get_proxy("svc_a1")
-    frame = np.zeros((120, 160, 3), dtype=np.uint8)
 
-    # 1) 旧参数下第 10 帧不告警
-    r1 = proxy.process(FramePacket(image=frame, stream_id="cam_01", frame_id=10, capture_ts=1.0))
-    assert r1.detections[0].is_alert is False
+    assert proxy.process(make_frame_packet(frame_id=10, width=160, height=120)).detections[0].is_alert is False
 
-    # 2) 热更新服务参数后，同一个 proxy 对象下一帧立即生效（第 10 帧变为告警）
     registry.configure(
-        [
-            InferenceServiceConfig(
-                service_id="svc_a1",
-                name="动作识别 A1",
-                driver="mock_json",
-                enabled=True,
-                params={"alert_every_frames": 10, "alert_burst_frames": 2},
-            )
-        ]
+        [make_service_cfg("svc_a1", name="动作识别 A1", params={"alert_every_frames": 10, "alert_burst_frames": 2})]
     )
-    r2 = proxy.process(FramePacket(image=frame, stream_id="cam_01", frame_id=10, capture_ts=2.0))
-    assert r2.detections[0].is_alert is True
+    assert (
+        proxy.process(make_frame_packet(frame_id=10, width=160, height=120, capture_ts=2.0)).detections[0].is_alert
+        is True
+    )
     registry.close()
 
 
-def test_inference_services_api_persistence_and_reference_guards(tmp_path: Path) -> None:
+def _svc_item(sid: str, name: str, driver: str, endpoint: str) -> dict[str, Any]:
+    return {"service_id": sid, "name": name, "driver": driver, "enabled": True, "params": {"endpoint": endpoint}}
+
+
+def test_inference_services_api_persistence_and_reference_guards(make_client: Callable[..., TestClient]) -> None:
     """验证推理服务 SQLite 持久化、新增 A1/A2 独立节点、删除引用拦截与模式变更冲突拦截。"""
-    settings = AppSettings(
-        storage=StorageConfig(db_path=str(tmp_path / "svc.db")),
-        logging=LoggingConfig(root_dir=str(tmp_path / "logs")),
-        streams=[],
-    )
-    app = create_app(settings, auto_start_streams=False)
-    with TestClient(app) as client:
-        # 1) 初始应自动播种 svc_mock_json 与 svc_mock_image
-        res = client.get("/api/streams/services")
-        assert res.status_code == 200
-        ids = {s["service_id"] for s in res.json()["items"]}
-        assert {"svc_mock_json", "svc_mock_image"}.issubset(ids)
+    client = make_client(db_name="svc.db")
+    res = client.get("/api/streams/services")
+    assert res.status_code == 200
+    assert {"svc_mock_json", "svc_mock_image"}.issubset({s["service_id"] for s in res.json()["items"]})
 
-        # 2) 新增 A1 与 A2 两套独立 HTTP 推理服务并持久化
-        put_res = client.put(
-            "/api/streams/services",
-            json={
-                "items": [
-                    {
-                        "service_id": "svc_action_a1",
-                        "name": "动作识别节点 A1",
-                        "driver": "http_json",
-                        "enabled": True,
-                        "params": {"endpoint": "http://192.168.1.10:9001/infer"},
-                    },
-                    {
-                        "service_id": "svc_action_a2",
-                        "name": "动作识别节点 A2",
-                        "driver": "http_json",
-                        "enabled": True,
-                        "params": {"endpoint": "http://192.168.1.11:9001/infer"},
-                    },
-                ]
-            },
-        )
-        assert put_res.status_code == 200
-        assert len(app.state.db.list_inference_services()) == 2
+    svc_a1 = _svc_item("svc_action_a1", "动作识别节点 A1", "http_json", "http://192.168.1.10:9001/infer")
+    svc_a2 = _svc_item("svc_action_a2", "动作识别节点 A2", "http_json", "http://192.168.1.11:9001/infer")
+    assert client.put("/api/streams/services", json={"items": [svc_a1, svc_a2]}).status_code == 200
+    assert len(client.app.state.db.list_inference_services()) == 2  # type: ignore[union-attr]
 
-        # 3) 绑定 cam_01 到 svc_action_a1 并挂载 JSON 规则 consecutive_alert
-        c_res = client.post(
+    assert (
+        client.post(
             "/api/streams",
             json={
                 "stream_id": "cam_01",
@@ -112,114 +64,45 @@ def test_inference_services_api_persistence_and_reference_guards(tmp_path: Path)
                 "inference_service_id": "svc_action_a1",
                 "rules": [{"rule": "consecutive_alert", "enabled": True, "params": {}}],
             },
-        )
-        assert c_res.status_code == 200
+        ).status_code
+        == 200
+    )
 
-        # 4) 尝试删除正被 cam_01 引用的 svc_action_a1 -> 应被 400 拦截
-        del_res = client.put(
-            "/api/streams/services",
-            headers={"Accept-Language": "zh-CN"},
-            json={
-                "items": [
-                    {
-                        "service_id": "svc_action_a2",
-                        "name": "动作识别节点 A2",
-                        "driver": "http_json",
-                        "enabled": True,
-                        "params": {"endpoint": "http://192.168.1.11:9001/infer"},
-                    }
-                ]
-            },
-        )
-        assert del_res.status_code == 400
-        assert "cam_01" in del_res.json()["detail"]
+    del_res = client.put("/api/streams/services", headers={"Accept-Language": "zh-CN"}, json={"items": [svc_a2]})
+    assert del_res.status_code == 400 and "cam_01" in del_res.json()["detail"]
 
-        # 5) 尝试把 svc_action_a1 从 http_json 改为 http_image -> 与 cam_01 的 consecutive_alert 冲突，应被 400 拦截
-        mode_res = client.put(
-            "/api/streams/services",
-            headers={"Accept-Language": "zh-CN"},
-            json={
-                "items": [
-                    {
-                        "service_id": "svc_action_a1",
-                        "name": "动作识别节点 A1",
-                        "driver": "http_image",
-                        "enabled": True,
-                        "params": {"endpoint": "http://192.168.1.10:9001/infer"},
-                    },
-                    {
-                        "service_id": "svc_action_a2",
-                        "name": "动作识别节点 A2",
-                        "driver": "http_json",
-                        "enabled": True,
-                        "params": {"endpoint": "http://192.168.1.11:9001/infer"},
-                    },
-                ]
-            },
-        )
-        assert mode_res.status_code == 400
-        assert "cam_01" in mode_res.json()["detail"]
+    svc_a1_img = _svc_item("svc_action_a1", "动作识别节点 A1", "http_image", "http://192.168.1.10:9001/infer")
+    mode_res = client.put(
+        "/api/streams/services", headers={"Accept-Language": "zh-CN"}, json={"items": [svc_a1_img, svc_a2]}
+    )
+    assert mode_res.status_code == 400 and "cam_01" in mode_res.json()["detail"]
 
 
 def test_display_map_translates_label_and_state_across_shared_driver_nodes() -> None:
     """验证驱动级 DISPLAY_MAP 同时翻译 Detection.label 与 state，支持中英切换，且同驱动 A1/A2 节点天然共享。"""
-    from cv_stream_base.core.i18n import set_default_locale
-    from cv_stream_base.inference import (
-        BUILTIN_INFERENCE_CLIENTS,
-        BUILTIN_INFERENCE_SPECS,
-        InferenceServiceRegistry,
-    )
-    from cv_stream_base.rules.builtin_single import ConsecutiveAlertRule
-    from cv_stream_base.rules.models import FrameInferenceSnapshot
-
     registry = InferenceServiceRegistry(
-        driver_factories=BUILTIN_INFERENCE_CLIENTS,
-        driver_specs=BUILTIN_INFERENCE_SPECS,
+        driver_factories=BUILTIN_INFERENCE_CLIENTS, driver_specs=BUILTIN_INFERENCE_SPECS
     )
+    params = {"alert_every_frames": 10, "alert_burst_frames": 5}
     registry.configure(
         [
-            InferenceServiceConfig(
-                service_id="svc_a1",
-                name="节点 A1",
-                driver="mock_json",
-                enabled=True,
-                params={"alert_every_frames": 10, "alert_burst_frames": 5},
-            ),
-            InferenceServiceConfig(
-                service_id="svc_a2",
-                name="节点 A2",
-                driver="mock_json",
-                enabled=True,
-                params={"alert_every_frames": 10, "alert_burst_frames": 5},
-            ),
+            make_service_cfg("svc_a1", name="节点 A1", params=params),
+            make_service_cfg("svc_a2", name="节点 A2", params=params),
         ]
     )
 
-    proxy_a1 = registry.get_proxy("svc_a1")
-    proxy_a2 = registry.get_proxy("svc_a2")
-    frame = np.zeros((180, 320, 3), dtype=np.uint8)
-    packet = FramePacket(
-        image=frame,
-        stream_id="cam_01",
-        frame_id=10,
-        capture_ts=1.0,
-    )
+    proxy_a1, proxy_a2 = registry.get_proxy("svc_a1"), registry.get_proxy("svc_a2")
+    packet = make_frame_packet("cam_01", frame_id=10, width=320, height=180)
 
     try:
-        # 1) 中文环境下：A1 与 A2 均自动填充 display_label="人员"、display_state="未戴安全帽" 与红色状态框 BGR(54, 65, 255)
         set_default_locale("zh-CN")
-        res_a1 = proxy_a1.process(packet)
-        res_a2 = proxy_a2.process(packet)
+        res_a1, res_a2 = proxy_a1.process(packet), proxy_a2.process(packet)
         for res in (res_a1, res_a2):
             det = res.detections[0]
-            assert det.label == "person"
-            assert det.state == "helmet_missing"
-            assert det.display_label == "人员"
-            assert det.display_state == "未戴安全帽"
-            assert det.display_text == "人员 · 未戴安全帽"
-            assert det.color == (54, 65, 255)
+            assert det.label == "person" and det.state == "helmet_missing"
+            assert det.display_label == "人员" and det.display_state == "未戴安全帽"
+            assert det.display_text == "人员 · 未戴安全帽" and det.color == (54, 65, 255)
 
-        # 2) 规则引擎按原始机器码 state="helmet_missing" 匹配，发出告警文案使用翻译后的 display_text
         rule = ConsecutiveAlertRule(
             {
                 "min_consecutive_frames": 1,
@@ -229,25 +112,14 @@ def test_display_map_translates_label_and_state_across_shared_driver_nodes() -> 
                 "cooldown_sec": 0.0,
             }
         )
-        alerts = rule.evaluate(
-            FrameInferenceSnapshot(
-                stream_id="cam_01",
-                stream_name="1号工位",
-                frame_id=10,
-                mono_ts=1.0,
-                wall_ts=1.0,
-                result=res_a1,
-            )
-        )
+        snap = make_snapshot("cam_01", "1号工位", frame_id=10, mono_ts=1.0, wall_ts=1.0, result=res_a1)
+        alerts = rule.evaluate(snap)
         assert len(alerts) == 1
         assert alerts[0].message_params["label"] == "人员 · 未戴安全帽"
-        assert alerts[0].detail["raw_label"] == "person"
-        assert alerts[0].detail["raw_state"] == "helmet_missing"
+        assert alerts[0].detail["raw_label"] == "person" and alerts[0].detail["raw_state"] == "helmet_missing"
 
-        # 3) 切换为英文环境后，无需改任何字典即输出英文展示文案
         set_default_locale("en-US")
-        res_en = proxy_a1.process(packet)
-        assert res_en.detections[0].display_text == "Person · Helmet Missing"
+        assert proxy_a1.process(packet).detections[0].display_text == "Person · Helmet Missing"
     finally:
         set_default_locale("zh-CN")
         registry.close()
@@ -255,31 +127,15 @@ def test_display_map_translates_label_and_state_across_shared_driver_nodes() -> 
 
 def test_frame_renderer_supports_composable_custom_overlay_layers() -> None:
     """验证 FrameRenderer 图层化架构：默认 BBoxLayer + 自定义 OverlayLayer 可无缝组合绘制。"""
-    from cv_stream_base.core.pipeline.models import AlgoResult, Detection
-    from cv_stream_base.core.pipeline.renderer import BBoxLayer, FrameRenderer, HudLayer
-
     called: list[str] = []
 
     class CustomMarkerLayer:
-        def draw(
-            self,
-            canvas: np.ndarray,
-            packet: FramePacket,
-            result: AlgoResult,
-            *,
-            stream_name: str = "",
-        ) -> None:
+        def draw(self, canvas: np.ndarray, packet: FramePacket, result: AlgoResult, *, stream_name: str = "") -> None:
             called.append(f"{stream_name}:{packet.frame_id}")
             canvas[10:20, 10:20] = (0, 255, 255)
 
     renderer = FrameRenderer(layers=[BBoxLayer(), CustomMarkerLayer(), HudLayer()])
-    frame = np.zeros((180, 320, 3), dtype=np.uint8)
-    packet = FramePacket(
-        image=frame,
-        stream_id="cam_01",
-        frame_id=7,
-        capture_ts=1.0,
-    )
+    packet = make_frame_packet("cam_01", frame_id=7, width=320, height=180)
     result = AlgoResult(
         detections=[
             Detection(
@@ -295,8 +151,5 @@ def test_frame_renderer_supports_composable_custom_overlay_layers() -> None:
     )
 
     out = renderer.render(packet, result, stream_name="1号工位")
-    assert called == ["1号工位:7"]
-    assert out.shape == frame.shape
-    # 验证原始帧未被原地污染
-    assert int(frame.sum()) == 0
-    assert int(out.sum()) > 0
+    assert called == ["1号工位:7"] and out.shape == packet.image.shape
+    assert int(packet.image.sum()) == 0 and int(out.sum()) > 0
