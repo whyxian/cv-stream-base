@@ -31,6 +31,7 @@ cv-stream-base/
 ├── .githooks/                      # 纯离线 pre-commit / pre-push 自动代码门禁
 ├── docs/
 │   ├── usage-guide.md              # 全栈使用指南（快速启动、控制台操作、算法接入与部署运维）
+│   ├── video-pipeline-spec.md      # 视频流管线架构与编解码 / 渲染 / WebRTC 扩展指南
 │   ├── backend-coding-spec.md      # 后端编码规范（Python / FastAPI / Pyright）
 │   ├── frontend-coding-spec.md     # 前端编码规范（React / TS / Biome）
 │   ├── FRONTEND-DESIGN.md          # 前端视觉设计规范（Palantir 工业暗色战术体系）

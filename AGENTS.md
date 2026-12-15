@@ -11,6 +11,7 @@
 - **中文代码注释规范**：[docs/code-commenting-spec.md](./docs/code-commenting-spec.md)
 - **三级日志架构规范**：[docs/three-tier-logging-spec.md](./docs/three-tier-logging-spec.md)
 - **语音播报与后端 TTS 扩展指南**：[docs/voice-announcement.md](./docs/voice-announcement.md)
+- **视频流管线架构与扩展指南**：[docs/video-pipeline-spec.md](./docs/video-pipeline-spec.md)
 
 ## 核心架构不变量
 
