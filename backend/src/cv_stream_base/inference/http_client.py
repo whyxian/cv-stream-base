@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import cv2
 import httpx
@@ -147,7 +147,8 @@ class HttpInferenceClient:
                     if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
                         raise ValueError("Detection bbox must be a 4-element sequence")
                     try:
-                        bbox_tuple = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+                        bx1, by1, bx2, by2 = (cast(Any, v) for v in bbox)
+                        bbox_tuple = (int(bx1), int(by1), int(bx2), int(by2))
                         score = float(item.get("score", 1.0))
                     except (TypeError, ValueError) as exc:
                         raise ValueError("Detection bbox/score contains non-numeric values") from exc

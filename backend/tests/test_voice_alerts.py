@@ -22,11 +22,13 @@ def test_rules_emit_voice_payload_and_respect_voice_enabled_toggle() -> None:
         }
     )
     alerts = r_single.evaluate(make_snapshot("cam_01", "1号工位", **snap_kw))
-    assert len(alerts) == 1 and alerts[0].voice is not None
-    assert alerts[0].voice.text_key == "log.voice.rule_consecutive_alert"
-    assert alerts[0].voice.text_params["stream"] == "1号工位"
-    assert alerts[0].voice.text_params["label"] == "人员 · 未戴安全帽"
-    assert alerts[0].voice.priority == "high"
+    assert len(alerts) == 1
+    single_voice = alerts[0].voice
+    assert single_voice is not None
+    assert single_voice.text_key == "log.voice.rule_consecutive_alert"
+    assert single_voice.text_params["stream"] == "1号工位"
+    assert single_voice.text_params["label"] == "人员 · 未戴安全帽"
+    assert single_voice.priority == "high"
 
     r_muted = ConsecutiveAlertRule(
         {
@@ -41,8 +43,10 @@ def test_rules_emit_voice_payload_and_respect_voice_enabled_toggle() -> None:
 
     r_defect = DefectFlagRule({"cooldown_sec": 0.0, "voice_enabled": True})
     d_alerts = r_defect.evaluate(make_snapshot("cam_02", "2号工位", is_alert=False, has_defect=True))
-    assert len(d_alerts) == 1 and d_alerts[0].voice is not None
-    assert d_alerts[0].voice.text_key == "log.voice.rule_defect_flag"
+    assert len(d_alerts) == 1
+    defect_voice = d_alerts[0].voice
+    assert defect_voice is not None
+    assert defect_voice.text_key == "log.voice.rule_defect_flag"
 
     r_multi = MultiCamCoAlertRule({"sync_window_sec": 5.0, "cooldown_sec": 0.0, "voice_enabled": True})
     s1 = make_snapshot("cam_01", "1号工位", mono_ts=10.0, **snap_kw)
@@ -50,9 +54,11 @@ def test_rules_emit_voice_payload_and_respect_voice_enabled_toggle() -> None:
     m_alerts = r_multi.evaluate(
         {"cam_01": s1, "cam_02": s2}, trigger_stream_id="cam_02", stream_ids=["cam_01", "cam_02"]
     )
-    assert len(m_alerts) == 1 and m_alerts[0].voice is not None
-    assert m_alerts[0].voice.priority == "urgent" and m_alerts[0].voice.interrupt is True
-    assert m_alerts[0].voice.text_key == "log.voice.rule_multi_cam_alert"
+    assert len(m_alerts) == 1
+    multi_voice = m_alerts[0].voice
+    assert multi_voice is not None
+    assert multi_voice.priority == "urgent" and multi_voice.interrupt is True
+    assert multi_voice.text_key == "log.voice.rule_multi_cam_alert"
 
 
 def test_log_hub_preserves_voice_payload_and_replay_copy_strips_voice(make_hub: Callable[..., LogHub]) -> None:

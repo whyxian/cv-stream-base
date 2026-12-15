@@ -115,7 +115,7 @@ def test_database_indexes_corrupt_detail_and_close_race(
         return conn
 
     exc_holder: list[BaseException] = []
-    monkeypatch.setattr(sqlite3, "connect", _closing_connect)
+    monkeypatch.setattr("sqlite3.connect", _closing_connect)
 
     def _worker() -> None:
         try:

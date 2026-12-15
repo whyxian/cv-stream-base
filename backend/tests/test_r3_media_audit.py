@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -31,7 +31,7 @@ from cv_stream_base.core.publish.video_publisher import (
     _write_all,
     detect_best_h264_encoder,
 )
-from cv_stream_base.inference import InferenceServiceRegistry, InferenceSpec
+from cv_stream_base.inference import InferenceClient, InferenceServiceRegistry, InferenceSpec
 from cv_stream_base.mock_rtsp import cli as mock_cli
 from cv_stream_base.mock_rtsp.publisher import SyntheticRtspFeeder, VideoFileRtspFeeder
 from cv_stream_base.rules import RuleSpec
@@ -190,7 +190,7 @@ def test_renderer_z_order_bgra_gray_non_uint8_and_tiny_frame() -> None:
 
     pkt = make_frame_packet("cam1", width=160, height=120, capture_ts=time.time())
     res = AlgoResult(
-        detections=[Detection(label="person", display_label="人员\n告警", score=0.95, bbox=[10, 60, 80, 110])],
+        detections=[Detection(label="person", display_label="人员\n告警", score=0.95, bbox=(10, 60, 80, 110))],
         inference_ms=5.0,
     )
     out = FrameRenderer(layers=[BBoxLayer(), _CoverLayer(), HudLayer()]).render(pkt, res, stream_name="测试")
@@ -211,7 +211,7 @@ def test_stream_pipeline_restartable_rule_isolation_and_capture_ts(make_hub: Cal
     cfg = make_stream_cfg(
         "cam_r3", name="Cam R3", rtsp_url="rtsp://127.0.0.1:8554/live/cam_r3", inference_service_id="svc1"
     )
-    client = MagicMock()
+    client: Any = MagicMock()
     client.process.return_value = AlgoResult(detections=[], inference_ms=1.0)
     captured_wall, captured_mono = 1700000000.5, 12345.67
     pkt = make_frame_packet(
@@ -252,9 +252,9 @@ def test_stream_pipeline_restartable_rule_isolation_and_capture_ts(make_hub: Cal
         return None
 
     with (
-        patch.object(pipeline.ingest, "start"),
-        patch.object(pipeline.ingest, "stop"),
-        patch.object(pipeline.ingest, "get_latest_frame", side_effect=_get_frame),
+        patch.object(RtspStream, "start"),
+        patch.object(RtspStream, "stop"),
+        patch.object(RtspStream, "get_latest_frame", side_effect=_get_frame),
     ):
         pipeline.start()
         assert good_alert_dispatched.wait(timeout=2.0)
@@ -293,6 +293,16 @@ def test_manager_multi_rule_compat_restart_disabled_import_and_probe(make_hub: C
     class _EmptyParams(BaseModel):
         pass
 
+    class _DummyClient:
+        def process(self, packet: FramePacket) -> AlgoResult:
+            return AlgoResult(detections=[], inference_ms=0.0)
+
+        def close(self) -> None:
+            pass
+
+    def _mock_factory(_params: dict[str, Any]) -> InferenceClient:
+        return _DummyClient()
+
     inf_specs = {
         "http_image": InferenceSpec(
             name="http_image",
@@ -300,10 +310,10 @@ def test_manager_multi_rule_compat_restart_disabled_import_and_probe(make_hub: C
             label_key="inf.http_image.label",
             description_key="inf.http_image.desc",
             params_model=_EmptyParams,
-            factory=lambda _p: MagicMock(),
+            factory=_mock_factory,
         )
     }
-    registry = InferenceServiceRegistry(driver_factories={"http_image": lambda _p: MagicMock()}, driver_specs=inf_specs)
+    registry = InferenceServiceRegistry(driver_factories={"http_image": _mock_factory}, driver_specs=inf_specs)
     registry.configure([svc_img])
 
     coordinator = MagicMock()
@@ -311,7 +321,12 @@ def test_manager_multi_rule_compat_restart_disabled_import_and_probe(make_hub: C
         {"rule_id": "mr1", "rule": "json_only_multi", "enabled": True, "stream_ids": ["cam1"]}
     ]
 
-    def _rule_spec(name: str, scope: str, modes: tuple[str, ...], key: str) -> RuleSpec:
+    def _rule_spec(
+        name: str,
+        scope: Literal["single", "multi"],
+        modes: tuple[Literal["json", "image"], ...],
+        key: str,
+    ) -> RuleSpec:
         return RuleSpec(
             name=name,
             scope=scope,

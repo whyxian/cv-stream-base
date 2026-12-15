@@ -59,7 +59,9 @@ def test_registry_acquire_runtime_releases_locks_before_yield_and_deprecations()
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
+        # noinspection PyDeprecation
         registry.get_client("svc1")
+        # noinspection PyDeprecation
         registry.get_runtime("svc1")
         assert sum(1 for w in caught if issubclass(w.category, DeprecationWarning)) == 2
 

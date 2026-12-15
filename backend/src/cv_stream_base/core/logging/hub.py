@@ -9,7 +9,6 @@ import logging
 import os
 import queue
 import re
-import shutil
 import sys
 import threading
 import time
@@ -156,7 +155,8 @@ class _CompressingRotatingFileHandler(RotatingFileHandler):
                 tmp_gz = f"{gz_path}.tmp"
                 try:
                     with open(first_rotated, "rb") as f_in, gzip.open(tmp_gz, "wb") as f_out:
-                        shutil.copyfileobj(f_in, f_out)
+                        while chunk := f_in.read(65536):
+                            f_out.write(chunk)
                     os.replace(tmp_gz, gz_path)
                     os.remove(first_rotated)
                 except OSError:

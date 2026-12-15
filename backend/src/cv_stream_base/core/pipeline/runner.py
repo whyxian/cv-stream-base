@@ -294,14 +294,12 @@ class StreamPipeline:
                         break
                     try:
                         all_alerts.extend(rule.evaluate(snapshot))
-                        if (
-                            self._rule_state_hub is not None
-                            and callable(get_state := getattr(rule, "get_state_snapshot", None))
-                            and isinstance(rs := get_state(), RuleStateSnapshot)
-                            and self._is_active(run_gen, stop_event)
-                        ):
-                            rs.binding_index = idx
-                            self._rule_state_hub.publish(rs)
+                        get_state = getattr(rule, "get_state_snapshot", None)
+                        if self._rule_state_hub is not None and callable(get_state):
+                            rs = get_state()
+                            if isinstance(rs, RuleStateSnapshot) and self._is_active(run_gen, stop_event):
+                                rs.binding_index = idx
+                                self._rule_state_hub.publish(rs)
                     except Exception as exc:
                         self._log_phase_b_error(f"rule[{idx}]", packet.frame_id, trace_id, exc)
                 if self._rule_coordinator is not None and self._is_active(run_gen, stop_event):

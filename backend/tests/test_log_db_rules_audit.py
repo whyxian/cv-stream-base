@@ -249,7 +249,7 @@ def test_builtin_single_rules_window_hits_zero_mono_ts_and_label_validation() ->
     rule = ConsecutiveAlertRule(
         {"min_consecutive_frames": 3, "window_size": 5, "min_hits_in_window": 3, "cooldown_sec": 0.0}
     )
-    det = Detection(label="person", state="helmet_missing", score=0.95, bbox=[0, 0, 10, 10], is_alert=True)
+    det = Detection(label="person", state="helmet_missing", score=0.95, bbox=(0, 0, 10, 10), is_alert=True)
     assert rule.evaluate(make_snapshot(mono_ts=1.0, detections=[det])) == []
     assert rule.evaluate(make_snapshot(mono_ts=2.0, detections=[det])) == []
     assert rule.evaluate(make_snapshot(mono_ts=3.0, detections=[])) == []

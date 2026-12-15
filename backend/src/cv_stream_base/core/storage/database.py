@@ -42,6 +42,11 @@ def _parse_json_dict(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
+    return {k: row[k] for k in keys}
+
+
 class AppDatabase:
     """
     基于 Python 标准库 sqlite3（WAL 模式）的轻量级本地数据库。
@@ -68,9 +73,9 @@ class AppDatabase:
         """获取当前线程专属的只读 WAL 连接，支持多读与单写并发不互相阻塞。"""
         if self._closed:
             raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            return conn
+        cached: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if cached is not None:
+            return cached
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000;")
@@ -317,7 +322,7 @@ class AppDatabase:
         rows = self._get_read_conn().execute(sql, [*params, limit]).fetchall()
         entries: list[BizLogEntry] = []
         for row in reversed(rows):
-            data = dict(row)
+            data = _row_to_dict(row)
             data["message_params"] = _parse_json_dict(data.get("message_params"))
             entries.append(BizLogEntry(**data))
         return entries
@@ -378,7 +383,7 @@ class AppDatabase:
         )
         items: list[dict[str, Any]] = []
         for row in rows:
-            item = dict(row)
+            item = _row_to_dict(row)
             item["detail"] = _parse_json_dict(item.pop("detail_json", None))
             items.append(item)
         return items

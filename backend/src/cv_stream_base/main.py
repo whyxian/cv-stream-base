@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
@@ -62,7 +62,7 @@ def create_app(
     inferences = {**BUILTIN_INFERENCE_CLIENTS, **(extra_inferences or {})}
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
         # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
         db = AppDatabase(cfg.storage.db_path)
         log_hub = LogHub(cfg.logging, db=db)
@@ -96,13 +96,13 @@ def create_app(
             rule_state_hub=rule_state_hub,
         )
 
-        app.state.settings = cfg
-        app.state.db = db
-        app.state.log_hub = log_hub
-        app.state.service_registry = service_registry
-        app.state.rule_coordinator = coordinator
-        app.state.rule_state_hub = rule_state_hub
-        app.state.pipeline_manager = manager
+        fastapi_app.state.settings = cfg
+        fastapi_app.state.db = db
+        fastapi_app.state.log_hub = log_hub
+        fastapi_app.state.service_registry = service_registry
+        fastapi_app.state.rule_coordinator = coordinator
+        fastapi_app.state.rule_state_hub = rule_state_hub
+        fastapi_app.state.pipeline_manager = manager
 
         # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）
         sys_log.biz_info(
@@ -131,7 +131,7 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
-    app.add_middleware(
+    cast(Any, app).add_middleware(
         CORSMiddleware,
         allow_origins=cfg.server.cors_origins,
         allow_credentials="*" not in cfg.server.cors_origins,
@@ -179,7 +179,7 @@ def create_app(
     def metrics(request: Request) -> PlainTextResponse:
         db = getattr(request.app.state, "db", None)
         log_hub = getattr(request.app.state, "log_hub", None)
-        manager = getattr(request.app.state, "pipeline_manager", None)
+        manager: PipelineManager | None = getattr(request.app.state, "pipeline_manager", None)
 
         health_fn = getattr(db, "health_check", None) if db is not None else None
         db_ok = 1 if (bool(health_fn()) if callable(health_fn) else (db is not None)) else 0

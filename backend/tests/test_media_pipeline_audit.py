@@ -5,12 +5,15 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
-import av.error
 import numpy as np
 import pytest
+from av import VideoFrame
+from av.error import InvalidDataError
 from conftest import FailingRule, make_frame_packet, make_service_cfg, make_stream_cfg
+from pydantic import BaseModel
 
 from cv_stream_base.config import AppSettings, MediaMtxConfig
 from cv_stream_base.core.ingest import AspectMode, FramePacket, RtspStream, transform_frame
@@ -81,14 +84,14 @@ def test_rtsp_stream_skips_single_corrupt_packet_and_sanitizes_errors() -> None:
     stream = RtspStream("rtsp://admin:supersecret@10.0.0.5:554/cam", stream_id="cam_err")
     stream.set_reconnect(max_retries=0, base_delay=0.1, max_delay=1.0, backoff=2.0)
 
-    def _to_ndarray(format: str = "bgr24") -> np.ndarray:  # noqa: A002
+    def _to_ndarray(**_kwargs: Any) -> np.ndarray:
         stream._stop_event.set()
         return np.zeros((16, 16, 3), dtype=np.uint8)
 
-    good_frame = MagicMock(spec=av.VideoFrame)
+    good_frame = MagicMock(spec=VideoFrame)
     good_frame.to_ndarray.side_effect = _to_ndarray
     bad_pkt, good_pkt = MagicMock(), MagicMock()
-    bad_pkt.decode.side_effect = av.error.InvalidDataError(1, "corrupt packet")
+    bad_pkt.decode.side_effect = InvalidDataError(1, "corrupt packet")
     good_pkt.decode.return_value = [good_frame]
 
     container = MagicMock()
@@ -204,7 +207,7 @@ def test_renderer_skips_invalid_bboxes_and_handles_gray_bgra() -> None:
 def test_pipeline_registers_on_start_and_isolates_rule_errors() -> None:
     log_hub = LogHub()
     cfg = make_stream_cfg("cam_pipe", inference_service_id="svc_json")
-    client = MagicMock()
+    client: Any = MagicMock()
     client.process.return_value = AlgoResult(detections=[], inference_ms=2.0)
 
     pipeline = StreamPipeline(
@@ -221,7 +224,7 @@ def test_pipeline_registers_on_start_and_isolates_rule_errors() -> None:
     mock_pub = MagicMock()
     mock_pub.start.side_effect = RuntimeError("pub boom")
     pipeline.publisher = mock_pub
-    with patch.object(pipeline.ingest, "start"), patch.object(pipeline.ingest, "stop") as mock_ingest_stop:
+    with patch.object(RtspStream, "start"), patch.object(RtspStream, "stop") as mock_ingest_stop:
         with pytest.raises(RuntimeError, match="pub boom"):
             pipeline.start()
         mock_ingest_stop.assert_called_once()
@@ -240,9 +243,9 @@ def test_pipeline_registers_on_start_and_isolates_rule_errors() -> None:
         return None
 
     with (
-        patch.object(pipeline.ingest, "start"),
-        patch.object(pipeline.ingest, "stop"),
-        patch.object(pipeline.ingest, "get_latest_frame", side_effect=_fake_get),
+        patch.object(RtspStream, "start"),
+        patch.object(RtspStream, "stop"),
+        patch.object(RtspStream, "get_latest_frame", side_effect=_fake_get),
     ):
         pipeline.start()
         th = pipeline._thread
@@ -283,9 +286,27 @@ def test_manager_probe_rtsp_sanitizes_and_resolves_masked_password() -> None:
 
 def test_manager_import_replace_validates_before_delete_and_multi_rule_mode_check() -> None:
     settings = _media_settings()
+
+    class _EmptyParams(BaseModel):
+        pass
+
     specs: dict[str, InferenceSpec] = {
-        "http_json": SimpleNamespace(output_mode="json"),  # type: ignore[dict-item]
-        "http_image": SimpleNamespace(output_mode="image"),  # type: ignore[dict-item]
+        "http_json": InferenceSpec(
+            name="http_json",
+            output_mode="json",
+            label_key="inf.http_json.label",
+            description_key="inf.http_json.desc",
+            params_model=_EmptyParams,
+            factory=MagicMock(),
+        ),
+        "http_image": InferenceSpec(
+            name="http_image",
+            output_mode="image",
+            label_key="inf.http_image.label",
+            description_key="inf.http_image.desc",
+            params_model=_EmptyParams,
+            factory=MagicMock(),
+        ),
     }
     multi_specs: dict[str, RuleSpec] = {"pair_rule": SimpleNamespace(supported_modes=("json",))}  # type: ignore[dict-item]
     coord = RuleCoordinator(multi_rule_specs=multi_specs)
@@ -368,7 +389,7 @@ def test_mock_rtsp_feeders_validation_and_cli_slug_dedup(tmp_path: Path, monkeyp
         def stop(self) -> None:
             pass
 
-    monkeypatch.setattr(mock_cli, "VideoFileRtspFeeder", _FakeFeeder)
+    monkeypatch.setattr("cv_stream_base.mock_rtsp.cli.VideoFileRtspFeeder", _FakeFeeder)
     monkeypatch.setattr(sys, "argv", ["mock_rtsp", "--file", str(f1), "--file", str(f2)])
     with pytest.raises(KeyboardInterrupt):
         mock_cli.main()

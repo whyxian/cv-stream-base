@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from cv_stream_base.config import MultiStreamRuleConfig, RuleBindingConfig
-from cv_stream_base.core.i18n import t
+from cv_stream_base.core.i18n import localize_params_schema, t
 from cv_stream_base.core.pipeline.models import AlgoResult
 from cv_stream_base.rules.state_machine import StateMachineSpec
 
@@ -47,18 +47,7 @@ class RuleSpec:
 
     def localize_meta(self, locale: str | None = None) -> dict[str, Any]:
         """按请求语言输出本地化规则描述、JSON Schema 与可选状态机拓扑。"""
-        schema = self.params_model.model_json_schema()
-        props = schema.get("properties")
-        if isinstance(props, dict):
-            for prop in props.values():
-                if not isinstance(prop, dict):
-                    continue
-                title_key = prop.pop("title_key", None)
-                desc_key = prop.pop("description_key", None)
-                if isinstance(title_key, str):
-                    prop["title"] = t(title_key, locale=locale)
-                if isinstance(desc_key, str):
-                    prop["description"] = t(desc_key, locale=locale)
+        schema = localize_params_schema(self.params_model, locale=locale)
         return {
             "name": self.name,
             "scope": self.scope,

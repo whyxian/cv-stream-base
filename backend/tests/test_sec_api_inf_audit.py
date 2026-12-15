@@ -355,10 +355,15 @@ def test_http_client_streaming_limit_trust_env_malformed_json_and_half_open_cb(
         c_bad.close()
 
     probe_entered, release_probe = threading.Event(), threading.Event()
+
+    def _on_enter() -> None:
+        probe_entered.set()
+        release_probe.wait(timeout=2.0)
+
     c_cb = _stream_client(
         lambda *a, **kw: FakeStreamResponse(
             [b'{"detections": [], "alerts": []}'],
-            on_enter=lambda: (probe_entered.set(), release_probe.wait(timeout=2.0)),
+            on_enter=_on_enter,
         ),
         circuit_breaker_threshold=1,
         circuit_breaker_cooldown_sec=0.5,

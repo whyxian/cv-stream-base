@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cv_stream_base.api.routes_logs import router as logs_router
-from cv_stream_base.core.logging import ErrorCode, LogHub
+from cv_stream_base.core.logging import BizLogEntry, ErrorCode, LogHub
 from cv_stream_base.core.logging.hub import _CompressingRotatingFileHandler
 from cv_stream_base.core.storage import AppDatabase
 
@@ -126,7 +126,7 @@ def test_loghub_resilience_lifecycle_and_record_event(
 
 
 def test_sse_replay_strips_voice_and_deduplicates_overlap(make_hub: Callable[..., LogHub]) -> None:
-    from starlette.requests import Request
+    from fastapi import Request
 
     from cv_stream_base.api.routes_logs import stream_biz_logs
 
@@ -138,13 +138,13 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(make_hub: Callable[...
     app.include_router(logs_router)
     app.state.log_hub = hub
 
-    def _parse_sse(raw: str | bytes, out: list[dict[str, object]]) -> None:
-        text = raw if isinstance(raw, str) else raw.decode("utf-8")
+    def _parse_sse(raw: str | bytes | memoryview, out: list[dict[str, object]]) -> None:
+        text = raw if isinstance(raw, str) else bytes(raw).decode("utf-8")
         for line in text.splitlines():
             if line.startswith("data: "):
                 out.append(json.loads(line[6:]))
 
-    async def _run_sse() -> list[dict[str, object]]:
+    async def _run_sse(entry: BizLogEntry) -> list[dict[str, object]]:
         scope = {
             "type": "http",
             "method": "GET",
@@ -167,7 +167,7 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(make_hub: Callable[...
         gen = resp.body_iterator
         _parse_sse(await anext(gen), chunks)  # type: ignore[arg-type]
 
-        sub_q.put_nowait(buffered)
+        sub_q.put_nowait(entry)
         assert (
             hub.emit_biz("WARNING", "rules", "实时告警", stream_id="cam_01", voice={"text": "实时语音播报"}) is not None
         )
@@ -183,7 +183,7 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(make_hub: Callable[...
         await asyncio.get_running_loop().shutdown_asyncgens()
         return chunks
 
-    received = asyncio.run(_run_sse())
+    received = asyncio.run(_run_sse(buffered))
     assert len(received) == 2
     assert received[0]["id"] == buffered.id and received[0]["voice"] is None
     assert received[1]["message"] == "实时告警" and received[1]["voice"] == {"text": "实时语音播报"}

@@ -187,7 +187,8 @@ def export_streams(
     if not sanitize_password:
         log_hub = getattr(request.app.state, "log_hub", None)
         if log_hub is not None:
-            client_ip = request.client.host if request.client else "unknown"
+            client = request.client
+            client_ip = client.host if client is not None else "unknown"
             log_hub.get_logger("api_server").biz_warning(
                 "Stream export requested with unmasked RTSP credentials",
                 context={"client_ip": client_ip, "sanitize_password": False},

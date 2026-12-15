@@ -30,7 +30,7 @@ def _hex_to_bgr(color: str) -> tuple[int, int, int] | None:
         b = int(cleaned[4:6], 16)
     except ValueError:
         return None
-    return (b, g, r)
+    return b, g, r
 
 
 def apply_display_map(

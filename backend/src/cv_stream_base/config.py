@@ -122,9 +122,11 @@ def _reject_link_local_host(hostname: str | None) -> None:
     if ip.is_link_local:
         raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None and ip.ipv4_mapped.is_link_local:
+        mapped = ip.ipv4_mapped
+        if mapped is not None and mapped.is_link_local:
             raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
-        if ip.sixtofour is not None and ip.sixtofour.is_link_local:
+        sixtofour = ip.sixtofour
+        if sixtofour is not None and sixtofour.is_link_local:
             raise ValueError(f"Link-local metadata IP is not allowed: {ip}")
 
 
@@ -241,8 +243,9 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
         settings.storage.db_path = v
     if v := os.getenv("CV_LOG_ROOT_DIR"):
         settings.logging.root_dir = v
-    if v := (os.getenv("CV_API_TOKEN") or os.getenv("CV_SERVER_API_TOKEN")):
-        settings.server.api_token = v
+    api_token = os.getenv("CV_API_TOKEN") or os.getenv("CV_SERVER_API_TOKEN")
+    if api_token:
+        settings.server.api_token = api_token
     if v := os.getenv("CV_LOCALE"):
         from cv_stream_base.core.i18n import normalize_locale
 

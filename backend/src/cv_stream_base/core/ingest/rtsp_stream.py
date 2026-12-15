@@ -7,7 +7,7 @@ import time
 from typing import Any, Literal
 
 import av
-import av.error
+from av.error import InvalidDataError
 
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest.models import AspectMode, FramePacket, IngestMetrics, StreamState
@@ -191,7 +191,7 @@ class RtspStream:
             return {**self._metrics.to_dict(), "config": self.get_config_summary()}
 
     def _build_av_options(
-        self, *, read_timeout_sec: float | None = None, transport: Literal["tcp", "udp"] | None = None
+        self, *, read_timeout_sec: float | None = None, transport: str | None = None
     ) -> dict[str, str]:
         if read_timeout_sec is None or transport is None:
             with self._config_lock:
@@ -230,7 +230,7 @@ class RtspStream:
                 self._retry_max_delay,
                 self._retry_backoff,
             )
-        exhausted = max_retries >= 0 and attempt > max_retries
+        exhausted = 0 <= max_retries < attempt
         try:
             delay = min(max_delay, base_delay * (backoff ** min(max(attempt - 1, 0), 30)))
         except OverflowError:
@@ -313,7 +313,7 @@ class RtspStream:
                     try:
                         frames = av_packet.decode()
                         consecutive_decode_errors = 0
-                    except av.error.InvalidDataError as exc:
+                    except InvalidDataError as exc:
                         consecutive_decode_errors += 1
                         if consecutive_decode_errors >= 5:
                             raise
@@ -354,7 +354,7 @@ class RtspStream:
                                 else now_mono + min_interval
                             )
 
-                        if not isinstance(frame, av.VideoFrame):
+                        if not hasattr(frame, "to_ndarray"):
                             continue
                         bgr = frame.to_ndarray(format="bgr24")
                         orig_h, orig_w = bgr.shape[:2]
@@ -406,6 +406,4 @@ class RtspStream:
         msg = str(exc).lower()
         if "timeout" in msg or "timed out" in msg:
             return ErrorCode.RTSP_READ_TIMEOUT
-        return (
-            ErrorCode.RTSP_DECODE_ERROR if isinstance(exc, av.error.InvalidDataError) else ErrorCode.RTSP_CONNECT_FAILED
-        )
+        return ErrorCode.RTSP_DECODE_ERROR if isinstance(exc, InvalidDataError) else ErrorCode.RTSP_CONNECT_FAILED

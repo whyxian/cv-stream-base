@@ -6,7 +6,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
-from cv_stream_base.core.i18n import DEFAULT_LOCALE, get_default_locale, normalize_locale, t
+from cv_stream_base.core.i18n import DEFAULT_LOCALE, get_default_locale, localize_params_schema, normalize_locale, t
 from cv_stream_base.core.ingest.models import FramePacket
 from cv_stream_base.core.pipeline.models import AlgoResult
 
@@ -67,19 +67,7 @@ class InferenceSpec:
 
     def localize_meta(self, locale: str | None = None) -> dict[str, Any]:
         """按请求语言生成前端动态表单所需的元数据与本地化 JSON Schema。"""
-        schema = self.params_model.model_json_schema()
-        props = schema.get("properties")
-        if isinstance(props, dict):
-            for prop in props.values():
-                if not isinstance(prop, dict):
-                    continue
-                # 将 json_schema_extra 中的词条键替换为当前语言的 title / description，并清理内部键
-                title_key = prop.pop("title_key", None)
-                desc_key = prop.pop("description_key", None)
-                if isinstance(title_key, str):
-                    prop["title"] = t(title_key, locale=locale)
-                if isinstance(desc_key, str):
-                    prop["description"] = t(desc_key, locale=locale)
+        schema = localize_params_schema(self.params_model, locale=locale)
         return {
             "name": self.name,
             "label": t(self.label_key, locale=locale),

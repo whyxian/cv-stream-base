@@ -13,7 +13,7 @@ DEFAULT_LOCALE: str = "zh-CN"
 _LOCALE_DIR = Path(__file__).resolve().parent / "locales"
 _LOCALE_LOCK = threading.RLock()
 _default_locale: str = DEFAULT_LOCALE
-_SIMPLE_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_SIMPLE_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)}")
 
 
 def _load_catalogs() -> dict[str, dict[str, str]]:
@@ -36,7 +36,9 @@ def normalize_locale(raw: str | None, *, fallback: str | None = None) -> str:
     将任意语言标识（支持标准 HTTP Accept-Language 头、简写 zh/en 或完整 BCP-47 标签）
     规范化为受支持的 locale；无法匹配时安全回退到 fallback 或全局默认语言。
     """
-    target_fallback = fallback if fallback in SUPPORTED_LOCALES else get_default_locale()
+    target_fallback: str = (
+        fallback if (fallback is not None and fallback in SUPPORTED_LOCALES) else get_default_locale()
+    )
     if not raw or not raw.strip():
         return target_fallback
 
@@ -131,12 +133,31 @@ def i18n_field_extra(title_key: str, description_key: str) -> dict[str, Any]:
     }
 
 
+def localize_params_schema(params_model: Any, *, locale: str | None = None) -> dict[str, Any]:
+    """生成 Pydantic 参数模型的 JSON Schema，并将多语言词条键原地替换为目标语言文本。"""
+    schema: dict[str, Any] = params_model.model_json_schema()
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for prop in props.values():
+            if not isinstance(prop, dict):
+                continue
+            # 将 json_schema_extra 中的词条键替换为当前语言的 title / description，并清理内部键
+            title_key = prop.pop("title_key", None)
+            desc_key = prop.pop("description_key", None)
+            if isinstance(title_key, str):
+                prop["title"] = t(title_key, locale=locale)
+            if isinstance(desc_key, str):
+                prop["description"] = t(desc_key, locale=locale)
+    return schema
+
+
 __all__ = [
     "CATALOGS",
     "DEFAULT_LOCALE",
     "SUPPORTED_LOCALES",
     "get_default_locale",
     "i18n_field_extra",
+    "localize_params_schema",
     "normalize_locale",
     "set_default_locale",
     "t",

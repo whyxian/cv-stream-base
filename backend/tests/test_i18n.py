@@ -17,7 +17,7 @@ from cv_stream_base.core.logging import ErrorCode, LogHub
 from cv_stream_base.core.logging.error_codes import get_error_hint, get_error_summary
 from cv_stream_base.core.storage import AppDatabase
 
-_PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
+_PLACEHOLDER_RE = re.compile(r"\{(\w+)}")
 _KEY_FORMAT_RE = re.compile(r"^(ui|log|api)\.[a-z0-9_]+\.[a-z0-9_]+$")
 
 

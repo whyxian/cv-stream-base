@@ -67,7 +67,8 @@ def test_action_sequence_rule_progression_timeout_and_cycle_count() -> None:
 
     alerts = rule.evaluate(make_snapshot(frame_id=2, mono_ts=16.0))
     assert len(alerts) == 1 and alerts[0].message_key == "log.biz.rule_step_timeout"
-    assert alerts[0].voice is not None and alerts[0].voice.text_key == "log.voice.rule_step_timeout"
+    voice = alerts[0].voice
+    assert voice is not None and voice.text_key == "log.voice.rule_step_timeout"
     snap = rule.get_state_snapshot()
     assert snap is not None and snap.status == "fault"
 

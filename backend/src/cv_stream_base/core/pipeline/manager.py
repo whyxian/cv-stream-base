@@ -33,14 +33,15 @@ def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> st
         in_p, old_p = urlsplit(incoming_url), urlsplit(existing_url)
     except ValueError:
         return incoming_url
+    in_host, old_host = in_p.hostname, old_p.hostname
     if (
         in_p.password == "***"
         and old_p.password is not None
         and in_p.scheme == old_p.scheme
         and in_p.username == old_p.username
-        and in_p.hostname
-        and old_p.hostname
-        and in_p.hostname.lower() == old_p.hostname.lower()
+        and in_host
+        and old_host
+        and in_host.lower() == old_host.lower()
         and "@" in in_p.netloc
     ):
         host_part = in_p.netloc.rsplit("@", 1)[1]
@@ -239,11 +240,13 @@ class PipelineManager:
         if not svc.enabled:
             raise ValueError(t("api.service.disabled", service_id=item.inference_service_id))
 
-        rules = [
-            spec.factory(b.params)
-            for b in item.rules
-            if b.enabled and (spec := self._single_rule_specs.get(b.rule)) is not None
-        ]
+        rules = []
+        for b in item.rules:
+            if not b.enabled:
+                continue
+            rule_spec = self._single_rule_specs.get(b.rule)
+            if rule_spec is not None:
+                rules.append(rule_spec.factory(b.params))
         pipeline = StreamPipeline(
             item,
             inference_client=self._service_registry.get_proxy(item.inference_service_id),

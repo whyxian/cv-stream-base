@@ -128,7 +128,6 @@ class _BaseRtspFeeder(ABC):
     def _run_loop(self) -> None:
         safe_url = sanitize_url(self.rtsp_url)
         while not self._stop_event.is_set():
-            did_drop = False
             try:
                 did_drop = self._run_session(safe_url)
             finally:

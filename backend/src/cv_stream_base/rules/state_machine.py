@@ -203,9 +203,7 @@ class RuleStateHub:
             self._broadcast(subscribers, event)
         return True
 
-    def clear_owner(self, scope: Literal["single", "multi"], owner_id: str) -> None:
-        """流停止/规则热重载时清理指定归属者的陈旧快照，并向前端推送最新全量快照。"""
-        prefix = f"{scope}:{owner_id}:"
+    def _clear_by_prefix(self, prefix: str) -> None:
         with self._lock:
             removed = [k for k in self._snapshots if k.startswith(prefix)]
             if not removed:
@@ -217,19 +215,13 @@ class RuleStateHub:
             subscribers = list(self._subscribers.items())
             self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
 
+    def clear_owner(self, scope: Literal["single", "multi"], owner_id: str) -> None:
+        """流停止/规则热重载时清理指定归属者的陈旧快照，并向前端推送最新全量快照。"""
+        self._clear_by_prefix(f"{scope}:{owner_id}:")
+
     def clear_scope(self, scope: Literal["single", "multi"]) -> None:
         """清理整个作用域（如跨摄像头规则全量热重载前），并同步最新全量快照。"""
-        prefix = f"{scope}:"
-        with self._lock:
-            removed = [k for k in self._snapshots if k.startswith(prefix)]
-            if not removed:
-                return
-            for key in removed:
-                self._snapshots.pop(key, None)
-                self._fingerprints.pop(key, None)
-            all_items = [snap.to_dict() for snap in self._snapshots.values()]
-            subscribers = list(self._subscribers.items())
-            self._broadcast(subscribers, RuleStateEvent(event_type="rule_state_snapshot", payload=all_items))
+        self._clear_by_prefix(f"{scope}:")
 
     def list_snapshots(self, *, stream_id: str | None = None) -> list[dict[str, Any]]:
         """返回当前所有（或指定摄像头关联的）活跃状态机快照。"""

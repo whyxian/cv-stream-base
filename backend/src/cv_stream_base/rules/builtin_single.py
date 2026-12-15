@@ -14,8 +14,15 @@ _COOLDOWN_ARGS = ("api.rule.cooldown_title", "api.rule.cooldown_desc")
 _VOICE_ARGS = ("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc")
 
 
-def _f(default: Any, title_key: str, desc_key: str, **kw: Any) -> Any:
-    return Field(default=default, json_schema_extra=i18n_field_extra(title_key, desc_key), **kw)
+def _f(
+    default: Any,
+    title_key: str,
+    desc_key: str,
+    *,
+    ge: float | None = None,
+    le: float | None = None,
+) -> Any:
+    return Field(default=default, json_schema_extra=i18n_field_extra(title_key, desc_key), ge=ge, le=le)
 
 
 def _voice(
@@ -290,7 +297,7 @@ class ActionSequenceRule(_BaseStateMachineRule):
             self._status = "active"
         expected = self._step_labels[(self._step_index + 1) % len(_ACTION_STEP_IDS)]
         label_hit = any(d.label == expected or d.state == expected for d in snapshot.result.detections)
-        demo_hit = self._demo_step_interval_sec > 0 and elapsed >= self._demo_step_interval_sec
+        demo_hit = 0 < self._demo_step_interval_sec <= elapsed
 
         if label_hit or demo_hit:
             if self._step_index == len(_ACTION_STEP_IDS) - 1:

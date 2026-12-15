@@ -60,6 +60,15 @@ def _restore_channels(resized: np.ndarray, src_ndim: int) -> np.ndarray:
     return resized
 
 
+def _scaled_dimensions(src_w: int, src_h: int, dst_w: int, dst_h: int) -> tuple[int, int, int]:
+    """按目标包围框等比计算缩放后的 (width, height, OpenCV 插值方法)。"""
+    scale = min(dst_w / src_w, dst_h / src_h)
+    new_w = min(dst_w, max(1, int(round(src_w * scale))))
+    new_h = min(dst_h, max(1, int(round(src_h * scale))))
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    return new_w, new_h, interp
+
+
 def transform_frame(
     image: np.ndarray,
     *,
@@ -84,10 +93,7 @@ def transform_frame(
     # 2) 按长宽比模式变换：下采样用 INTER_AREA 抑制锯齿，上采样用 INTER_LINEAR 兼顾速度与画质
     if mode == AspectMode.KEEP:
         # 等比缩放至不超过目标尺寸，不拉伸也不补黑边
-        scale = min(dst_w / src_w, dst_h / src_h)
-        new_w = min(dst_w, max(1, int(round(src_w * scale))))
-        new_h = min(dst_h, max(1, int(round(src_h * scale))))
-        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+        new_w, new_h, interp = _scaled_dimensions(src_w, src_h, dst_w, dst_h)
         return _restore_channels(cv2.resize(image, (new_w, new_h), interpolation=interp), image.ndim)
 
     if mode == AspectMode.STRETCH:
@@ -97,10 +103,7 @@ def transform_frame(
 
     if mode == AspectMode.LETTERBOX:
         # 等比缩放后居中贴入固定尺寸画布，四周以 pad_color 补边（兼容 2D 灰度与 3/4 通道图）
-        scale = min(dst_w / src_w, dst_h / src_h)
-        new_w = min(dst_w, max(1, int(round(src_w * scale))))
-        new_h = min(dst_h, max(1, int(round(src_h * scale))))
-        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+        new_w, new_h, interp = _scaled_dimensions(src_w, src_h, dst_w, dst_h)
         resized = cv2.resize(image, (new_w, new_h), interpolation=interp)
         if image.ndim == 2:
             canvas = np.full((dst_h, dst_w), pad_color[0], dtype=image.dtype)
@@ -120,15 +123,12 @@ def transform_frame(
         canvas[top : top + new_h, left : left + new_w] = resized
         return canvas
 
-    if mode == AspectMode.CENTER_CROP:
-        # 按覆盖目标区域的最小倍率等比缩放，再居中裁剪并拷贝为连续内存数组
-        scale = max(dst_w / src_w, dst_h / src_h)
-        new_w = max(dst_w, int(round(src_w * scale)))
-        new_h = max(dst_h, int(round(src_h * scale)))
-        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-        resized = _restore_channels(cv2.resize(image, (new_w, new_h), interpolation=interp), image.ndim)
-        top = (new_h - dst_h) // 2
-        left = (new_w - dst_w) // 2
-        return resized[top : top + dst_h, left : left + dst_w].copy()
-
-    return image
+    # AspectMode.CENTER_CROP: 按覆盖目标区域的最小倍率等比缩放，再居中裁剪并拷贝为连续内存数组
+    scale = max(dst_w / src_w, dst_h / src_h)
+    new_w = max(dst_w, int(round(src_w * scale)))
+    new_h = max(dst_h, int(round(src_h * scale)))
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = _restore_channels(cv2.resize(image, (new_w, new_h), interpolation=interp), image.ndim)
+    top = (new_h - dst_h) // 2
+    left = (new_w - dst_w) // 2
+    return resized[top : top + dst_h, left : left + dst_w].copy()

@@ -55,14 +55,19 @@ async def stream_biz_logs(
     log_hub: LogHub = request.app.state.log_hub
     rule_state_hub: RuleStateHub | None = getattr(request.app.state, "rule_state_hub", None)
     loop = asyncio.get_running_loop()
-    sub_queue: asyncio.Queue[Any] | None = None
+    sub_queue: asyncio.Queue[Any]
     state_queue: asyncio.Queue[RuleStateEvent] | None = None
     try:
         sub_queue = log_hub.subscribe_biz_logs(loop)
+    except Exception:
+        with _sse_lock:
+            _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
+        raise
+
+    try:
         state_queue = rule_state_hub.subscribe(loop) if rule_state_hub is not None else None
     except Exception:
-        if sub_queue is not None:
-            log_hub.unsubscribe_biz_logs(sub_queue)
+        log_hub.unsubscribe_biz_logs(sub_queue)
         with _sse_lock:
             _active_sse_subscribers = max(0, _active_sse_subscribers - 1)
         raise
@@ -75,8 +80,7 @@ async def stream_biz_logs(
         if cleaned_up:
             return
         cleaned_up = True
-        if sub_queue is not None:
-            log_hub.unsubscribe_biz_logs(sub_queue)
+        log_hub.unsubscribe_biz_logs(sub_queue)
         if rule_state_hub is not None and state_queue is not None:
             rule_state_hub.unsubscribe(state_queue)
         with _sse_lock:
@@ -104,28 +108,34 @@ async def stream_biz_logs(
                 if await request.is_disconnected():
                     break
                 if log_task is None:
-                    log_task = asyncio.create_task(sub_queue.get())
-                wait_tasks: list[asyncio.Task[Any]] = [log_task]
+                    active_log_task = asyncio.create_task(sub_queue.get())
+                    log_task = active_log_task
+                else:
+                    active_log_task = log_task
+                wait_tasks: list[asyncio.Task[Any]] = [active_log_task]
                 if state_queue is not None:
-                    if state_task is None:
-                        state_task = asyncio.create_task(state_queue.get())
-                    wait_tasks.append(state_task)
+                    next_state_task = asyncio.create_task(state_queue.get()) if state_task is None else state_task
+                    state_task = next_state_task
+                    active_state_task: asyncio.Task[Any] | None = next_state_task
+                    wait_tasks.append(next_state_task)
+                else:
+                    active_state_task = None
 
                 done, _ = await asyncio.wait(wait_tasks, timeout=15.0, return_when=asyncio.FIRST_COMPLETED)
                 if not done:
                     yield ": keepalive\n\n"
                     continue
 
-                if log_task in done:
-                    entry = log_task.result()
+                if active_log_task in done:
+                    entry = active_log_task.result()
                     log_task = None
                     if entry.id in replayed_ids:
                         replayed_ids.discard(entry.id)
                     elif not stream_id or entry.stream_id == stream_id:
                         yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
 
-                if state_task is not None and state_task in done:
-                    state_event: RuleStateEvent = state_task.result()
+                if active_state_task is not None and active_state_task in done:
+                    state_event: RuleStateEvent = active_state_task.result()
                     state_task = None
                     if state_event.event_type == "rule_state" and isinstance(state_event.payload, dict):
                         if (

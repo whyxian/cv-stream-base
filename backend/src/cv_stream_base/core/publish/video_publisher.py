@@ -9,7 +9,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass
-from typing import IO, Any
+from typing import Any, Protocol
 
 import cv2
 import numpy as np
@@ -111,14 +111,18 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
         return detected
 
 
-def _write_all(stdin: IO[bytes], payload: bytes | memoryview) -> None:
+class _BytesWriter(Protocol):
+    def write(self, data: Any, /) -> int | None: ...
+
+
+def _write_all(stdin: _BytesWriter, payload: bytes | memoryview) -> None:
     """循环写入全部字节到无缓冲 FileIO，防止短写造成 rawvideo 帧错位；写入 0 字节视作断管。"""
     view = memoryview(payload)
     total = len(view)
     offset = 0
     while offset < total:
         written = stdin.write(view[offset:])
-        if written is None or written <= 0:
+        if not written or written <= 0:
             raise BrokenPipeError("FFmpeg stdin pipe wrote 0 bytes")
         offset += written
 
@@ -392,21 +396,24 @@ class VideoPublisher:
 
     def _get_placeholder_bytes(self) -> bytes:
         with self._config_lock:
-            if self._placeholder_bytes is None:
-                canvas = np.full((self._height, self._width, 3), (24, 28, 36), dtype=np.uint8)
-                cv2.putText(
-                    canvas,
-                    self._placeholder_text,
-                    (40, self._height // 2),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.9,
-                    (180, 195, 215),
-                    2,
-                    cv2.LINE_AA,
-                )
-                self._placeholder_frame = np.ascontiguousarray(canvas)
-                self._placeholder_bytes = self._placeholder_frame.tobytes()
-            return self._placeholder_bytes
+            if self._placeholder_bytes is not None:
+                return self._placeholder_bytes
+            canvas = np.full((self._height, self._width, 3), (24, 28, 36), dtype=np.uint8)
+            cv2.putText(
+                canvas,
+                self._placeholder_text,
+                (40, self._height // 2),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.9,
+                (180, 195, 215),
+                2,
+                cv2.LINE_AA,
+            )
+            placeholder_frame = np.ascontiguousarray(canvas)
+            placeholder_bytes = placeholder_frame.tobytes()
+            self._placeholder_frame = placeholder_frame
+            self._placeholder_bytes = placeholder_bytes
+            return placeholder_bytes
 
     def _inc_metric(self, attr: str, delta: int = 1) -> None:
         with self._metrics_lock:
