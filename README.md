@@ -28,6 +28,7 @@ PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
 |---|---|
 | **[使用指南](docs/usage-guide.md)** | 本地热重载启动、Electron 打包、Mock 演练、控制台操作、算法接入、环境变量与 FAQ |
 | **[视频流管线架构](docs/video-pipeline-spec.md)** | 全链路并发模型、PyAV/FFmpeg 调优、ROI 中文渲染、WHEP 零重连与短视频扩展蓝图 |
+| **[API 与状态机规范](docs/api-and-fsm-spec.md)** | REST 权限矩阵、SSE 三类事件协议与工作流状态机（FSM）前后端扩展契约 |
 | **[三层日志规范](docs/three-tier-logging-spec.md)** | L1 业务 / L2 开发 / L3 AI 诊断日志架构、脱敏机制与跨项目迁移模板 |
 | **[语音播报指南](docs/voice-announcement.md)** | 四级降级语音引擎、优先级队列与后端统一 TTS 接口扩展 |
 | **[编码与协作规范](AGENTS.md)** | [后端规范](docs/backend-coding-spec.md) · [前端规范](docs/frontend-coding-spec.md) · [视觉设计](docs/FRONTEND-DESIGN.md) · [注释规范](docs/code-commenting-spec.md) |

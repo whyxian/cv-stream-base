@@ -1,0 +1,74 @@
+# REST / SSE 接口契约与状态机（FSM）扩展规范
+
+> **文档定位**：为新接手的开发者与 AI 编程助手提供**全站接口权限矩阵、SSE 多路事件协议、以及工作流状态机（FSM）规则扩展契约**的精炼速查。
+
+---
+
+## 1. 鉴权契约与接口权限矩阵
+
+### 鉴权规则（`api/deps.py`）
+
+- 环境变量 `CV_API_TOKEN`（兼容别名 `CV_SERVER_API_TOKEN`）为空串时**关闭鉴权**（本地开发开箱即用）；非空时强制启用恒定时间 UTF-8 比对（`hmac.compare_digest`）。
+- **REST 接口（`verify_api_token`）**：仅接受 `X-API-Key: <token>` 或 `Authorization: Bearer <token>` 请求头，**拒绝** URL 查询参数 `?token=`（防日志/Referer 泄密）。
+- **SSE 长连接（`verify_api_token_sse`）**：`EventSource` 原生不支持自定义请求头，仅 `/api/logs/biz/stream` 允许通过 `?token=<token>` 传递（前端 `useBizLogStore` 会在内存 `connectedUrl` 中剥离 `?token=`）。
+- **语言协商**：所有接口支持 `Accept-Language` 请求头或 `?lang=zh-CN|en-US` 覆盖（`q<=0`、`NaN`、`Inf` 按 RFC 9110 拒接）。
+
+### 全站端点速查表
+
+| 分组 | 方法与路径 | 鉴权 | 核心说明 |
+|---|---|---|---|
+| **系统** | `GET /api/health` | 公开 | 探测 SQLite `SELECT 1`、`LogHub` 写线程与活跃管线数（不可用于校验 Token） |
+| | `GET /api/auth/verify` | `verify_api_token` | 供前端服务器弹窗校验 API Token 有效性，返回 `{"ok": true}` |
+| | `GET /api/metrics` | `verify_api_token` | 按指标族分组输出 Prometheus 0.0.4 文本指标 |
+| **流与配置** | `GET /api/streams/meta` | `verify_api_token` | 返回驱动/单流/跨流规则 Schema（含 `state_machine` 拓扑）、编码器列表 |
+| | `GET /api/streams` / `GET /api/streams/{id}` | `verify_api_token` | 列出流摘要或单流脱敏运行态 |
+| | `POST /api/streams` / `PUT /api/streams/{id}` | `verify_api_token` | 创建或热更新流配置（`PUT` 经 `model_validate` 复核路径 `stream_id`） |
+| | `DELETE /api/streams/{id}` | `verify_api_token` | 停流并删除配置（先删库再清理内存） |
+| | `POST /api/streams/{id}/restart` / `stop` | `verify_api_token` | 重启（校验 `enabled=True`）或停止单路管线 |
+| | `POST /api/streams/probe` | `verify_api_token` | RTSP 连通探测（并发上限 8；传 `stream_id` 可还原已存脱敏密码） |
+| | `GET /api/streams/export` | `verify_api_token` | 导出全量配置；默认 `sanitize_password=true`（传 `false` 会记 `biz_warning` 审计） |
+| | `POST /api/streams/import` | `verify_api_token` | 批量导入（`replace=true` 先全量校验与 upsert 再清理旧流，防失败丢数） |
+| | `GET` / `PUT /api/streams/services` | `verify_api_token` | 服务池查询（敏感 `headers` 脱敏为 `***`）与原子热更新（DB 失败自动回滚） |
+| | `GET` / `PUT /api/streams/rules/multi` | `verify_api_token` | 跨摄像头联动规则查询与原子热更新 |
+| **日志与事件** | `GET /api/logs/biz/stream` | `verify_api_token_sse` | 全局单连接 SSE（最大并发 64，超限 503），支持 `?stream_id=` 与 `?replay=` |
+| | `GET /api/logs/biz/recent` / `dates` / `history` / `search` | `verify_api_token` | 内存缓冲/日期列表（仅 `YYYY-MM-DD`）/单天 JSONL/跨天检索（全部剥离历史 `voice`） |
+| | `GET /api/logs/biz/download` | `verify_api_token` | 下载单日 `.log`/`.jsonl`（前端经 `downloadBizLogFile` 携带 `X-API-Key` + `Blob` 下载） |
+| | `GET /api/logs/biz/events` | `verify_api_token` | 查询 SQLite `events` 业务告警存档 |
+
+---
+
+## 2. SSE 多路事件协议（`GET /api/logs/biz/stream`）
+
+全局共用 1 条 SSE 连接，按事件名 `event:` 复用承载三类实时数据：
+
+| `event:` 名称 | 触发时机 | 载荷与前端处理规则 |
+|---|---|---|
+| `biz_log` | 建连 `replay` 补发 + 实时新日志 | `BizLogEntry` JSON。**`replay` 阶段强制剥离 `voice`**，前端 `useBizLogStore` 按 `entry.id` 去重并转交 `useVoiceStore` 播报 |
+| `rule_state_snapshot` | 建连初始同步 + 停流/删流全量快照 | `{"items": RuleStateSnapshot[]}`。`RuleStateHub` 在锁内广播保序，前端 `useRuleStateStore.replaceAll()` 全量对齐 |
+| `rule_state` | 状态机单步流转（节点/状态/轮次变化） | 单个 `RuleStateSnapshot` JSON。前端 `useRuleStateStore.upsert()` 校验 `updated_at` 单调性防乱序回退 |
+
+> [!NOTE]
+> 空闲超过 15 秒时服务端发送 `: keepalive\n\n` SSE 注释保活；Nginx 已对 `location = /api/logs/biz/stream` 单独设置 `proxy_buffering off;` 与 `proxy_read_timeout 3600s;`。
+
+---
+
+## 3. 工作流状态机（FSM）扩展契约
+
+### 1) 后端声明静态拓扑与发射快照（`rules/state_machine.py`）
+
+为单流或跨流规则挂载可视化状态机只需两步：
+
+1. **定义 `StateMachineSpec`**：
+   - `nodes`: `tuple[StateNodeSpec, ...]`（`id`、`label_key`、`kind: "start" | "normal" | "end" | "error"`）
+   - `transitions`: `tuple[StateTransitionSpec, ...]`（`from_id`、`to_id`、`label_key`、`kind: "forward" | "branch" | "rollback"`；留空时自动按 `nodes` 顺序生成线性前向边）。
+   - `is_linear()` 会严格校验单连通前向 DAG（唯一入度为 0 的起点、无环、无自环、无断链）。
+2. **在 `@register_rule(..., state_machine=YOUR_SPEC)` 注册**，并在 `evaluate()` 中调用 `get_state_snapshot()` 返回 `RuleStateSnapshot`：
+   - 唯一键规范：`state_key` 为 `"{scope}:{owner_id}:{rule_name}"`（`scope="single"` 时 `owner_id=stream_id`，`scope="multi"` 时 `owner_id=rule_id`）。
+   - 状态枚举：`status` 取 `"active" | "completed" | "fault"`，停流或重载时分别由 `RuleStateHub.clear_owner()` / `clear_scope()` 清理。
+
+### 2) 前端自动渲染机制（零硬编码）
+
+前端无需针对新状态机规则写死界面：
+1. `GET /api/streams/meta` 自动下发规则的 `state_machine`（已按 `Accept-Language` 翻译节点与边文案），存入 `useRuleStateStore.meta`。
+2. `useBizLogStore` 收到 SSE `rule_state_snapshot` / `rule_state` 后实时更新 `useRuleStateStore.statesByKey`。
+3. [fsmLayout.ts](file:///Users/whyxian/Developer/cv-stream-base/frontend/src/components/workflow/fsmLayout.ts) 根据 `is_linear` 自动选择**线性横排**或**分支/回退 DAG 分层布局**（平行边自动错位防重叠）；[RuleStateCompactBar.tsx](file:///Users/whyxian/Developer/cv-stream-base/frontend/src/components/workflow/RuleStateCompactBar.tsx) 基于 CSS 容器查询（`@container`）在窄格自动降级为点阵进度，点击展开 [RuleStateSvgGraph.tsx](file:///Users/whyxian/Developer/cv-stream-base/frontend/src/components/workflow/RuleStateSvgGraph.tsx) 交互式矢量图。

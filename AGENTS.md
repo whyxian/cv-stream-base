@@ -12,6 +12,7 @@
 - **三级日志架构规范**：[docs/three-tier-logging-spec.md](./docs/three-tier-logging-spec.md)
 - **语音播报与后端 TTS 扩展指南**：[docs/voice-announcement.md](./docs/voice-announcement.md)
 - **视频流管线架构与扩展指南**：[docs/video-pipeline-spec.md](./docs/video-pipeline-spec.md)
+- **API 契约与状态机（FSM）扩展规范**：[docs/api-and-fsm-spec.md](./docs/api-and-fsm-spec.md)
 
 ## 核心架构不变量
 

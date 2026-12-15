@@ -39,12 +39,16 @@
 
 ## 3. 并发安全、热更新与容错
 
-1. **状态变更原子性与回滚**：
-   - `PipelineManager` 涉及配置/管线变更的方法必须持有 `self._lock`（`threading.RLock`），热更新失败必须自动回滚旧配置与旧管线。
-2. **引用完整性与模式兼容性守卫**：
-   - 删除/禁用仍被摄像头绑定的推理服务，或将服务驱动 `output_mode`（`json` ↔ `image`）修改为与已绑定规则冲突的模式时，必须返回 `400` 并给出本地化错误说明。
-3. **守护线程异常兜底**：
-   - 拉流/推流/算法后台线程内允许捕获 `Exception` 防止单帧异常打死线程，但必须记录脱敏日志或更新错误状态，严禁静默吞掉核心逻辑错误。
+1. **双锁分层与原子性回滚**：
+   - `PipelineManager` 使用 `self._op_lock` 串行化启停/增删改/批量导入操作，使用 `self._lock`（`threading.RLock`）仅保护内存字典与配置快照；**严禁**在持有 `self._lock` 期间调用 `pipeline.stop()` / `thread.join()`，避免阻塞只读查询或引发死锁。
+   - 推理服务与跨流规则更新必须先落盘验证，若 `configure()` 或 DB 写入失败须回滚至上一个已校验快照。
+2. **鉴权与安全边界**：
+   - REST 接口统一使用 `verify_api_token`（仅认 `X-API-Key` / `Authorization: Bearer`），仅 SSE 长连接使用 `verify_api_token_sse` 放行 `?token=`（详见 [API 与状态机规范](./api-and-fsm-spec.md)）。
+   - `InferenceServiceRegistry.acquire_runtime()` 必须在释放 `_lock` 与 `entry.lock` 之后再 `yield`，严禁持锁 `yield`。
+3. **引用完整性与模式兼容性守卫**：
+   - 删除/禁用仍被摄像头绑定的推理服务，或将服务驱动 `output_mode`（`json` ↔ `image`）修改为与已绑定单流/跨流规则冲突的模式时，必须返回 `400` 并给出本地化错误说明。
+4. **守护线程异常兜底**：
+   - 拉流/推流/算法后台线程内允许捕获 `Exception` 防止单帧异常打死线程，但必须记录脱敏日志（`sanitize_url` / `sanitize_text`）或更新错误状态，严禁静默吞掉核心逻辑错误。
 
 ---
 
@@ -52,7 +56,8 @@
 
 1. **三段式 Key 规范**：严格遵循 `<layer>.<domain>.<id>`（`api.*`、`log.*`），`zh-CN.json` 与 `en-US.json` 的键集合与 `{param}` 占位符必须 100% 同步（由 `tests/test_i18n.py` 强制校验）。
 2. **业务日志双轨制**：L1 业务日志优先传入 `message_key` + `message_params`，保证前端切换语言时历史/实时日志即时重译。
-3. **本地校验命令**：
+3. **测试 Fixture 复用**：新增后端测试优先复用 `backend/tests/conftest.py` 中的共享工厂函数（如 `make_logging_config`、`make_hub`、`make_frame_packet`、`make_snapshot`），避免重复构造配置样板。
+4. **本地校验命令**：
    ```bash
    cd backend
    .venv/bin/ruff check src tests
