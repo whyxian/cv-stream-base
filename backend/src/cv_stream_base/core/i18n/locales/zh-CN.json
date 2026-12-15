@@ -164,5 +164,8 @@
   "log.voice.rule_qc_scrap": "{stream}，质检判定不良品已剔除，请复核",
 
   "api.overlay.helmet_missing": "未佩戴安全帽",
-  "api.overlay.normal_operation": "正常作业"
+  "api.overlay.normal_operation": "正常作业",
+
+  "api.error.internal_server_error": "服务器内部错误（追踪号：{trace_id}）",
+  "api.error.validation_failed": "请求参数校验失败"
 }

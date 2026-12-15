@@ -223,3 +223,10 @@ export interface BizLogEntry {
 
 /** 监控电视墙支持的分屏布局模式 */
 export type WallLayout = "1x1" | "2x2" | "3x3" | "1+5";
+
+/** 统一后端 REST API 响应信封 */
+export interface ApiEnvelope<T = unknown> {
+  code: string;
+  message: string;
+  data: T;
+}

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import Header, HTTPException, Query, Request
+from fastapi import Header, Query, Request
 
+from cv_stream_base.api.responses import ApiCode, ApiError
 from cv_stream_base.core.i18n import normalize_locale
 
 
@@ -39,7 +40,7 @@ def _check_api_token(
         candidate = query_token
 
     if not candidate or not hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid or missing API token")
+        raise ApiError(401, ApiCode.AUTH_UNAUTHORIZED, "Invalid or missing API token")
 
 
 def verify_api_token(

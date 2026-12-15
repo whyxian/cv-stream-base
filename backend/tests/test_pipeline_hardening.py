@@ -311,7 +311,9 @@ def test_security_ssrf_auth_export_health_and_metrics(make_client: Callable[...,
 
     health = client.get("/api/health")
     assert health.status_code == 200
-    h_json = health.json()
+    h_body = health.json()
+    assert h_body["code"] == "OK"
+    h_json = h_body["data"]
     assert h_json["status"] == "ok" and h_json["db_ok"] is True and h_json["log_writer_alive"] is True
 
     assert client.get("/api/metrics").status_code == 401
@@ -331,7 +333,7 @@ def test_security_ssrf_auth_export_health_and_metrics(make_client: Callable[...,
     assert client.post("/api/streams", json=payload, headers={"X-API-Key": "top-secret-token"}).status_code == 200
     exported = client.get("/api/streams/export", headers={"Authorization": "Bearer top-secret-token"})
     assert exported.status_code == 200
-    assert exported.json()["items"][0]["rtsp_url"] == "rtsp://admin:***@192.168.1.10:554/stream1"
+    assert exported.json()["data"]["items"][0]["rtsp_url"] == "rtsp://admin:***@192.168.1.10:554/stream1"
 
     probe_bad = client.post(
         "/api/streams/probe",

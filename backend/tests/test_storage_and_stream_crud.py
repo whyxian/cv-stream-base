@@ -50,7 +50,7 @@ def test_stream_full_config_crud_password_preservation_and_meta(make_client: Cal
     client = make_client(write_sqlite=True)
     app: Any = client.app
 
-    meta = client.get("/api/streams/meta").json()
+    meta = client.get("/api/streams/meta").json()["data"]
     driver_names = {i["name"] for i in meta["inference_drivers"]}
     assert {"mock_json", "mock_image", "http_json", "http_image"}.issubset(driver_names)
     http_meta = next(i for i in meta["inference_drivers"] if i["name"] == "http_json")
@@ -74,11 +74,11 @@ def test_stream_full_config_crud_password_preservation_and_meta(make_client: Cal
     }
     create_res = client.post("/api/streams", json=payload)
     assert create_res.status_code == 200
-    assert create_res.json()["item"]["rtsp_url"] == "rtsp://admin:***@192.168.1.99:554/stream1"
+    assert create_res.json()["data"]["item"]["rtsp_url"] == "rtsp://admin:***@192.168.1.99:554/stream1"
 
     cfg_res = client.get("/api/streams/cam_10/config")
     assert cfg_res.status_code == 200
-    cfg_data = cfg_res.json()
+    cfg_data = cfg_res.json()["data"]
     assert cfg_data["rtsp_url"] == "rtsp://admin:***@192.168.1.99:554/stream1"
 
     cfg_data["target_fps"] = 15.0
@@ -88,14 +88,14 @@ def test_stream_full_config_crud_password_preservation_and_meta(make_client: Cal
     assert stored.rtsp_url == "rtsp://admin:TopSecret88@192.168.1.99:554/stream1"
     assert stored.target_fps == 15.0
 
-    exported = client.get("/api/streams/export").json()["items"]
+    exported = client.get("/api/streams/export").json()["data"]["items"]
     assert len(exported) == 1
     assert client.delete("/api/streams/cam_10").status_code == 200
-    assert client.get("/api/streams").json()["items"] == []
+    assert client.get("/api/streams").json()["data"]["items"] == []
 
     imp_res = client.post("/api/streams/import", json={"items": exported, "replace": True})
-    assert imp_res.status_code == 200 and imp_res.json()["imported"] == 1
+    assert imp_res.status_code == 200 and imp_res.json()["data"]["imported"] == 1
 
     app.state.log_hub.flush()
     search_res = client.get("/api/logs/biz/search?keyword=cam_10")
-    assert search_res.status_code == 200 and len(search_res.json()["items"]) >= 3
+    assert search_res.status_code == 200 and len(search_res.json()["data"]["items"]) >= 3

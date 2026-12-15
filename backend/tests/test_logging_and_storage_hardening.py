@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cv_stream_base.api import register_exception_handlers
 from cv_stream_base.api.routes_logs import router as logs_router
 from cv_stream_base.core.logging import BizLogEntry, ErrorCode, LogHub
 from cv_stream_base.core.logging.hub import _CompressingRotatingFileHandler
@@ -65,6 +66,7 @@ def test_query_biz_history_and_route_reject_path_traversal(
     db = make_db("app.db")
     hub = make_hub(db=db, write_sqlite=True)
     app = FastAPI()
+    register_exception_handlers(app)
     app.include_router(logs_router)
     app.state.log_hub, app.state.db = hub, db
 
@@ -101,12 +103,13 @@ def test_loghub_resilience_lifecycle_and_record_event(
     hub.flush()
 
     app = FastAPI()
+    register_exception_handlers(app)
     app.include_router(logs_router)
     app.state.log_hub, app.state.db = hub, db
     with TestClient(app) as client:
         res = client.get("/api/logs/biz/events", params={"stream_id": "cam_01", "task_id": "task_42"})
         assert res.status_code == 200
-        items = res.json()["items"]
+        items = res.json()["data"]["items"]
         assert len(items) == 1 and items[0]["summary"] == "人员进入危险区" and items[0]["detail"] == {"zone": "A1"}
 
     small_q: queue.Queue[tuple[str, object] | None] = queue.Queue(maxsize=1)

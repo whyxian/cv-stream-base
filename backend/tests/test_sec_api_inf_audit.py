@@ -123,7 +123,7 @@ def test_api_auth_protection_and_verify_endpoint(make_client: Callable[..., Test
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/auth/verify").status_code == 401
     verify_ok = client.get("/api/auth/verify", headers={"X-API-Key": "secret-tok"})
-    assert verify_ok.status_code == 200 and verify_ok.json() == {"ok": True}
+    assert verify_ok.status_code == 200 and verify_ok.json() == {"code": "OK", "message": "ok", "data": {"ok": True}}
 
     protected = (
         "/api/metrics",

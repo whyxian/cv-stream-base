@@ -164,5 +164,8 @@
   "log.voice.rule_qc_scrap": "{stream}, defective unit rejected, please review",
 
   "api.overlay.helmet_missing": "No Helmet",
-  "api.overlay.normal_operation": "Normal"
+  "api.overlay.normal_operation": "Normal",
+
+  "api.error.internal_server_error": "Internal server error (trace_id: {trace_id})",
+  "api.error.validation_failed": "Request validation failed"
 }

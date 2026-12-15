@@ -1,5 +1,6 @@
 import { getCurrentLocale, t, tDynamic } from "../i18n";
 import type {
+  ApiEnvelope,
   BizLogEntry,
   BizLogLevel,
   InferenceServiceConfig,
@@ -79,16 +80,46 @@ function withTimeoutSignal(
   };
 }
 
-// 统一解析 FastAPI 错误体（兼容 detail 为字符串或校验错误数组），非 JSON 时退回 HTTP 状态码
-async function parseError(res: Response, fallback: string): Promise<string> {
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly traceId?: string;
+  readonly data?: unknown;
+
+  constructor(message: string, code: string, status: number, traceId?: string, data?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+    this.traceId = traceId;
+    this.data = data;
+  }
+}
+
+// 统一解析后端错误信封 { code, message, data }（兼容旧 detail 或非 JSON 网关错误）
+async function parseError(res: Response, fallback: string): Promise<ApiError> {
   try {
-    const body = (await res.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
-    if (body.detail) return JSON.stringify(body.detail);
+    const body = (await res.json()) as {
+      code?: unknown;
+      message?: unknown;
+      detail?: unknown;
+      data?: { trace_id?: unknown } | null;
+    };
+    const code = typeof body.code === "string" && body.code ? body.code : `HTTP_${res.status}`;
+    const traceId = typeof body.data?.trace_id === "string" ? body.data.trace_id : undefined;
+    if (typeof body.message === "string" && body.message) {
+      return new ApiError(body.message, code, res.status, traceId, body.data);
+    }
+    if (typeof body.detail === "string" && body.detail) {
+      return new ApiError(body.detail, code, res.status, traceId, body.data);
+    }
+    if (body.detail) {
+      return new ApiError(JSON.stringify(body.detail), code, res.status, traceId, body.data);
+    }
   } catch {
     // 忽略非 JSON 错误体
   }
-  return `${fallback} (HTTP ${res.status})`;
+  return new ApiError(`${fallback} (HTTP ${res.status})`, `HTTP_${res.status}`, res.status);
 }
 
 interface RequestOptions {
@@ -121,7 +152,7 @@ async function requestResponse(
       ...(hasBody ? { body: JSON.stringify(opts.body) } : {}),
       signal,
     });
-    if (!res.ok) throw new Error(await parseError(res, fallbackError));
+    if (!res.ok) throw await parseError(res, fallbackError);
     return res;
   } finally {
     cleanup();
@@ -134,7 +165,22 @@ async function requestJson<T>(
   fallbackError: string,
   opts?: RequestOptions,
 ): Promise<T> {
-  return (await (await requestResponse(baseUrl, path, fallbackError, opts)).json()) as T;
+  const res = await requestResponse(baseUrl, path, fallbackError, opts);
+  const envelope = (await res.json()) as ApiEnvelope<T>;
+  if (typeof envelope?.code === "string" && envelope.code !== "OK") {
+    const traceId =
+      envelope.data && typeof envelope.data === "object" && "trace_id" in envelope.data
+        ? String((envelope.data as { trace_id?: unknown }).trace_id ?? "")
+        : undefined;
+    throw new ApiError(
+      envelope.message || fallbackError,
+      envelope.code,
+      res.status,
+      traceId || undefined,
+      envelope.data,
+    );
+  }
+  return envelope.data;
 }
 
 async function requestItems<T>(

@@ -118,12 +118,12 @@ def test_rule_state_hub_dedup_and_api_endpoint(make_client: Callable[..., TestCl
 
     client = make_client()
     meta_resp = client.get("/api/streams/meta")
-    assert meta_resp.status_code == 200
-    action_rule = next(r for r in meta_resp.json()["single_rules"] if r["name"] == "action_sequence")
+    assert meta_resp.status_code == 200 and meta_resp.json()["code"] == "OK"
+    action_rule = next(r for r in meta_resp.json()["data"]["single_rules"] if r["name"] == "action_sequence")
     assert action_rule["state_machine"]["is_linear"] is True and len(action_rule["state_machine"]["nodes"]) == 5
 
     states_resp = client.get("/api/streams/rules/states")
-    assert states_resp.status_code == 200 and states_resp.json() == {"items": []}
+    assert states_resp.status_code == 200 and states_resp.json()["data"] == {"items": []}
 
     dup_resp = client.post(
         "/api/streams",

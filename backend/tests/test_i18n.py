@@ -98,8 +98,8 @@ def test_dual_track_biz_log_persists_message_key_and_params(
 def test_api_accept_language_localizes_meta_and_errors(make_client: Callable[..., TestClient]) -> None:
     """验证 FastAPI 接口依据 Accept-Language 动态返回对应语言的适配器 Schema 与错误提示。"""
     client = make_client(locale="zh-CN")
-    zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()
-    en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()
+    zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()["data"]
+    en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()["data"]
 
     zh_mock = next(i for i in zh_meta["inference_drivers"] if i["name"] == "mock_json")
     en_mock = next(i for i in en_meta["inference_drivers"] if i["name"] == "mock_json")
@@ -110,5 +110,13 @@ def test_api_accept_language_localizes_meta_and_errors(make_client: Callable[...
 
     zh_404 = client.get("/api/streams/missing/config", headers={"Accept-Language": "zh-CN"})
     en_404 = client.get("/api/streams/missing/config", headers={"Accept-Language": "en-US"})
-    assert zh_404.status_code == 404 and "未找到视频流" in zh_404.json()["detail"]
-    assert en_404.status_code == 404 and "Stream not found" in en_404.json()["detail"]
+    assert (
+        zh_404.status_code == 404
+        and zh_404.json()["code"] == "STREAM_NOT_FOUND"
+        and "未找到视频流" in zh_404.json()["message"]
+    )
+    assert (
+        en_404.status_code == 404
+        and en_404.json()["code"] == "STREAM_NOT_FOUND"
+        and "Stream not found" in en_404.json()["message"]
+    )

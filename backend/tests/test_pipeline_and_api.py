@@ -68,20 +68,20 @@ def test_fastapi_endpoints_and_biz_log_download(make_client: Callable[..., TestC
     client = make_client()
     app: Any = client.app
     resp = client.get("/api/health")
-    assert resp.status_code == 200 and resp.json()["status"] == "ok"
-    assert client.get("/api/streams").json() == {"items": []}
+    assert resp.status_code == 200 and resp.json()["code"] == "OK" and resp.json()["data"]["status"] == "ok"
+    assert client.get("/api/streams").json()["data"] == {"items": []}
 
     app.state.log_hub.get_logger("test_mod", stream_id="cam_01").biz_error(
         "测试现场报错", code=ErrorCode.ALGO_HTTP_ERROR
     )
     app.state.log_hub.flush()
 
-    recent = client.get("/api/logs/biz/recent?stream_id=cam_01").json()["items"]
+    recent = client.get("/api/logs/biz/recent?stream_id=cam_01").json()["data"]["items"]
     assert len(recent) == 1 and recent[0]["error_code"] == "E-ALGO-002"
 
     today = datetime.now().strftime("%Y-%m-%d")
-    assert today in client.get("/api/logs/biz/dates").json()["dates"]
-    assert len(client.get(f"/api/logs/biz/history?date={today}&level=ERROR").json()["items"]) == 1
+    assert today in client.get("/api/logs/biz/dates").json()["data"]["dates"]
+    assert len(client.get(f"/api/logs/biz/history?date={today}&level=ERROR").json()["data"]["items"]) == 1
 
     dl = client.get(f"/api/logs/biz/download?date={today}")
     assert dl.status_code == 200 and "测试现场报错" in dl.text

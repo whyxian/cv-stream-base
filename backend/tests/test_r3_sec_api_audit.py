@@ -150,14 +150,14 @@ def test_export_unmasked_audit_and_voice_stripping_on_history_endpoints(make_cli
     )
     app.state.log_hub.flush()
 
-    recent = client.get("/api/logs/biz/recent", headers=headers).json()["items"]
+    recent = client.get("/api/logs/biz/recent", headers=headers).json()["data"]["items"]
     assert any("unmasked RTSP credentials" in item["message"] for item in recent)
     assert all(item.get("voice") is None for item in recent)
 
-    dates = client.get("/api/logs/biz/dates", headers=headers).json()["dates"]
+    dates = client.get("/api/logs/biz/dates", headers=headers).json()["data"]["dates"]
     assert dates
     for path in (f"/api/logs/biz/history?date={dates[0]}", "/api/logs/biz/search"):
-        items = client.get(path, headers=headers).json()["items"]
+        items = client.get(path, headers=headers).json()["data"]["items"]
         assert items and all(item.get("voice") is None for item in items)
 
 

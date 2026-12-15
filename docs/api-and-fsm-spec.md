@@ -1,10 +1,46 @@
 # REST / SSE 接口契约与状态机（FSM）扩展规范
 
-> **文档定位**：为新接手的开发者与 AI 编程助手提供**全站接口权限矩阵、SSE 多路事件协议、以及工作流状态机（FSM）规则扩展契约**的精炼速查。
+> **文档定位**：为新接手的开发者与 AI 编程助手提供**统一响应信封与异常处理契约、全站接口权限矩阵、SSE 多路事件协议、以及工作流状态机（FSM）规则扩展契约**的精炼速查。
 
 ---
 
-## 1. 鉴权契约与接口权限矩阵
+## 1. 统一响应信封与全局异常处理（`api/responses.py`）
+
+### 1.1 标准 JSON 信封格式
+
+所有 JSON 接口统一返回 `{ "code": string, "message": string, "data": T | null }`，同时保留真实 HTTP 状态码：
+
+- **成功响应（HTTP `200`）**：
+  ```json
+  { "code": "OK", "message": "ok", "data": { ... } }
+  ```
+- **失败响应（HTTP `4xx / 5xx`）**：
+  ```json
+  { "code": "STREAM_NOT_FOUND", "message": "未找到视频流：cam_01", "data": null }
+  ```
+
+### 1.2 语义错误码表（`ApiCode`）
+
+| `code` | 典型 HTTP | 触发场景 |
+| --- | :---: | --- |
+| `OK` | `200` | 请求成功 |
+| `AUTH_UNAUTHORIZED` | `401` | API Token 缺失或无效 |
+| `BAD_REQUEST` | `400` | 业务校验/前置条件不满足（如服务被引用、模式不兼容、非法日期） |
+| `VALIDATION_ERROR` | `422` | Pydantic 请求校验失败，`data.errors` 附带字段级明细 |
+| `STREAM_NOT_FOUND` | `404` | 指定 `stream_id` 不存在 |
+| `STREAM_ALREADY_EXISTS` | `409` | 新增摄像头时 `stream_id` 已存在 |
+| `RESOURCE_NOT_FOUND` | `404` | 未知路由或日志文件不存在 |
+| `METHOD_NOT_ALLOWED` | `405` | HTTP 方法不支持 |
+| `RATE_LIMITED` | `429` | RTSP 探测并发超限（>8） |
+| `SSE_SUBSCRIBER_LIMIT` | `503` | SSE 并发订阅数超限（>64） |
+| `E-SYS-001` | `500` | 未捕获的后端异常兜底（自动脱敏写入 `LogHub` 并生成 `data.trace_id`，绝不泄露原始堆栈） |
+
+> [!NOTE]
+> **非 JSON 例外端点**：`GET /api/metrics`（Prometheus 纯文本）、`GET /api/logs/biz/stream`（SSE 事件流）、`GET /api/logs/biz/download`（文件流）**成功时**保持原生流/文本格式；**失败时**（`401 / 400 / 404 / 503`）仍由全局异常处理器返回统一 JSON 错误信封。
+
+---
+
+## 2. 鉴权契约与接口权限矩阵
 
 ### 鉴权规则（`api/deps.py`）
 
@@ -37,7 +73,7 @@
 
 ---
 
-## 2. SSE 多路事件协议（`GET /api/logs/biz/stream`）
+## 3. SSE 多路事件协议（`GET /api/logs/biz/stream`）
 
 全局共用 1 条 SSE 连接，按事件名 `event:` 复用承载三类实时数据：
 
@@ -52,7 +88,7 @@
 
 ---
 
-## 3. 工作流状态机（FSM）扩展契约
+## 4. 工作流状态机（FSM）扩展契约
 
 ### 1) 后端声明静态拓扑与发射快照（`rules/state_machine.py`）
 

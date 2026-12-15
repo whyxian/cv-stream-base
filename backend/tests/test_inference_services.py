@@ -45,8 +45,8 @@ def test_inference_services_api_persistence_and_reference_guards(make_client: Ca
     """验证推理服务 SQLite 持久化、新增 A1/A2 独立节点、删除引用拦截与模式变更冲突拦截。"""
     client = make_client(db_name="svc.db")
     res = client.get("/api/streams/services")
-    assert res.status_code == 200
-    assert {"svc_mock_json", "svc_mock_image"}.issubset({s["service_id"] for s in res.json()["items"]})
+    assert res.status_code == 200 and res.json()["code"] == "OK"
+    assert {"svc_mock_json", "svc_mock_image"}.issubset({s["service_id"] for s in res.json()["data"]["items"]})
 
     svc_a1 = _svc_item("svc_action_a1", "动作识别节点 A1", "http_json", "http://192.168.1.10:9001/infer")
     svc_a2 = _svc_item("svc_action_a2", "动作识别节点 A2", "http_json", "http://192.168.1.11:9001/infer")
@@ -69,13 +69,19 @@ def test_inference_services_api_persistence_and_reference_guards(make_client: Ca
     )
 
     del_res = client.put("/api/streams/services", headers={"Accept-Language": "zh-CN"}, json={"items": [svc_a2]})
-    assert del_res.status_code == 400 and "cam_01" in del_res.json()["detail"]
+    assert (
+        del_res.status_code == 400 and del_res.json()["code"] == "BAD_REQUEST" and "cam_01" in del_res.json()["message"]
+    )
 
     svc_a1_img = _svc_item("svc_action_a1", "动作识别节点 A1", "http_image", "http://192.168.1.10:9001/infer")
     mode_res = client.put(
         "/api/streams/services", headers={"Accept-Language": "zh-CN"}, json={"items": [svc_a1_img, svc_a2]}
     )
-    assert mode_res.status_code == 400 and "cam_01" in mode_res.json()["detail"]
+    assert (
+        mode_res.status_code == 400
+        and mode_res.json()["code"] == "BAD_REQUEST"
+        and "cam_01" in mode_res.json()["message"]
+    )
 
 
 def test_display_map_translates_label_and_state_across_shared_driver_nodes() -> None:

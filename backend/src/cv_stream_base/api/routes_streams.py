@@ -5,10 +5,12 @@ import inspect
 import threading
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from cv_stream_base.api.deps import get_locale, verify_api_token
+from cv_stream_base.api.responses import ApiCode, ApiError, api_ok
 from cv_stream_base.config import (
     InferenceServiceConfig,
     MultiStreamRuleConfig,
@@ -55,14 +57,14 @@ class InferenceServicesUpdateRequest(BaseModel):
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
-    return manager.get_meta(locale=locale)
+    return api_ok(manager.get_meta(locale=locale))
 
 
 @router.get("/services", dependencies=[Depends(verify_api_token)])
 def list_inference_services(request: Request) -> dict[str, Any]:
     """返回全部已登记的推理服务实例列表（含输出模式 output_mode）。"""
     registry = request.app.state.service_registry
-    return {"items": registry.list_services()}
+    return api_ok({"items": registry.list_services()})
 
 
 @router.put("/services", dependencies=[Depends(verify_api_token)])
@@ -80,13 +82,13 @@ def update_inference_services(
         try:
             validated = manager.validate_services_update(payload.items, locale=locale)
         except (ValueError, KeyError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
         previous_services = db.list_inference_services()
         try:
             configured = registry.configure(validated, locale=locale)
         except (ValueError, KeyError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
         try:
             db.replace_inference_services(configured)
@@ -99,7 +101,7 @@ def update_inference_services(
         message_key="log.biz.services_updated",
         message_params={"count": len(configured)},
     )
-    return {"status": "updated", "items": registry.list_services()}
+    return api_ok({"status": "updated", "items": registry.list_services()})
 
 
 @router.get("/rules/states", dependencies=[Depends(verify_api_token)])
@@ -110,15 +112,15 @@ def list_rule_states(
     """返回当前所有活跃后处理状态机的实时快照（单流与跨摄像头规则统一返回）。"""
     state_hub = getattr(request.app.state, "rule_state_hub", None)
     if state_hub is None:
-        return {"items": []}
-    return {"items": state_hub.list_snapshots(stream_id=stream_id)}
+        return api_ok({"items": []})
+    return api_ok({"items": state_hub.list_snapshots(stream_id=stream_id)})
 
 
 @router.get("/rules/multi", dependencies=[Depends(verify_api_token)])
 def list_multi_stream_rules(request: Request) -> dict[str, Any]:
     """返回当前全局跨摄像头规则协调器中已配置的联合规则列表。"""
     coordinator = request.app.state.rule_coordinator
-    return {"items": coordinator.list_rules()}
+    return api_ok({"items": coordinator.list_rules()})
 
 
 @router.put("/rules/multi", dependencies=[Depends(verify_api_token)])
@@ -135,7 +137,7 @@ def update_multi_stream_rules(
         try:
             validated = coordinator.validate_configs(payload.items, locale=locale)
         except (ValueError, KeyError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
         previous_rules = db.list_multi_rules()
         try:
@@ -145,14 +147,14 @@ def update_multi_stream_rules(
             with contextlib.suppress(Exception):
                 db.replace_multi_rules(previous_rules)
             if isinstance(exc, (ValueError, KeyError)):
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
             raise
 
     log_hub.get_logger("rule_coordinator").biz_info(
         message_key="log.biz.multi_rules_updated",
         message_params={"count": len(validated)},
     )
-    return {"status": "updated", "items": coordinator.list_rules()}
+    return api_ok({"status": "updated", "items": coordinator.list_rules()})
 
 
 @router.post("/probe", dependencies=[Depends(verify_api_token)])
@@ -163,7 +165,7 @@ def probe_rtsp_stream(
 ) -> dict[str, Any]:
     """探测 RTSP 地址连通性并返回源分辨率、帧率与编码格式。"""
     if not _probe_semaphore.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="Too many concurrent RTSP probe requests")
+        raise ApiError(429, ApiCode.RATE_LIMITED, "Too many concurrent RTSP probe requests")
     try:
         manager = request.app.state.pipeline_manager
         probe_kwargs: dict[str, Any] = {
@@ -173,7 +175,7 @@ def probe_rtsp_stream(
         }
         if payload.stream_id is not None and "stream_id" in inspect.signature(manager.probe_rtsp).parameters:
             probe_kwargs["stream_id"] = payload.stream_id
-        return manager.probe_rtsp(payload.rtsp_url, **probe_kwargs)
+        return api_ok(manager.probe_rtsp(payload.rtsp_url, **probe_kwargs))
     finally:
         _probe_semaphore.release()
 
@@ -195,7 +197,7 @@ def export_streams(
                 deduplicate=False,
             )
     manager = request.app.state.pipeline_manager
-    return {"items": manager.export_streams(sanitize_password=sanitize_password)}
+    return api_ok({"items": manager.export_streams(sanitize_password=sanitize_password)})
 
 
 @router.post("/import", dependencies=[Depends(verify_api_token)])
@@ -203,15 +205,15 @@ def import_streams(payload: StreamImportRequest, request: Request) -> dict[str, 
     """批量导入多路摄像头配置并热生效。"""
     manager = request.app.state.pipeline_manager
     try:
-        return manager.import_streams(payload.items, replace=payload.replace)
+        return api_ok(manager.import_streams(payload.items, replace=payload.replace))
     except (ValueError, KeyError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
 @router.get("", dependencies=[Depends(verify_api_token)])
 def list_streams(request: Request) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
-    return {"items": manager.list_streams()}
+    return api_ok({"items": manager.list_streams()})
 
 
 @router.post("", dependencies=[Depends(verify_api_token)])
@@ -224,11 +226,11 @@ def create_stream(
     manager = request.app.state.pipeline_manager
     try:
         item = manager.create_stream(payload, locale=locale)
-        return {"status": "created", "item": item}
+        return api_ok({"status": "created", "item": item})
     except StreamAlreadyExistsError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise ApiError(409, ApiCode.STREAM_ALREADY_EXISTS, str(exc)) from exc
     except (ValueError, KeyError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
 @router.get("/{stream_id}/config", dependencies=[Depends(verify_api_token)])
@@ -241,11 +243,12 @@ def get_stream_config(
     manager = request.app.state.pipeline_manager
     cfg = manager.get_stream_config(stream_id, sanitize_password=True)
     if cfg is None:
-        raise HTTPException(
-            status_code=404,
-            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        raise ApiError(
+            404,
+            ApiCode.STREAM_NOT_FOUND,
+            t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return cfg.model_dump()
+    return api_ok(cfg.model_dump())
 
 
 @router.put("/{stream_id}", dependencies=[Depends(verify_api_token)])
@@ -261,12 +264,18 @@ def update_stream(
     try:
         fixed = StreamItemConfig.model_validate({**payload.model_dump(), "stream_id": stream_id})
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+        errors = jsonable_encoder(exc.errors())
+        raise ApiError(
+            422,
+            ApiCode.VALIDATION_ERROR,
+            t("api.error.validation_failed", locale=locale),
+            data={"errors": errors},
+        ) from exc
     try:
         item = manager.upsert_stream(fixed, locale=locale)
-        return {"status": "updated", "item": item}
+        return api_ok({"status": "updated", "item": item})
     except (ValueError, KeyError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
 @router.delete("/{stream_id}", dependencies=[Depends(verify_api_token)])
@@ -278,11 +287,12 @@ def delete_stream(
     """停止管线并删除该路摄像头配置。"""
     manager = request.app.state.pipeline_manager
     if not manager.delete_stream(stream_id):
-        raise HTTPException(
-            status_code=404,
-            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        raise ApiError(
+            404,
+            ApiCode.STREAM_NOT_FOUND,
+            t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return {"status": "deleted", "stream_id": stream_id}
+    return api_ok({"status": "deleted", "stream_id": stream_id})
 
 
 @router.get("/{stream_id}", dependencies=[Depends(verify_api_token)])
@@ -294,14 +304,17 @@ def get_stream_detail(
     manager = request.app.state.pipeline_manager
     pipeline = manager.get_pipeline(stream_id)
     if pipeline is None:
-        raise HTTPException(
-            status_code=404,
-            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        raise ApiError(
+            404,
+            ApiCode.STREAM_NOT_FOUND,
+            t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return {
-        "metrics": pipeline.get_metrics(),
-        "play_urls": pipeline.get_play_urls(),
-    }
+    return api_ok(
+        {
+            "metrics": pipeline.get_metrics(),
+            "play_urls": pipeline.get_play_urls(),
+        }
+    )
 
 
 @router.post("/{stream_id}/restart", dependencies=[Depends(verify_api_token)])
@@ -312,11 +325,12 @@ def restart_stream(
 ) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     if not manager.restart_stream(stream_id):
-        raise HTTPException(
-            status_code=404,
-            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        raise ApiError(
+            404,
+            ApiCode.STREAM_NOT_FOUND,
+            t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return {"status": "restarted", "stream_id": stream_id}
+    return api_ok({"status": "restarted", "stream_id": stream_id})
 
 
 @router.post("/{stream_id}/stop", dependencies=[Depends(verify_api_token)])
@@ -327,8 +341,9 @@ def stop_stream(
 ) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
     if not manager.stop_stream(stream_id):
-        raise HTTPException(
-            status_code=404,
-            detail=t("api.stream.not_found", locale=locale, stream_id=stream_id),
+        raise ApiError(
+            404,
+            ApiCode.STREAM_NOT_FOUND,
+            t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return {"status": "stopped", "stream_id": stream_id}
+    return api_ok({"status": "stopped", "stream_id": stream_id})

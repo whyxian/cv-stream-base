@@ -10,10 +10,11 @@ from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from cv_stream_base.api.deps import verify_api_token, verify_api_token_sse
+from cv_stream_base.api.responses import ApiCode, ApiError, api_ok
 from cv_stream_base.core.logging import LogHub
 
 if TYPE_CHECKING:
@@ -48,7 +49,7 @@ async def stream_biz_logs(
     global _active_sse_subscribers
     with _sse_lock:
         if _active_sse_subscribers >= _MAX_SSE_SUBSCRIBERS:
-            raise HTTPException(status_code=503, detail="Too many concurrent SSE subscribers")
+            raise ApiError(503, ApiCode.SSE_SUBSCRIBER_LIMIT, "Too many concurrent SSE subscribers")
         _active_sse_subscribers += 1
 
     # 1) 先注册当前事件循环的日志与状态机订阅队列，再执行历史/快照补发，避免建连期间漏消息
@@ -183,13 +184,13 @@ def get_recent_biz_logs(
 ) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
     entries = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=limit)
-    return {"items": [_dump_without_voice(e) for e in entries]}
+    return api_ok({"items": [_dump_without_voice(e) for e in entries]})
 
 
 @router.get("/dates", dependencies=[Depends(verify_api_token)])
 def list_biz_log_dates(request: Request) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
-    return {"dates": log_hub.list_biz_log_dates()}
+    return api_ok({"dates": log_hub.list_biz_log_dates()})
 
 
 @router.get("/history", dependencies=[Depends(verify_api_token)])
@@ -211,8 +212,8 @@ def query_biz_log_history(
             limit=limit,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"date": date, "items": [_dump_without_voice(e) for e in entries]}
+        raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
+    return api_ok({"date": date, "items": [_dump_without_voice(e) for e in entries]})
 
 
 @router.get("/events", dependencies=[Depends(verify_api_token)])
@@ -231,7 +232,7 @@ def list_biz_events(
         task_id=task_id,
         limit=limit,
     )
-    return {"items": items}
+    return api_ok({"items": items})
 
 
 @router.get("/search", dependencies=[Depends(verify_api_token)])
@@ -256,7 +257,7 @@ def search_biz_logs(
         keyword=keyword,
         limit=limit,
     )
-    return {"items": [_dump_without_voice(e) for e in entries]}
+    return api_ok({"items": [_dump_without_voice(e) for e in entries]})
 
 
 @router.get("/download", dependencies=[Depends(verify_api_token)])
@@ -265,16 +266,16 @@ def download_biz_log_file(
     date: str = Query(..., description="Download date in YYYY-MM-DD format"),
 ) -> FileResponse:
     if not _DATE_RE.match(date):
-        raise HTTPException(status_code=400, detail="Invalid date format, expected YYYY-MM-DD")
+        raise ApiError(400, ApiCode.BAD_REQUEST, "Invalid date format, expected YYYY-MM-DD")
     try:
         datetime.strptime(date, "%Y-%m-%d")
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid date value, expected YYYY-MM-DD") from exc
+        raise ApiError(400, ApiCode.BAD_REQUEST, "Invalid date value, expected YYYY-MM-DD") from exc
 
     log_hub: LogHub = request.app.state.log_hub
     path = log_hub.get_biz_log_file_path(date)
     if path is None:
-        raise HTTPException(status_code=404, detail=f"Biz log file not found for date: {date}")
+        raise ApiError(404, ApiCode.RESOURCE_NOT_FOUND, f"Biz log file not found for date: {date}")
     return FileResponse(
         path=path,
         media_type="text/plain; charset=utf-8",

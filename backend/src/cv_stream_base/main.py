@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
 from cv_stream_base import __version__
-from cv_stream_base.api import logs_router, streams_router
+from cv_stream_base.api import api_ok, logs_router, register_exception_handlers, streams_router
 from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
@@ -131,6 +131,7 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
+    register_exception_handlers(app)
     cast(Any, app).add_middleware(
         CORSMiddleware,
         allow_origins=cfg.server.cors_origins,
@@ -158,20 +159,22 @@ def create_app(
         streams_total = len(streams)
         streams_running = sum(1 for item in streams if item.get("running"))
 
-        return {
-            "status": "ok" if (db_ok and writer_ok) else "degraded",
-            "app": cfg.app_name,
-            "version": __version__,
-            "db_ok": db_ok,
-            "log_writer_alive": writer_ok,
-            "streams_total": streams_total,
-            "streams_running": streams_running,
-        }
+        return api_ok(
+            {
+                "status": "ok" if (db_ok and writer_ok) else "degraded",
+                "app": cfg.app_name,
+                "version": __version__,
+                "db_ok": db_ok,
+                "log_writer_alive": writer_ok,
+                "streams_total": streams_total,
+                "streams_running": streams_running,
+            }
+        )
 
     @app.get("/api/auth/verify", tags=["system"], dependencies=[Depends(verify_api_token)])
-    def verify_auth() -> dict[str, bool]:
+    def verify_auth() -> dict[str, Any]:
         """校验 API Token 是否有效，供前端连接配置弹窗探测鉴权状态。"""
-        return {"ok": True}
+        return api_ok({"ok": True})
 
     @app.get(
         "/api/metrics", tags=["system"], response_class=PlainTextResponse, dependencies=[Depends(verify_api_token)]
