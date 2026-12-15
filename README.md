@@ -1,5 +1,7 @@
 # cv-stream-base（视觉流基座）
 
+> 完整操作、二次开发与生产部署指南请阅读：**[使用指南（docs/usage-guide.md）](docs/usage-guide.md)**
+
 面向工业视觉项目（YOLO 动作识别、表面缺陷检测等）的**可复用全栈项目脚手架模板**，开箱即用封装了核心通用能力：
 
 1. **RTSP 视频流拉取与预处理模块（`RtspStream`）**：基于 PyAV（FFmpeg C 绑定），支持链式配置帧率（如 25FPS → 12FPS 按需降帧解码）、分辨率、长宽比模式（`letterbox` / `center_crop` / `stretch` / `keep`）、TCP 传输防花屏、假死超时检测与指数退避自动重连。
@@ -28,6 +30,7 @@ cv-stream-base/
 ├── Makefile                        # 一键全栈校验（make check）与本地 Hook 安装
 ├── .githooks/                      # 纯离线 pre-commit / pre-push 自动代码门禁
 ├── docs/
+│   ├── usage-guide.md              # 全栈使用指南（快速启动、控制台操作、算法接入与部署运维）
 │   ├── backend-coding-spec.md      # 后端编码规范（Python / FastAPI / Pyright）
 │   ├── frontend-coding-spec.md     # 前端编码规范（React / TS / Biome）
 │   ├── FRONTEND-DESIGN.md          # 前端视觉设计规范（Palantir 工业暗色战术体系）
