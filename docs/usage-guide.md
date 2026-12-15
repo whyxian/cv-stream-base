@@ -241,7 +241,47 @@ uv run cv-mock-rtsp --dir ../mock_videos --synthetic-if-empty --drop-every 30 --
 - **自定义画面图层**：实现 `OverlayLayer` 协议（`draw(self, canvas, packet, result, *, locale=None) -> None`）并传入 `FrameRenderer(extra_layers=[...])` 即可无侵入叠加自定义电子围栏、ROI 多边形或计数水印。
 - **前后端国际化同步**：所有新增的 `ui.*` / `api.*` / `log.*` 词条键必须同步写入 `zh-CN` 与 `en-US` 词典，前后端测试会自动校验键集合与 `{param}` 占位符 100% 一致。
 
-### 方式四：复用前端独立组件
+### 方式四：独立使用核心模块（`RtspStream` / `VideoPublisher` / `LogHub`）
+
+若只需在新脚本中复用拉流、推流或三层日志模块：
+
+```python
+from cv_stream_base.core.ingest import RtspStream
+from cv_stream_base.core.publish import VideoPublisher
+
+stream = (
+    RtspStream("rtsp://admin:pass@192.168.1.10:554/stream1", stream_id="cam_01")
+    .set_fps(12).set_resolution(1280, 720).set_aspect_mode("letterbox").start()
+)
+publisher = (
+    VideoPublisher(stream_id="cam_01", mediamtx_rtsp_base="rtsp://127.0.0.1:8554")
+    .set_fps(12).set_resolution(1280, 720).set_bitrate("2M").set_encoder("auto").start()
+)
+
+while True:
+    packet = stream.get_latest_frame(timeout=1.0)
+    if packet is not None:
+        publisher.push(packet.image)
+```
+
+三层日志调用示例（详见 [三层日志规范](./three-tier-logging-spec.md)）：
+
+```python
+from cv_stream_base.core.logging import ErrorCode
+
+log = log_hub.get_logger("rtsp_ingest", stream_id="cam_01")
+log.breadcrumb("connecting", url=rtsp_url)
+log.dev_info("Stream opened", fps=25)
+log.biz_error(
+    "1号工位摄像头连接中断，正在重试",
+    code=ErrorCode.RTSP_READ_TIMEOUT,
+    dev_msg="Read timeout after 5.0s",
+    context={"rtsp_url": rtsp_url},  # 自动脱敏密码
+    exc=exc,
+)
+```
+
+### 方式五：复用前端独立组件
 
 前端可直接在自定义业务页面组合以下 4 个导出组件：
 
