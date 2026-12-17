@@ -106,7 +106,7 @@ class _BaseRtspFeeder(ABC):
                 proc.stdin.close()
 
     def _open_proc(self, cmd: list[str], *, pipe_stdin: bool = False) -> tuple[subprocess.Popen[bytes], float]:
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S603 - 参数化列表拉起 FFmpeg 推流子进程
             cmd,
             stdin=subprocess.PIPE if pipe_stdin else None,
             stdout=subprocess.DEVNULL,

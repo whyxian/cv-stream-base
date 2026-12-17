@@ -159,8 +159,7 @@ class RuleCoordinator:
                         trigger_stream_id=snapshot.stream_id,
                         stream_ids=reg.config.stream_ids,
                     )
-                    for alert in alerts:
-                        pending.append((reg.config, alert))
+                    pending.extend((reg.config, alert) for alert in alerts)
                     if self._rule_state_hub is not None:
                         get_state_fn = getattr(reg.instance, "get_state_snapshot", None)
                         if callable(get_state_fn):

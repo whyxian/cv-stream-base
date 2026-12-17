@@ -858,7 +858,7 @@ class LogHub:
                     continue
                 try:
                     entry = BizLogEntry.model_validate_json(raw_line)
-                except Exception:
+                except Exception:  # noqa: S112 - 容忍单行损坏的 JSONL 记录并继续扫描后续日志
                     continue
                 if (stream_id and entry.stream_id != stream_id) or (lvl_upper and entry.level != lvl_upper):
                     continue

@@ -72,7 +72,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
         detected = "libx264"
         transient_error = False
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 - 参数化列表调用 FFmpeg（无 shell=True）
                 [resolved, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=5, check=False
             )
         except Exception:
@@ -100,7 +100,7 @@ def detect_best_h264_encoder(ffmpeg_bin: str = "ffmpeg") -> str:
                     "-",
                 ]
                 try:
-                    if subprocess.run(smoke, capture_output=True, timeout=5, check=False).returncode == 0:
+                    if subprocess.run(smoke, capture_output=True, timeout=5, check=False).returncode == 0:  # noqa: S603 - 参数化列表调用 FFmpeg 探测编码器
                         detected = enc
                         break
                 except Exception:
@@ -346,7 +346,7 @@ class VideoPublisher:
                 enc = self._metrics.encoder
             self._log.breadcrumb("ffmpeg_starting", encoder=enc, path=self._path)
             self._log.dev_info(t("log.dev.push_ffmpeg_starting"), cmd=sanitize_url(" ".join(cmd)))
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S603 - 参数化列表拉起 FFmpeg 推流子进程
             cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, bufsize=0
         )
         t_err = threading.Thread(
@@ -360,12 +360,11 @@ class VideoPublisher:
         if proc.stderr is None:
             return
         try:
-            for raw in iter(proc.stderr.readline, b""):
-                if line := raw.decode("utf-8", errors="replace").strip():
-                    with self._stderr_lock:
-                        self._stderr_tail.append(line)
-        except Exception:
-            pass
+            with contextlib.suppress(Exception):
+                for raw in iter(proc.stderr.readline, b""):
+                    if line := raw.decode("utf-8", errors="replace").strip():
+                        with self._stderr_lock:
+                            self._stderr_tail.append(line)
         finally:
             with contextlib.suppress(Exception):
                 proc.stderr.close()

@@ -145,7 +145,13 @@ function spawnTts(cmd, args, extraEnv, resolve, onLaunchError, onNonZeroExit) {
 function buildLinuxTtsCandidates(cleaned, safeRate, safeVol, langPrefix) {
   const wpm = String(Math.round(160 * safeRate));
   const amp = String(Math.round(safeVol * 200));
-  const spdBase = ["-w", "-r", String(Math.round((safeRate - 1.0) * 50)), "-i", String(Math.round((safeVol - 1.0) * 100))];
+  const spdBase = [
+    "-w",
+    "-r",
+    String(Math.round((safeRate - 1.0) * 50)),
+    "-i",
+    String(Math.round((safeVol - 1.0) * 100)),
+  ];
   const withLang = (cmd, langArgs, baseArgs) => [
     ...(langPrefix ? [{ cmd, args: [...langArgs, "--", cleaned] }] : []),
     { cmd, args: [...baseArgs, "--", cleaned] },
@@ -167,7 +173,10 @@ function registerTtsIpc() {
   registerIpc("tts:speak", async (payload) => {
     const { text, rate = 1.0, volume = 1.0, locale = "" } = payload ?? {};
     // 剔除 macOS say 内联控制指令 [[...]] 并截断超长文本，防止命令注入或长时间阻塞
-    const cleaned = String(text ?? "").replace(/\[\[[\s\S]*?\]\]/g, "").trim().slice(0, MAX_TTS_TEXT_LENGTH);
+    const cleaned = String(text ?? "")
+      .replace(/\[\[[\s\S]*?\]\]/g, "")
+      .trim()
+      .slice(0, MAX_TTS_TEXT_LENGTH);
     if (!cleaned) return { ok: true };
 
     const safeRate = clamp(rate, 0.5, 2.0, 1.0);
@@ -186,9 +195,16 @@ function registerTtsIpc() {
         const wpm = String(Math.round(180 * safeRate));
         const macVoice = langPrefix === "zh" ? "Tingting" : langPrefix === "en" ? "Samantha" : "";
         if (macVoice) {
-          spawnTts("say", ["-v", macVoice, "-r", wpm, "--", cleaned], undefined, resolve, undefined, () => {
-            spawnTts("say", ["-r", wpm, "--", cleaned], undefined, resolve);
-          });
+          spawnTts(
+            "say",
+            ["-v", macVoice, "-r", wpm, "--", cleaned],
+            undefined,
+            resolve,
+            undefined,
+            () => {
+              spawnTts("say", ["-r", wpm, "--", cleaned], undefined, resolve);
+            },
+          );
         } else {
           spawnTts("say", ["-r", wpm, "--", cleaned], undefined, resolve);
         }
@@ -197,10 +213,15 @@ function registerTtsIpc() {
           "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
           "if ($env:CV_TTS_LOCALE) { try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo($env:CV_TTS_LOCALE)) } catch {} }; " +
           `$s.Rate = ${Math.round((safeRate - 1.0) * 5)}; $s.Volume = ${Math.round(safeVol * 100)}; $s.Speak($env:CV_TTS_TEXT);`;
-        spawnTts("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script], {
-          CV_TTS_TEXT: cleaned,
-          CV_TTS_LOCALE: safeLocale,
-        }, resolve);
+        spawnTts(
+          "powershell",
+          ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+          {
+            CV_TTS_TEXT: cleaned,
+            CV_TTS_LOCALE: safeLocale,
+          },
+          resolve,
+        );
       } else {
         const candidates = buildLinuxTtsCandidates(cleaned, safeRate, safeVol, langPrefix);
         const tryAt = (idx) => {
@@ -211,7 +232,14 @@ function registerTtsIpc() {
             if (n < candidates.length) tryAt(n);
             else resolve({ ok: false, error: errMsg });
           };
-          spawnTts(cand.cmd, cand.args, undefined, resolve, (e) => next(e.message, true), (c) => next(`${cand.cmd} exited with code ${c}`, false));
+          spawnTts(
+            cand.cmd,
+            cand.args,
+            undefined,
+            resolve,
+            (e) => next(e.message, true),
+            (c) => next(`${cand.cmd} exited with code ${c}`, false),
+          );
         };
         tryAt(0);
       }
@@ -235,13 +263,22 @@ function registerWhepIpc() {
       redirect: "error",
       signal: AbortSignal.timeout(WHEP_TIMEOUT_MS),
     });
-    return { ok: res.ok, status: res.status, location: res.headers.get("location"), sdp: await readTextWithLimit(res, MAX_WHEP_SDP_BYTES) };
+    return {
+      ok: res.ok,
+      status: res.status,
+      location: res.headers.get("location"),
+      sdp: await readTextWithLimit(res, MAX_WHEP_SDP_BYTES),
+    };
   });
 
   registerIpc("whep:delete", async (payload) => {
     if (!payload || typeof payload !== "object") throw new Error("Invalid WHEP delete payload");
     try {
-      await fetch(assertValidWhepUrl(payload.url), { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(WHEP_TIMEOUT_MS) });
+      await fetch(assertValidWhepUrl(payload.url), {
+        method: "DELETE",
+        redirect: "error",
+        signal: AbortSignal.timeout(WHEP_TIMEOUT_MS),
+      });
     } catch {
       // 忽略关闭会话时的网络异常
     }
@@ -256,7 +293,12 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: "#141619",
     title: "CV Stream Base",
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
   });
   mainWindow = win;
   win.on("closed", () => {
@@ -281,7 +323,9 @@ function createWindow() {
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
-  const loader = devServerUrl ? win.loadURL(devServerUrl) : win.loadFile(path.join(__dirname, "../dist/index.html"));
+  const loader = devServerUrl
+    ? win.loadURL(devServerUrl)
+    : win.loadFile(path.join(__dirname, "../dist/index.html"));
   loader.catch((err) => console.error("Failed to load window:", err));
 }
 

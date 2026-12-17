@@ -8,6 +8,48 @@ if [ -z "$STAGED_FILES" ]; then
   exit 0
 fi
 
+# 1) 禁止误提交大文件（>5MB）及本地数据库、视频素材、打包产物
+MAX_FILE_BYTES=5242880
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  [ ! -f "$file" ] && continue
+
+  case "$file" in
+    *.db|*.sqlite|*.sqlite3|*.asar|*.dmg|*.exe|*.mp4|*.avi|*.mkv)
+      echo "ERROR: [pre-commit] Forbidden artifact/binary file staged: $file" >&2
+      echo "       Please unstage it and keep local databases, media samples, or build outputs out of Git." >&2
+      exit 1
+      ;;
+  esac
+
+  size="$(wc -c < "$file" | tr -d ' ')"
+  if [ "$size" -gt "$MAX_FILE_BYTES" ]; then
+    echo "ERROR: [pre-commit] Staged file exceeds 5MB limit ($size bytes): $file" >&2
+    exit 1
+  fi
+done <<< "$(git diff --cached --name-only --diff-filter=ACM)"
+
+# 2) 敏感凭据防误提交守卫（仅扫描新增行，自动放行测试样例、文档与示例配置）
+ADDED_DIFF="$(git diff --cached -U0 -- . ':!backend/tests/*' ':!docs/*' ':!*.md' ':!config/settings.yaml' | grep -E '^\+[^+]' || true)"
+if [ -n "$ADDED_DIFF" ]; then
+  if echo "$ADDED_DIFF" | grep -qE -e '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'; then
+    echo "ERROR: [pre-commit] Potential private key detected in staged changes!" >&2
+    exit 1
+  fi
+  if echo "$ADDED_DIFF" | grep -E 'rtsps?://[^:@/[:space:]]+:[^@/[:space:]]+@' | grep -qvE 'rtsps?://[^:@/[:space:]]+:(\*\*\*|pass|password|secret|your_pass|changeme|example)@'; then
+    echo "ERROR: [pre-commit] Plaintext RTSP credentials detected in staged non-test files!" >&2
+    echo "       Mask passwords with '***' or move test credentials into tests/ or config/settings.yaml." >&2
+    exit 1
+  fi
+fi
+
+# 3) Hook 自身变更语法检查
+if echo "$STAGED_FILES" | grep -q '^\.githooks/'; then
+  echo "==> [pre-commit] Checking .githooks shell syntax..."
+  bash -n .githooks/pre-commit .githooks/pre-push
+fi
+
+# 4) 按变更目录增量校验后端 / 前端(+Electron) / 基础设施
 if echo "$STAGED_FILES" | grep -q '^backend/'; then
   echo "==> [pre-commit] Checking backend (ruff + format + pyright)..."
   (
@@ -19,10 +61,12 @@ if echo "$STAGED_FILES" | grep -q '^backend/'; then
 fi
 
 if echo "$STAGED_FILES" | grep -q '^frontend/'; then
-  echo "==> [pre-commit] Checking frontend (biome + tsc)..."
+  echo "==> [pre-commit] Checking frontend & electron (biome + node --check + tsc)..."
   (
     cd frontend
     pnpm lint
+    node --check electron/main.cjs
+    node --check electron/preload.cjs
     pnpm typecheck
   )
 fi

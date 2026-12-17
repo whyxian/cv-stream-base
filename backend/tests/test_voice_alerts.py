@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from conftest import make_snapshot
 
@@ -11,7 +12,7 @@ from cv_stream_base.rules.builtin_single import ConsecutiveAlertRule, DefectFlag
 
 def test_rules_emit_voice_payload_and_respect_voice_enabled_toggle() -> None:
     """验证单流与跨流规则默认产出结构化 VoicePayload，且支持通过 voice_enabled=False 单独关闭。"""
-    snap_kw = dict(state="helmet_missing", display_state="未戴安全帽", is_alert=True)
+    snap_kw: dict[str, Any] = dict(state="helmet_missing", display_state="未戴安全帽", is_alert=True)
     r_single = ConsecutiveAlertRule(
         {
             "min_consecutive_frames": 1,

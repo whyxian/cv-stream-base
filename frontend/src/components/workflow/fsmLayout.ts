@@ -32,6 +32,68 @@ const ROW_GAP = 26;
 const PAD_X = 18;
 const PAD_Y = 24;
 
+function computeColumnIndices(spec: StateMachineSpec): Map<string, number> {
+  const { nodes, transitions } = spec;
+  const colById = new Map<string, number>();
+  if (spec.is_linear) {
+    nodes.forEach((n, idx) => {
+      colById.set(n.id, idx);
+    });
+    return colById;
+  }
+
+  const forwardAdj = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+  for (const n of nodes) {
+    forwardAdj.set(n.id, []);
+    inDegree.set(n.id, 0);
+  }
+  for (const e of transitions) {
+    if (e.kind === "rollback") continue;
+    if (!forwardAdj.has(e.from_id) || !inDegree.has(e.to_id)) continue;
+    forwardAdj.get(e.from_id)?.push(e.to_id);
+    inDegree.set(e.to_id, (inDegree.get(e.to_id) ?? 0) + 1);
+  }
+
+  const queue: string[] = [];
+  for (const n of nodes) {
+    if ((inDegree.get(n.id) ?? 0) === 0) {
+      colById.set(n.id, 0);
+      queue.push(n.id);
+    }
+  }
+  if (queue.length === 0) {
+    colById.set(nodes[0].id, 0);
+    queue.push(nodes[0].id);
+  }
+
+  const visitedGuard = new Map<string, number>();
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (!cur) break;
+    const curCol = colById.get(cur) ?? 0;
+    const visitCount = visitedGuard.get(cur) ?? 0;
+    if (visitCount > nodes.length) continue;
+    visitedGuard.set(cur, visitCount + 1);
+
+    for (const nextId of forwardAdj.get(cur) ?? []) {
+      const nextCol = Math.max(colById.get(nextId) ?? 0, curCol + 1);
+      if (nextCol !== colById.get(nextId)) {
+        colById.set(nextId, nextCol);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  // 兜底处理未连通节点
+  nodes.forEach((n, idx) => {
+    if (!colById.has(n.id)) {
+      colById.set(n.id, idx);
+    }
+  });
+  return colById;
+}
+
 /**
  * 纯函数 SVG 状态机拓扑布局引擎：
  * - 纯线性流程：单行等距水平排列，视觉紧凑利落；
@@ -44,62 +106,7 @@ export function computeFsmLayout(spec: StateMachineSpec): FsmLayoutResult {
   }
 
   // 1) 为每个节点计算拓扑列号（col）：线性直接按顺序，分支图按非回退边 BFS 分层
-  const colById = new Map<string, number>();
-  if (spec.is_linear) {
-    nodes.forEach((n, idx) => {
-      colById.set(n.id, idx);
-    });
-  } else {
-    const forwardAdj = new Map<string, string[]>();
-    const inDegree = new Map<string, number>();
-    for (const n of nodes) {
-      forwardAdj.set(n.id, []);
-      inDegree.set(n.id, 0);
-    }
-    for (const e of transitions) {
-      if (e.kind === "rollback") continue;
-      if (!forwardAdj.has(e.from_id) || !inDegree.has(e.to_id)) continue;
-      forwardAdj.get(e.from_id)?.push(e.to_id);
-      inDegree.set(e.to_id, (inDegree.get(e.to_id) ?? 0) + 1);
-    }
-
-    const queue: string[] = [];
-    for (const n of nodes) {
-      if ((inDegree.get(n.id) ?? 0) === 0) {
-        colById.set(n.id, 0);
-        queue.push(n.id);
-      }
-    }
-    if (queue.length === 0) {
-      colById.set(nodes[0].id, 0);
-      queue.push(nodes[0].id);
-    }
-
-    const visitedGuard = new Map<string, number>();
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      if (!cur) break;
-      const curCol = colById.get(cur) ?? 0;
-      const visitCount = visitedGuard.get(cur) ?? 0;
-      if (visitCount > nodes.length) continue;
-      visitedGuard.set(cur, visitCount + 1);
-
-      for (const nextId of forwardAdj.get(cur) ?? []) {
-        const nextCol = Math.max(colById.get(nextId) ?? 0, curCol + 1);
-        if (nextCol !== colById.get(nextId)) {
-          colById.set(nextId, nextCol);
-          queue.push(nextId);
-        }
-      }
-    }
-
-    // 兜底处理未连通节点
-    nodes.forEach((n, idx) => {
-      if (!colById.has(n.id)) {
-        colById.set(n.id, idx);
-      }
-    });
-  }
+  const colById = computeColumnIndices(spec);
 
   // 2) 按列分组并计算每列纵向居中坐标，保证多分支对称排布
   const columns = new Map<number, StateNodeSpec[]>();

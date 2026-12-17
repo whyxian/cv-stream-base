@@ -40,7 +40,7 @@ make check
 ```
 
 分端命令：
-- 后端：`make check-backend`（`ruff check` + `ruff format --check` + `pyright` + `pytest`）
-- 前端：`make check-frontend`（`biome check` + `tsc --noEmit` + `pnpm test` / `vitest` + `vite build`）
-- 基础设施：`make check-infra`（`docker compose config` + `.githooks` 语法检查）
+- 后端：`make check-backend`（`ruff check` 含 `S` 安全与 `C90` 复杂度/`PERF` + `ruff format --check` + `pyright` 覆盖 `src` 与 `tests` + `pytest`）
+- 前端：`make check-frontend`（`biome check src electron` 含认知复杂度限制 + `node --check` 校验 Electron 脚本 + `tsc --noEmit` + `pnpm test` / `vitest` + `vite build`）
+- 基础设施：`make check-infra`（`docker compose config` + `.githooks` 语法检查；`pre-commit` 另含 >5MB 大文件/产物拦截与明文私钥/RTSP 凭据防误提交守卫）
 - 自动格式化：`make format`

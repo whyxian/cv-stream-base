@@ -161,7 +161,7 @@ class AppDatabase:
 
     def _seed_if_empty(self, table: str, id_col: str, defaults: Sequence[_NamedConfig]) -> int:
         with self._lock, self._conn:
-            row = self._conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()
+            row = self._conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()  # noqa: S608 - 内部固定表名
             if row and int(row["cnt"]) > 0:
                 return 0
             self._insert_config_rows(table, id_col, defaults, or_replace=True)
@@ -169,16 +169,16 @@ class AppDatabase:
 
     def _replace_rows(self, table: str, id_col: str, items: Sequence[_NamedConfig]) -> None:
         with self._lock, self._conn:
-            self._conn.execute(f"DELETE FROM {table}")
+            self._conn.execute(f"DELETE FROM {table}")  # noqa: S608 - 内部固定表名
             self._insert_config_rows(table, id_col, items, or_replace=False)
 
     def _list_configs(self, table: str, id_col: str, parser: Callable[[str], _T]) -> list[_T]:
-        rows = self._get_read_conn().execute(f"SELECT config_json FROM {table} ORDER BY {id_col} ASC").fetchall()
+        rows = self._get_read_conn().execute(f"SELECT config_json FROM {table} ORDER BY {id_col} ASC").fetchall()  # noqa: S608 - 内部固定表与主键名
         return [parser(row["config_json"]) for row in rows]
 
     def _prune_before(self, table: str, col: str, cutoff: str) -> int:
         with self._lock:
-            cur = self._conn.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,))
+            cur = self._conn.execute(f"DELETE FROM {table} WHERE {col} < ?", (cutoff,))  # noqa: S608 - 内部固定表与列名，值已参数化
             self._conn.commit()
             return cur.rowcount
 
@@ -315,7 +315,7 @@ class AppDatabase:
         # 2) 先按时间倒序截断最新 limit 条，再在内存中反转为正序，既保证性能又符合日志从旧到新的阅读习惯
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
-            "SELECT id, ts, level, stream_id, stream_name, message, "
+            "SELECT id, ts, level, stream_id, stream_name, message, "  # noqa: S608 - WHERE 子句仅拼接固定条件模板，条件值全参数化
             "message_key, message_params, error_code, hint, repeat_count "
             f"FROM biz_logs {where} ORDER BY ts DESC LIMIT ?"
         )
@@ -378,7 +378,7 @@ class AppDatabase:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = (
             self._get_read_conn()
-            .execute(f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?", [*params, limit])
+            .execute(f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?", [*params, limit])  # noqa: S608 - WHERE 子句仅拼接固定条件模板，条件值全参数化
             .fetchall()
         )
         items: list[dict[str, Any]] = []

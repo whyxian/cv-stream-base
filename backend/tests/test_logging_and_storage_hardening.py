@@ -143,9 +143,7 @@ def test_sse_replay_strips_voice_and_deduplicates_overlap(make_hub: Callable[...
 
     def _parse_sse(raw: str | bytes | memoryview, out: list[dict[str, object]]) -> None:
         text = raw if isinstance(raw, str) else bytes(raw).decode("utf-8")
-        for line in text.splitlines():
-            if line.startswith("data: "):
-                out.append(json.loads(line[6:]))
+        out.extend(json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: "))
 
     async def _run_sse(entry: BizLogEntry) -> list[dict[str, object]]:
         scope = {

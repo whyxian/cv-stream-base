@@ -8,6 +8,56 @@ export interface RuleStateSvgGraphProps {
   className?: string;
 }
 
+interface NodeCardStyle {
+  fill: string;
+  stroke: string;
+  labelColor: string;
+  idColor: string;
+  dotColor: string;
+}
+
+function getNodeCardStyle(
+  isCurrent: boolean,
+  isFault: boolean,
+  isCompletedCurrent: boolean,
+  isVisited: boolean,
+): NodeCardStyle {
+  if (isFault) {
+    return {
+      fill: "rgba(255, 65, 54, 0.16)",
+      stroke: "#ff4136",
+      labelColor: "#ff857e",
+      idColor: "#ff4136",
+      dotColor: "#ff4136",
+    };
+  }
+  if (isCurrent) {
+    return {
+      fill: "#141619",
+      stroke: isCompletedCurrent ? "#3d8b68" : "#ffffff",
+      labelColor: "#ffffff",
+      idColor: "#3d8b68",
+      dotColor: "#3d8b68",
+    };
+  }
+  if (isVisited) {
+    return {
+      fill: "rgba(43, 89, 69, 0.25)",
+      stroke: "#2b5945",
+      labelColor: "#9ad9bc",
+      idColor: "#3d8b68",
+      dotColor: "#3d8b68",
+    };
+  }
+  return {
+    fill: "#141619",
+    stroke: "rgba(170, 170, 170, 0.28)",
+    labelColor: "#767676",
+    idColor: "#767676",
+    dotColor: "var(--plt-graphite)",
+  };
+}
+
 /**
  * 纯 SVG 后处理状态机拓扑图（Palantir Gotham 暗色战术风）：
  * 支持线性 SOP 横向排列，以及未来条件分支与异常回退弧线的自动分层渲染。
@@ -120,37 +170,12 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
           const isFault = isCurrent && snapshot.status === "fault";
           const isCompletedCurrent = isCurrent && snapshot.status === "completed";
           const isVisited = !isCurrent && visitedSet.has(node.id);
-
-          const fill = isFault
-            ? "rgba(255, 65, 54, 0.16)"
-            : isCurrent
-              ? "#141619"
-              : isVisited
-                ? "rgba(43, 89, 69, 0.25)"
-                : "#141619";
-          const stroke = isFault
-            ? "#ff4136"
-            : isCompletedCurrent
-              ? "#3d8b68"
-              : isCurrent
-                ? "#ffffff"
-                : isVisited
-                  ? "#2b5945"
-                  : "rgba(170, 170, 170, 0.28)";
-          const labelColor = isFault
-            ? "#ff857e"
-            : isCurrent
-              ? "#ffffff"
-              : isVisited
-                ? "#9ad9bc"
-                : "#767676";
-          const idColor = isFault
-            ? "#ff4136"
-            : isCurrent
-              ? "#3d8b68"
-              : isVisited
-                ? "#3d8b68"
-                : "#767676";
+          const { fill, stroke, labelColor, idColor, dotColor } = getNodeCardStyle(
+            isCurrent,
+            isFault,
+            isCompletedCurrent,
+            isVisited,
+          );
 
           return (
             <g key={node.id}>
@@ -167,14 +192,7 @@ export function RuleStateSvgGraph({ spec, snapshot, className }: RuleStateSvgGra
                 strokeWidth={isCurrent ? 1.5 : 1}
               />
               {/* 顶部微状态点 */}
-              <circle
-                cx={x + 9}
-                cy={y + 11}
-                r={2.5}
-                fill={
-                  isFault ? "#ff4136" : isCurrent || isVisited ? "#3d8b68" : "var(--plt-graphite)"
-                }
-              />
+              <circle cx={x + 9} cy={y + 11} r={2.5} fill={dotColor} />
               <text
                 x={x + 16}
                 y={y + 14}

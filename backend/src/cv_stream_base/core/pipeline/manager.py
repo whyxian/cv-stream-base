@@ -35,7 +35,7 @@ def _preserve_masked_password(incoming_url: str, existing_url: str | None) -> st
         return incoming_url
     in_host, old_host = in_p.hostname, old_p.hostname
     if (
-        in_p.password == "***"
+        in_p.password == "***"  # noqa: S105 - 仅比对脱敏占位符而非硬编码真实密码
         and old_p.password is not None
         and in_p.scheme == old_p.scheme
         and in_p.username == old_p.username

@@ -180,7 +180,7 @@ class StreamItemConfig(BaseModel):
 
 
 class ServerConfig(BaseModel):
-    host: str = "0.0.0.0"
+    host: str = "0.0.0.0"  # noqa: S104 - 服务默认监听全网卡以便容器与边缘网关暴露端口
     port: int = Field(default=8000, ge=1, le=65535)
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
     api_token: str = ""
