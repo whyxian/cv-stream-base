@@ -98,7 +98,7 @@
    - `nodes`: `tuple[StateNodeSpec, ...]`（`id`、`label_key`、`kind: "start" | "normal" | "end" | "error"`）
    - `transitions`: `tuple[StateTransitionSpec, ...]`（`from_id`、`to_id`、`label_key`、`kind: "forward" | "branch" | "rollback"`；留空时自动按 `nodes` 顺序生成线性前向边）。
    - `is_linear()` 会严格校验单连通前向 DAG（唯一入度为 0 的起点、无环、无自环、无断链）。
-2. **在 `@register_rule(..., state_machine=YOUR_SPEC)` 注册**，并在 `evaluate()` 中调用 `get_state_snapshot()` 返回 `RuleStateSnapshot`：
+2. **在 `BUILTIN_SINGLE_RULE_SPECS` / `BUILTIN_MULTI_RULE_SPECS` 中通过 `RuleSpec(..., state_machine=YOUR_SPEC)` 注册**，并在规则类上实现 `get_state_snapshot()` 返回 `RuleStateSnapshot`：
    - 唯一键规范：`state_key` 为 `"{scope}:{owner_id}:{rule_name}"`（`scope="single"` 时 `owner_id=stream_id`，`scope="multi"` 时 `owner_id=rule_id`）。
    - 状态枚举：`status` 取 `"active" | "completed" | "fault"`，停流或重载时分别由 `RuleStateHub.clear_owner()` / `clear_scope()` 清理。
 

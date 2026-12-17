@@ -198,47 +198,50 @@ uv run cv-mock-rtsp --dir ../mock_videos --synthetic-if-empty --drop-every 30 --
 
 ### 方式二：在后端注册原生无状态推理驱动（`inference/`）
 
-适合需要自定义 gRPC / 共享内存 / 本地 SDK 或定制 `DISPLAY_MAP` 展示字典的场景：
+适合需要自定义 gRPC / 共享内存 / 本地 SDK 或定制 `DISPLAY_MAP` 展示字典的场景（完整模板见 [算法客户端与后处理规则扩展规范](./inference-and-rules-spec.md)）：
 
-1. 在 `backend/src/cv_stream_base/inference/` 下新建驱动模块（如 `helmet_driver.py`），使用 `@register_inference` 注册：
+1. 在 `backend/src/cv_stream_base/inference/` 下新建驱动模块（如 `helmet_driver.py`），定义参数模型、`DISPLAY_MAP` 与客户端类：
    ```python
+   from typing import Any
+
    from pydantic import BaseModel, Field
-   from cv_stream_base.inference.base import DisplaySpec, InferenceClient, register_inference
-   from cv_stream_base.core.pipeline.models import AlgoResult, Detection, FramePacket
+
+   from cv_stream_base.core.i18n import i18n_field_extra
+   from cv_stream_base.core.ingest.models import FramePacket
+   from cv_stream_base.core.pipeline.models import AlgoResult, Detection
+   from cv_stream_base.inference.base import DisplaySpec
 
    class HelmetParams(BaseModel):
-       endpoint: str = Field(..., title="推理地址")
-       conf_threshold: float = Field(0.5, ge=0.05, le=0.99, title="置信度阈值")
+       endpoint: str = Field(
+           default="http://127.0.0.1:9100/infer",
+           json_schema_extra=i18n_field_extra("api.inference.http_url_title", "api.inference.http_url_desc"),
+       )
+       conf_threshold: float = Field(default=0.5, ge=0.05, le=0.99)
 
    HELMET_DISPLAY_MAP: dict[str, DisplaySpec] = {
        "no_helmet": DisplaySpec(
-           label_key="api.label.no_helmet",  # 或直接配置 labels={"zh-CN": "未戴安全帽", "en-US": "No Helmet"}
-           color=(0, 65, 255),               # BGR 红色框
+           labels={"zh-CN": "未戴安全帽", "en-US": "No Helmet"},
+           color="#ff4136",  # 十六进制颜色，由 ManagedInferenceProxy 统一转为 BGR
        ),
    }
 
-   @register_inference(
-       name="helmet_http",
-       label_key="api.inf.helmet_label",
-       description_key="api.inf.helmet_desc",
-       output_mode="json",
-       params_model=HelmetParams,
-       display_map=HELMET_DISPLAY_MAP,
-   )
-   class HelmetClient(InferenceClient):
-       def __init__(self, params: dict) -> None:
+   class HelmetClient:
+       def __init__(self, params: dict[str, Any]) -> None:
            self.cfg = HelmetParams.model_validate(params)
 
        def process(self, packet: FramePacket) -> AlgoResult:
            # 执行推理并返回原始 Detection(label="no_helmet", ...)
            ...
+
+       def close(self) -> None:
+           return None
    ```
-2. 在 `backend/src/cv_stream_base/inference/__init__.py` 导入该模块以触发注册，前端 `/01 推理服务池` 会自动渲染出你的参数表单。
+2. 在 `backend/src/cv_stream_base/inference/__init__.py` 的 `BUILTIN_INFERENCE_SPECS` 中注册 `InferenceSpec(name="helmet_http", ..., params_model=HelmetParams, factory=lambda params: HelmetClient(params), output_mode="json", display_map=HELMET_DISPLAY_MAP)`，前端 `/01 推理服务池` 会自动渲染出你的参数表单。
 
 ### 方式三：扩展有状态后处理规则（`rules/`）与叠加图层（`OverlayLayer`）
 
-- **单流 / 跨流规则**：在 `backend/src/cv_stream_base/rules/` 中继承 `StreamRule` 或 `MultiStreamRule` 并使用 `@register_rule` 注册，声明 `supported_modes`（如 `("json",)`）。利用内置的 `SlidingWindowCounter` 做时间窗防抖，并通过 `AlgoAlert(voice=VoicePayload(...))` 触发语音播报。
-- **自定义画面图层**：实现 `OverlayLayer` 协议（`draw(self, canvas, packet, result, *, locale=None) -> None`）并传入 `FrameRenderer(extra_layers=[...])` 即可无侵入叠加自定义电子围栏、ROI 多边形或计数水印。
+- **单流 / 跨流规则**：在 `backend/src/cv_stream_base/rules/` 中实现 `StreamRule` 或 `MultiStreamRule` 协议，并在 `BUILTIN_SINGLE_RULE_SPECS` / `BUILTIN_MULTI_RULE_SPECS` 注册 `RuleSpec`（声明 `supported_modes` 如 `("json",)`）。利用内置的 `SlidingWindowCounter` 做时间窗防抖，并通过 `AlgoAlert(voice=VoicePayload(...))` 触发语音播报。
+- **自定义画面图层**：实现 `OverlayLayer` 协议（`draw(self, canvas, packet, result, *, stream_name="") -> None`）并传入 `FrameRenderer(layers=[...])` 即可无侵入叠加自定义电子围栏、ROI 多边形或计数水印。
 - **前后端国际化同步**：所有新增的 `ui.*` / `api.*` / `log.*` 词条键必须同步写入 `zh-CN` 与 `en-US` 词典，前后端测试会自动校验键集合与 `{param}` 占位符 100% 一致。
 
 ### 方式四：独立使用核心模块（`RtspStream` / `VideoPublisher` / `LogHub`）
