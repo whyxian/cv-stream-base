@@ -128,7 +128,9 @@ def _write_all(
     stop_event: threading.Event | None = None,
 ) -> None:
     """循环写入全部字节到无缓冲 FileIO，防止短写造成 rawvideo 帧错位；支持 POSIX 管道超时防挂死。"""
-    view = memoryview(payload)
+    # 关键：3D numpy 帧创建的 memoryview 默认按首维（行数 height）索引和取 len()，
+    # 必须先 cast("B") 展平为一维字节视图，否则非阻塞短写（如 64KB 管道缓冲）后按字节偏移切片会截断帧导致斜纹花屏！
+    view = memoryview(payload).cast("B")
     total = len(view)
     fd: int | None = None
     if timeout is not None and os.name == "posix":

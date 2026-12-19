@@ -82,7 +82,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="plt-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -99,7 +99,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-md rounded-sm border border-(--plt-hairline) bg-(--plt-surface) shadow-2xl"
+        className="plt-pop-in w-full max-w-md rounded-sm border border-(--plt-hairline) bg-(--plt-surface) shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-(--plt-hairline) px-4 py-3">
           <div className="flex items-center gap-2">

@@ -17,6 +17,7 @@ import {
   ConfirmDialog,
   InferenceServicesEditor,
   MultiRulesEditor,
+  SegmentedTabs,
   StreamConfigWorkspace,
   StreamLogCard,
   StreamWall,
@@ -149,7 +150,7 @@ function ServerPopover({
       {open && (
         <form
           onSubmit={(e) => void handleSubmit(e)}
-          className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xs border border-(--plt-hairline-strong) bg-(--plt-surface) p-3 shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+          className="plt-pop-in absolute right-0 top-full z-40 mt-2 w-80 rounded-xs border border-(--plt-hairline-strong) bg-(--plt-surface) p-3 shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
         >
           <div className="mb-1 text-xs font-semibold text-white">
             {t("ui.app.server_popover_title")}
@@ -329,33 +330,24 @@ export function App() {
         </div>
 
         {activeView === "monitor" ? (
-          <div className="flex items-center rounded-sm border border-(--plt-hairline) bg-(--plt-floor) p-0.5">
-            {(
-              [
-                { id: "control-room", icon: LayoutGrid, label: t("ui.app.mode_control_room") },
-                {
-                  id: "workstation-cards",
-                  icon: Columns2,
-                  label: t("ui.app.mode_workstation_cards"),
-                },
-              ] as const
-            ).map(({ id, icon: Icon, label }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setDemoMode(id)}
-                className={clsx(
-                  "inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 text-xs font-medium transition-colors",
-                  demoMode === id
-                    ? "bg-white text-(--plt-surface)"
-                    : "text-(--plt-silver) hover:text-white",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs
+            value={demoMode}
+            measureKey={locale}
+            onChange={setDemoMode}
+            buttonClassName="px-3 py-1 text-xs"
+            items={[
+              {
+                id: "control-room",
+                icon: <LayoutGrid className="h-3.5 w-3.5" />,
+                label: t("ui.app.mode_control_room"),
+              },
+              {
+                id: "workstation-cards",
+                icon: <Columns2 className="h-3.5 w-3.5" />,
+                label: t("ui.app.mode_workstation_cards"),
+              },
+            ]}
+          />
         ) : (
           <div className="plt-mono inline-flex items-center gap-2 rounded-xs border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1 text-[11px] text-(--plt-silver)">
             <span
@@ -412,23 +404,18 @@ export function App() {
             </button>
           </Tooltip>
           <Tooltip label={t("ui.app.switch_language")}>
-            <div className="plt-mono inline-flex h-7 items-center rounded-sm border border-(--plt-hairline-strong) bg-(--plt-floor) p-0.5 text-[11px]">
-              {(["zh-CN", "en-US"] as const).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setLocale(id)}
-                  className={clsx(
-                    "inline-flex h-full items-center rounded-xs px-1.5 font-medium transition-colors",
-                    locale === id
-                      ? "bg-(--plt-accent) text-white"
-                      : "text-(--plt-silver) hover:text-white",
-                  )}
-                >
-                  {id === "zh-CN" ? "中" : "EN"}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              value={locale}
+              onChange={setLocale}
+              className="plt-mono h-7 border-(--plt-hairline-strong) text-[11px]"
+              indicatorClassName="rounded-xs bg-(--plt-accent)"
+              buttonClassName="h-full rounded-xs px-1.5 text-[11px]"
+              activeTextClassName="text-white"
+              items={[
+                { id: "zh-CN", label: "中" },
+                { id: "en-US", label: "EN" },
+              ]}
+            />
           </Tooltip>
         </div>
       </header>

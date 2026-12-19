@@ -356,7 +356,24 @@ def test_tier2_pipe_write_timeout_and_hw_encoder_fallback(monkeypatch: pytest.Mo
     r_fd, w_fd = os.pipe()
     try:
         with os.fdopen(w_fd, "wb", buffering=0) as writer:
-            # 写满内核管道缓冲直至触发 TimeoutError
+            # 1) 验证三维 BGR 帧 memoryview 在非阻塞短写（>64KB 跨多次 os.write）下字节完整无截断
+            frame_3d = np.arange(240 * 320 * 3, dtype=np.uint8).reshape((240, 320, 3))
+            received = bytearray()
+
+            def _reader() -> None:
+                while len(received) < frame_3d.nbytes:
+                    chunk_read = os.read(r_fd, 65536)
+                    if not chunk_read:
+                        break
+                    received.extend(chunk_read)
+
+            reader_thread = threading.Thread(target=_reader)
+            reader_thread.start()
+            _write_all(writer, memoryview(frame_3d), timeout=2.0)
+            reader_thread.join(timeout=2.0)
+            assert bytes(received) == frame_3d.tobytes()
+
+            # 2) 无人消费时写满内核管道缓冲直至触发 TimeoutError
             chunk = b"x" * (1024 * 1024)
             with pytest.raises(TimeoutError, match="timed out"):
                 _write_all(writer, chunk, timeout=0.05)

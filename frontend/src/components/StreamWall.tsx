@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { type MessageKey, useI18n } from "../i18n";
 import { useStreamStore } from "../stores/useStreamStore";
 import type { WallLayout } from "../types";
+import { SegmentedTabs } from "./SegmentedTabs";
 import { StreamPlayer } from "./StreamPlayer";
 
 export interface StreamWallProps {
@@ -78,6 +79,107 @@ function saveWallPrefs(prefs: PersistedWallPrefs): void {
   }
 }
 
+function animateFlipCell(el: HTMLDivElement, prev: DOMRect, isHero: boolean): (() => void) | null {
+  const next = el.getBoundingClientRect();
+  if (next.width === 0 || next.height === 0) return null;
+
+  const dx = prev.left - next.left;
+  const dy = prev.top - next.top;
+  const sx = prev.width / next.width;
+  const sy = prev.height / next.height;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) {
+    return null;
+  }
+
+  el.style.transformOrigin = "top left";
+  el.style.transition = "none";
+  el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+  el.style.zIndex = isHero ? "20" : "10";
+  el.style.willChange = "transform";
+  void el.offsetWidth;
+
+  let raf2 = 0;
+  const raf1 = window.requestAnimationFrame(() => {
+    raf2 = window.requestAnimationFrame(() => {
+      el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
+      el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
+    });
+  });
+
+  const resetStyle = () => {
+    el.style.transition = "";
+    el.style.transform = "";
+    el.style.transformOrigin = "";
+    el.style.zIndex = "";
+    el.style.willChange = "";
+  };
+
+  const onEnd = (e: TransitionEvent) => {
+    if (e.propertyName === "transform") {
+      resetStyle();
+      el.removeEventListener("transitionend", onEnd);
+    }
+  };
+  el.addEventListener("transitionend", onEnd);
+  const timer = window.setTimeout(() => {
+    resetStyle();
+    el.removeEventListener("transitionend", onEnd);
+  }, 420);
+
+  return () => {
+    window.cancelAnimationFrame(raf1);
+    window.cancelAnimationFrame(raf2);
+    window.clearTimeout(timer);
+    el.removeEventListener("transitionend", onEnd);
+    resetStyle();
+  };
+}
+
+function animateEnterCell(el: HTMLDivElement): () => void {
+  el.style.transition = "none";
+  el.style.opacity = "0";
+  el.style.transform = "scale(0.95)";
+  el.style.willChange = "transform, opacity";
+  void el.offsetWidth;
+
+  let raf2 = 0;
+  const raf1 = window.requestAnimationFrame(() => {
+    raf2 = window.requestAnimationFrame(() => {
+      el.style.transition =
+        "transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out";
+      el.style.opacity = "1";
+      el.style.transform = "scale(1)";
+    });
+  });
+
+  const resetStyle = () => {
+    el.style.transition = "";
+    el.style.opacity = "";
+    el.style.transform = "";
+    el.style.willChange = "";
+  };
+
+  const onEnd = (e: TransitionEvent) => {
+    if (e.propertyName === "transform" || e.propertyName === "opacity") {
+      resetStyle();
+      el.removeEventListener("transitionend", onEnd);
+    }
+  };
+  el.addEventListener("transitionend", onEnd);
+  const timer = window.setTimeout(() => {
+    resetStyle();
+    el.removeEventListener("transitionend", onEnd);
+  }, 420);
+
+  return () => {
+    window.cancelAnimationFrame(raf1);
+    window.cancelAnimationFrame(raf2);
+    window.clearTimeout(timer);
+    el.removeEventListener("transitionend", onEnd);
+    resetStyle();
+  };
+}
+
 /**
  * 通用多画面视频墙组件（Palantir Gotham 暗色战术风）：
  * 支持 1x1 / 2x2 / 1+5 / 3x3 布局切换、单格自由绑流、
@@ -107,6 +209,7 @@ export function StreamWall({
   // FLIP 动画所需：记录每个槽位容器 DOM 及其切换前的坐标尺寸
   const cellRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const prevRectsRef = useRef<Map<number, DOMRect> | null>(null);
+  const activeFlipCleanupsRef = useRef<Array<() => void>>([]);
 
   const slotCount = LAYOUT_OPTIONS.find((item) => item.id === layout)?.slots ?? 4;
 
@@ -158,6 +261,13 @@ export function StreamWall({
   // 2) FLIP 四步平滑动画（First -> Last -> Invert -> Play）：
   //    切布局、1+5 切焦点或双击放大/还原时，仅通过 CSS transform 过渡位移和缩放，
   //    全程不卸载重建各槽位内的 StreamPlayer，从而避免 WebRTC 断流与重新协商。
+  useEffect(() => {
+    return () => {
+      for (const fn of activeFlipCleanupsRef.current) fn();
+      activeFlipCleanupsRef.current = [];
+    };
+  }, []);
+
   useLayoutEffect(() => {
     void layout;
     void maximizedSlot;
@@ -165,78 +275,20 @@ export function StreamWall({
     if (!prevRects) return;
     prevRectsRef.current = null;
 
+    for (const fn of activeFlipCleanupsRef.current) fn();
     const cleanups: Array<() => void> = [];
 
     cellRefs.current.forEach((el, idx) => {
       const prev = prevRects.get(idx);
-      if (!prev) return;
-      // 2.1) Last：DOM 已按新网格布局完成，读取目标位置尺寸并计算与旧位置的位移/缩放差值
-      const next = el.getBoundingClientRect();
-      if (next.width === 0 || next.height === 0) return;
-
-      const dx = prev.left - next.left;
-      const dy = prev.top - next.top;
-      const sx = prev.width / next.width;
-      const sy = prev.height / next.height;
-
-      // 位置与尺寸几乎未变化时跳过动画，减少无效合成层开销
-      if (
-        Math.abs(dx) < 1 &&
-        Math.abs(dy) < 1 &&
-        Math.abs(sx - 1) < 0.01 &&
-        Math.abs(sy - 1) < 0.01
-      ) {
-        return;
+      if (prev) {
+        const cleanup = animateFlipCell(el, prev, idx === heroSlot);
+        if (cleanup) cleanups.push(cleanup);
+      } else {
+        cleanups.push(animateEnterCell(el));
       }
-
-      // 2.2) Invert：先禁用过渡，用 transform 将元素瞬间“拉回”切换前的位置和大小，并抬高焦点格层级
-      el.style.transformOrigin = "top left";
-      el.style.transition = "none";
-      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
-      el.style.zIndex = idx === heroSlot ? "20" : "10";
-      el.style.willChange = "transform";
-
-      // 强制浏览器同步回流（reflow），确保 Invert 起始帧在开启 transition 前落地
-      void el.offsetWidth;
-
-      // 2.3) Play：下一帧开启缓动过渡并将 transform 归零，由浏览器平滑过渡到目标网格位置
-      const rafId = window.requestAnimationFrame(() => {
-        el.style.transition = "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)";
-        el.style.transform = "translate3d(0, 0, 0) scale(1, 1)";
-      });
-
-      const resetStyle = () => {
-        el.style.transition = "";
-        el.style.transform = "";
-        el.style.transformOrigin = "";
-        el.style.zIndex = "";
-        el.style.willChange = "";
-      };
-
-      // 监听 transitionend 并辅以兜底定时器清理内联样式，防止动画被打断时残留 transform/willChange
-      const onEnd = (e: TransitionEvent) => {
-        if (e.propertyName === "transform") {
-          resetStyle();
-          el.removeEventListener("transitionend", onEnd);
-        }
-      };
-      el.addEventListener("transitionend", onEnd);
-      const timer = window.setTimeout(() => {
-        resetStyle();
-        el.removeEventListener("transitionend", onEnd);
-      }, 420);
-
-      cleanups.push(() => {
-        window.cancelAnimationFrame(rafId);
-        window.clearTimeout(timer);
-        el.removeEventListener("transitionend", onEnd);
-        resetStyle();
-      });
     });
 
-    return () => {
-      for (const fn of cleanups) fn();
-    };
+    activeFlipCleanupsRef.current = cleanups;
   }, [heroSlot, layout, maximizedSlot]);
 
   // FLIP 第 1 步（First）：在触发会改变网格排布的状态更新前，快照记录每个槽位当前的屏幕坐标与尺寸
@@ -307,32 +359,29 @@ export function StreamWall({
           )}
         </div>
 
-        <div className="flex items-center gap-0.5 rounded-sm border border-[#aaaaaa]/25 bg-[#141619] p-0.5">
-          {LAYOUT_OPTIONS.map((opt) => {
+        {/* 双击任意画面放大（maximizedSlot !== null）时，同步高亮“单画面”Tab，与当前单屏视觉状态保持一致 */}
+        <SegmentedTabs
+          value={maximizedSlot !== null ? "1x1" : layout}
+          measureKey={t}
+          buttonClassName="gap-1 px-2 py-1 text-xs"
+          activeTextClassName="text-[#1e2124]"
+          inactiveTextClassName="text-[#aaaaaa] hover:text-white"
+          items={LAYOUT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
-            // 双击任意画面放大（maximizedSlot !== null）时，同步高亮“单画面”Tab，与当前单屏视觉状态保持一致
-            const active = maximizedSlot !== null ? opt.id === "1x1" : layout === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  if (active) return;
-                  snapshotRects();
-                  setMaximizedSlot(null);
-                  setLayout(opt.id);
-                }}
-                className={clsx(
-                  "inline-flex items-center gap-1 rounded-[3px] px-2 py-1 text-xs font-medium transition-colors",
-                  active ? "bg-white text-[#1e2124]" : "text-[#aaaaaa] hover:text-white",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(opt.labelKey)}</span>
-              </button>
-            );
+            return {
+              id: opt.id,
+              icon: <Icon className="h-3.5 w-3.5" />,
+              label: <span className="hidden sm:inline">{t(opt.labelKey)}</span>,
+            };
           })}
-        </div>
+          onChange={(nextId) => {
+            snapshotRects();
+            const nextSlots = LAYOUT_OPTIONS.find((item) => item.id === nextId)?.slots ?? 4;
+            if (heroSlot >= nextSlots) setHeroSlot(0);
+            setMaximizedSlot(null);
+            setLayout(nextId);
+          }}
+        />
       </div>
 
       {/* 多画面网格区域 */}

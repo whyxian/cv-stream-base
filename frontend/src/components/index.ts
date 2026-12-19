@@ -7,6 +7,11 @@ export {
 } from "./InferenceServicesEditor";
 export { MultiRulesEditor, type MultiRulesEditorProps } from "./MultiRulesEditor";
 export {
+  type SegmentedTabItem,
+  SegmentedTabs,
+  type SegmentedTabsProps,
+} from "./SegmentedTabs";
+export {
   StreamConfigWorkspace,
   type StreamConfigWorkspaceProps,
 } from "./StreamConfigWorkspace";

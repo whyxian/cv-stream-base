@@ -1,4 +1,3 @@
-import clsx from "clsx";
 import { Cctv, Download, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t as translate, useI18n } from "../i18n";
@@ -22,6 +21,7 @@ import {
   type FeedbackMessage,
 } from "./ConfigSplitLayout";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SegmentedTabs } from "./SegmentedTabs";
 import { BasicTab } from "./stream-config/BasicTab";
 import { CameraSidebar } from "./stream-config/CameraSidebar";
 import { LiveInspector } from "./stream-config/LiveInspector";
@@ -597,25 +597,16 @@ export function StreamConfigWorkspace({
         }
         centerHeader={
           <div className="border-b border-(--plt-hairline) bg-(--plt-floor) px-6 py-2">
-            <div role="tablist" className="flex w-full items-center gap-1">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={clsx(
-                    "plt-mono rounded-[3px] px-3 py-1.5 text-xs font-medium transition-colors",
-                    activeTab === tab.id
-                      ? "bg-white text-(--plt-surface)"
-                      : "text-(--plt-silver) hover:bg-white/10 hover:text-white",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              role="tablist"
+              value={activeTab}
+              onChange={setActiveTab}
+              measureKey={tabs.map((item) => item.label).join("|")}
+              className="plt-mono border-none bg-transparent p-0"
+              buttonClassName="px-3 py-1.5 text-xs"
+              inactiveTextClassName="text-(--plt-silver) hover:bg-white/10 hover:text-white"
+              items={tabs.map((tab) => ({ id: tab.id, label: tab.label }))}
+            />
           </div>
         }
         inspector={
@@ -634,7 +625,7 @@ export function StreamConfigWorkspace({
         }
       >
         <ConfigCenterState loading={loadingConfig} error={loadError}>
-          <div className="space-y-4">
+          <div key={activeTab} className="plt-fade-up space-y-4">
             {activeTab === "ingest" && (
               <BasicTab
                 draft={draft}
