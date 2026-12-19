@@ -14,6 +14,8 @@ from cv_stream_base.core.ingest.models import AspectMode, FramePacket, IngestMet
 from cv_stream_base.core.ingest.transforms import transform_frame
 from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger, sanitize_url
 
+_MAX_IO_TIMEOUT_SEC = 5.0
+
 
 def _check_positive(value: float | int, msg: str) -> float:
     if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
@@ -64,6 +66,7 @@ class RtspStream:
         )
         self._slot_cond = threading.Condition()
         self._thread: threading.Thread | None = None
+        self._draining_threads: list[threading.Thread] = []
         self._latest_packet: FramePacket | None = None
         self._metrics = IngestMetrics(stream_id=self.stream_id)
 
@@ -114,10 +117,22 @@ class RtspStream:
 
     # ---- 生命周期管理 ----
 
+    def _drain_pending_threads(self) -> None:
+        """启动新拉流线程前等待残留退出线程释放相机 RTSP 会话，避免并发打爆相机连接上限。"""
+        self._draining_threads = [thr for thr in self._draining_threads if thr.is_alive()]
+        if not self._draining_threads:
+            return
+        with self._config_lock:
+            wait_sec = min(self._read_timeout_sec, _MAX_IO_TIMEOUT_SEC)
+        for old_thread in list(self._draining_threads):
+            old_thread.join(timeout=wait_sec)
+        self._draining_threads = [thr for thr in self._draining_threads if thr.is_alive()]
+
     def start(self) -> RtspStream:
         with self._lifecycle_lock:
             if self._thread is not None and self._thread.is_alive():
                 return self
+            self._drain_pending_threads()
             self._run_generation += 1
             run_gen, stop_event = self._run_generation, threading.Event()
             self._stop_event = stop_event
@@ -139,6 +154,11 @@ class RtspStream:
             thread, self._thread = self._thread, None
             if thread is not None and thread.is_alive():
                 thread.join(timeout=timeout)
+                if thread.is_alive():
+                    self._draining_threads = [thr for thr in self._draining_threads if thr.is_alive()]
+                    self._draining_threads.append(thread)
+                    if self._log:
+                        self._log.breadcrumb("rtsp_stop_draining", thread_name=thread.name)
             with self._metrics_lock:
                 self._metrics.state = StreamState.STOPPED
         if self._log:
@@ -197,7 +217,8 @@ class RtspStream:
             with self._config_lock:
                 read_timeout_sec = self._read_timeout_sec if read_timeout_sec is None else read_timeout_sec
                 transport = self._transport if transport is None else transport
-        timeout_us = str(int(read_timeout_sec * 1_000_000))
+        io_timeout = min(read_timeout_sec, _MAX_IO_TIMEOUT_SEC)
+        timeout_us = str(int(io_timeout * 1_000_000))
         options: dict[str, str] = {"fflags": "nobuffer", "flags": "low_delay", "rw_timeout": timeout_us}
         if self.rtsp_url.lower().startswith(("rtsp://", "rtsps://")):
             options.update({"rtsp_transport": transport, "timeout": timeout_us, "max_delay": "500000"})
@@ -278,8 +299,9 @@ class RtspStream:
                 self._log.breadcrumb("connecting", attempt=attempt, url=sanitize_url(self.rtsp_url))
 
             container = None
+            io_timeout = min(read_timeout_sec, _MAX_IO_TIMEOUT_SEC)
             try:
-                container = av.open(self.rtsp_url, options=av_options, timeout=(read_timeout_sec, read_timeout_sec))
+                container = av.open(self.rtsp_url, options=av_options, timeout=(io_timeout, io_timeout))
                 if stop_event.is_set():
                     break
                 if not container.streams.video:

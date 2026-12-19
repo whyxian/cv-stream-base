@@ -221,8 +221,10 @@ class LogHub:
         self._last_dedup_prune: float = 0.0
         self._last_incident_prune: float = 0.0
         self._dropped_count: int = 0
+        self._event_dropped_count: int = 0
         self._last_writer_err_ts: float = 0.0
         self._write_queue: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=4096)
+        self._event_queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=4096)
         self._last_cleanup_day: str = ""
         self._closed = False
         self._stop_event = threading.Event()
@@ -590,7 +592,7 @@ class LogHub:
         detail: dict[str, Any] | None = None,
     ) -> None:
         """异步入队业务告警/质检事件到 SQLite events 表，不阻塞调用线程。"""
-        if self._db is None:
+        if self._db is None or self._stop_event.is_set():
             return
         payload = {
             "stream_id": stream_id,
@@ -601,7 +603,20 @@ class LogHub:
             "image_path": image_path,
             "detail": sanitize_value(detail) if detail is not None else None,
         }
-        self._enqueue(("event", payload))
+        # 告警事件走独立高优队列，避免普通开发日志打满 4096 队列时静默丢弃业务告警
+        try:
+            self._event_queue.put_nowait(payload)
+        except queue.Full:
+            with self._lock:
+                self._event_dropped_count += 1
+                dropped = self._event_dropped_count
+            now_mono = time.monotonic()
+            if now_mono - self._last_writer_err_ts >= 10.0:
+                self._last_writer_err_ts = now_mono
+                print(f"[LogHub] alert event queue full (dropped={dropped})", file=sys.stderr)
+            return
+        with contextlib.suppress(queue.Full):
+            self._write_queue.put_nowait(("event_wakeup", None))
 
     def _enqueue(self, item: tuple[str, Any]) -> None:
         if self._stop_event.is_set():
@@ -672,10 +687,31 @@ class LogHub:
         elif kind == "ai":
             self._write_ai_event(payload, _local_day_from_iso(payload.ts, today))
 
+    def _drain_events(self) -> None:
+        """优先排空高优先级业务告警事件队列并持久化到 SQLite events 表。"""
+        while True:
+            try:
+                payload = self._event_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                with self._lock:
+                    closed = self._closed
+                if not closed and self._db is not None:
+                    self._db.insert_event(**payload)
+            except Exception as exc:  # pragma: no cover - 永不让单条告警落盘异常拖垮写线程
+                now_mono = time.monotonic()
+                if now_mono - self._last_writer_err_ts >= 10.0:
+                    self._last_writer_err_ts = now_mono
+                    print(f"[LogHub] event insert error: {exc!r}", file=sys.stderr)
+            finally:
+                self._event_queue.task_done()
+
     def _writer_loop(self) -> None:
         """单写者后台消费循环：串行处理三层日志落盘，彻底避免多线程文件竞争与主线程 I/O 阻塞。"""
         try:
-            while not self._stop_event.is_set() or not self._write_queue.empty():
+            while not self._stop_event.is_set() or not self._write_queue.empty() or not self._event_queue.empty():
+                self._drain_events()
                 try:
                     item = self._write_queue.get(timeout=0.2)
                 except queue.Empty:
@@ -685,8 +721,11 @@ class LogHub:
                     break
                 kind, payload = item
                 try:
+                    if kind == "event_wakeup":
+                        continue
                     # 1) 同步刷盘屏障：flush() 投递事件，写完队列中此前全部日志后唤醒调用方
                     if kind == "flush":
+                        self._drain_events()
                         self._flush_all_handlers()
                         payload.set()
                         continue
@@ -711,6 +750,7 @@ class LogHub:
                 finally:
                     self._write_queue.task_done()
         finally:
+            self._drain_events()
             self._writer_exited.set()
 
     def _write_biz_entry(self, entry: BizLogEntry, today: str) -> None:

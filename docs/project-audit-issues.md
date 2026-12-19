@@ -85,13 +85,13 @@
 
 ## 二、视频管线、推理与多路扩展性瓶颈
 
-- [ ] **[P1] 2.1 `RtspStream.stop()` 无法打断 C 层阻塞导致僵尸线程与相机连接泄漏**
+- [x] **[P1] 2.1 `RtspStream.stop()` 无法打断 C 层阻塞导致僵尸线程与相机连接泄漏** *(已修复：C 层 `rw_timeout`/`timeout` 封顶 5s，`stop()` 超时残留线程由 `_draining_threads` 追踪并在 `start()` 前等待释放)*
   - **位置**：[rtsp_stream.py](../backend/src/cv_stream_base/core/ingest/rtsp_stream.py#L133-L143)、[rtsp_stream.py](../backend/src/cv_stream_base/core/ingest/rtsp_stream.py#L282)、[rtsp_stream.py](../backend/src/cv_stream_base/core/ingest/rtsp_stream.py#L310)
   - **问题描述**：`stop(timeout=5.0)` 仅设置 `_stop_event`，无法中断 C 层阻塞在 `av.open()` 或 `container.demux()`（`read_timeout_sec` 最高 120s）的拉流线程；超时后直接置 `self._thread = None` 丢弃句柄。
   - **生产影响**：重启流或修改配置后会并发拉起新连接，而旧连接仍在后台挂着，极易打爆工业相机 2~4 路并发 RTSP 会话上限并泄漏内存与 FD。
   - **修复建议**：为 PyAV 注册 `io_interrupt` / `timeout` 回调（轮询 `_stop_event`），或使用独立子进程/进程池隔离拉流以便强杀回收资源。
 
-- [ ] **[P1] 2.2 `VideoPublisher` 管道写无 Watchdog 挂死 & 硬件编码器超限死循环**
+- [x] **[P1] 2.2 `VideoPublisher` 管道写无 Watchdog 挂死 & 硬件编码器超限死循环** *(已修复：POSIX `_write_all` 非阻塞 `select` 超时强杀重建；`auto` 硬编连续启动失败达阈值自动回退 `libx264`)*
   - **位置**：[video_publisher.py](../backend/src/cv_stream_base/core/publish/video_publisher.py#L58-L127)、[video_publisher.py](../backend/src/cv_stream_base/core/publish/video_publisher.py#L466)
   - **问题描述**：1）`_write_all(stdin, payload)` 向阻塞管道写入原始 BGR24 帧，若 MediaMTX 卡顿或 TCP 半开导致 FFmpeg 停止消费 stdin，写线程会永久阻塞在内核 `write()`；2）`detect_best_h264_encoder()` 全局缓存单个硬编器（如 `h264_nvenc`），超过消费级 NVIDIA GPU 的 3~8 路会话限制后只会无限崩溃重启，不会自动回退 `libx264`。
   - **生产影响**：推流管线呈现 `running=True` 但画面永久冻结；多路环境下部分摄像头永远起不来。
@@ -115,7 +115,7 @@
   - **生产影响**：16 路并发时 CPU 与内存带宽迅速饱和，中文检测框密集场景出现严重掉帧。
   - **修复建议**：使用 `frame.reformat(w, h, "bgr24")` 单步缩放转换；预渲染并缓存常用中文标签贴图（Atlas/LRU Cache）直接做 ROI 贴合；断流占位期间降帧率推流；长远采用多进程 Worker 架构突破 GIL。
 
-- [ ] **[P1] 2.6 推理层同步阻塞、16 连接池上限、无背压/批处理及图片炸弹风险**
+- [x] **[P1] 2.6 推理层同步阻塞、16 连接池上限、无背压/批处理及图片炸弹风险** *(已修复：4xx 与解析异常不触发共享熔断器，支持 `max_connections`/`max_concurrency` 信号量背压，解码前校验图像分辨率上限)*
   - **位置**：[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L51-L81)、[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L115-L165)、[registry.py](../backend/src/cv_stream_base/inference/registry.py#L320-L354)
   - **问题描述**：同步 `httpx.Client` 硬编码 `max_connections=16`；`acquire_runtime` 无并发信号量背压，GPU 变慢时所有路同时编码并排队超时；无总请求 deadline（慢速响应可无限拖死）；`cv2.imdecode` 只限 10MB 压缩体积不限解码分辨率；4xx/JSON 畸形错误也会触发共享熔断器误杀全部摄像头，且熔断器状态未暴露到指标。
   - **生产影响**：多路共享推理节点时线程饥饿或雪崩，易受畸形响应与解压炸弹影响。
@@ -137,7 +137,7 @@
   - **生产影响**：7×24 无人值守场景或设备断网故障风暴下，工控机磁盘会被迅速写满导致系统崩溃。
   - **修复建议**：为所有 Docker 容器补充 `json-file` `max-size`/`max-file`；为 L1/L3 增加单日文件大小上限与全局磁盘占用熔断清理；将 incident 从零碎单文件改为按天追加或受控滚动上限。
 
-- [ ] **[P1] 3.2 关键业务告警事件与 Debug 日志共用 4096 队列，满队时静默丢告警**
+- [x] **[P1] 3.2 关键业务告警事件与 Debug 日志共用 4096 队列，满队时静默丢告警** *(已修复：`record_event()` 改用独立高优 `_event_queue` 并在写循环优先排空入库)*
   - **位置**：[hub.py](../backend/src/cv_stream_base/core/logging/hub.py#L219)、[hub.py](../backend/src/cv_stream_base/core/logging/hub.py#L598-L607)
   - **问题描述**：`record_event()` 将需要入库 `events` 表的核心业务告警塞入与普通 `dev_debug`/`dev_info` 相同的有界队列（`maxsize=4096`）。
   - **生产影响**：磁盘写入抖动或日志滚动时队列打满，关键工业告警事件会被静默丢弃且无告警。

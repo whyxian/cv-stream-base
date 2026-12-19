@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import re
+import select
 import shutil
 import subprocess
 import threading
@@ -18,6 +20,9 @@ from cv_stream_base.core.i18n import t
 from cv_stream_base.core.logging import ErrorCode, LogHub, ScopedLogger, sanitize_url
 
 _HW_ENCODER_CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_videotoolbox")
+_PIPE_WRITE_TIMEOUT_SEC = 5.0
+_HW_FALLBACK_FAILURE_THRESHOLD = 2
+_HW_STABLE_FRAMES_THRESHOLD = 5
 _DETECTED_ENCODER_CACHE: dict[str, str] = {}
 _ENCODER_CACHE_LOCK = threading.Lock()
 _ENCODER_PROBE_LOCKS: dict[str, threading.Lock] = {}
@@ -115,10 +120,47 @@ class _BytesWriter(Protocol):
     def write(self, data: Any, /) -> int | None: ...
 
 
-def _write_all(stdin: _BytesWriter, payload: bytes | memoryview) -> None:
-    """循环写入全部字节到无缓冲 FileIO，防止短写造成 rawvideo 帧错位；写入 0 字节视作断管。"""
+def _write_all(
+    stdin: _BytesWriter,
+    payload: bytes | memoryview,
+    *,
+    timeout: float | None = None,
+    stop_event: threading.Event | None = None,
+) -> None:
+    """循环写入全部字节到无缓冲 FileIO，防止短写造成 rawvideo 帧错位；支持 POSIX 管道超时防挂死。"""
     view = memoryview(payload)
     total = len(view)
+    fd: int | None = None
+    if timeout is not None and os.name == "posix":
+        fileno_fn = getattr(stdin, "fileno", None)
+        if callable(fileno_fn):
+            with contextlib.suppress(Exception):
+                raw_fd = fileno_fn()
+                if isinstance(raw_fd, int) and raw_fd >= 0:
+                    fd = raw_fd
+
+    if fd is not None and timeout is not None:
+        os.set_blocking(fd, False)
+        deadline = time.monotonic() + timeout
+        offset = 0
+        while offset < total:
+            if stop_event is not None and stop_event.is_set():
+                raise BrokenPipeError("FFmpeg push stopped")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"FFmpeg stdin pipe write timed out after {timeout:.1f}s")
+            _, writable, _ = select.select([], [fd], [], min(remaining, 0.2))
+            if not writable:
+                continue
+            try:
+                written = os.write(fd, view[offset:])
+            except BlockingIOError:
+                continue
+            if written <= 0:
+                raise BrokenPipeError("FFmpeg stdin pipe wrote 0 bytes")
+            offset += written
+        return
+
     offset = 0
     while offset < total:
         written = stdin.write(view[offset:])
@@ -175,6 +217,9 @@ class VideoPublisher:
         self._stop_event = threading.Event()
         self._lifecycle_lock, self._config_lock = threading.Lock(), threading.Lock()
         self._config_version: int = 0
+        self._write_timeout_sec: float = _PIPE_WRITE_TIMEOUT_SEC
+        self._hw_consecutive_failures: int = 0
+        self._hw_fallback_to_software: bool = False
         self._lock, self._proc_lock = threading.Lock(), threading.Lock()
         self._metrics_lock, self._stderr_lock = threading.Lock(), threading.Lock()
         self._latest_frame: np.ndarray | None = None
@@ -225,6 +270,8 @@ class VideoPublisher:
             raise ValueError(f"Unsupported encoder: {encoder!r}")
         with self._config_lock:
             self._encoder = cleaned
+            self._hw_consecutive_failures = 0
+            self._hw_fallback_to_software = False
             self._config_version += 1
         return self
 
@@ -445,20 +492,44 @@ class VideoPublisher:
             self._inc_metric("keepalive_frames")
         return memoryview(frame)
 
-    def _prepare_push_session(self) -> tuple[int, float]:
-        """读取最新推流参数并刷新目标编码器，返回 (config_version, frame_interval)。"""
+    def _prepare_push_session(self) -> tuple[int, float, str, str]:
+        """读取最新推流参数并刷新目标编码器，返回 (config_version, frame_interval, enc_choice, selected_encoder)。"""
         with self._config_lock:
-            cfg_ver, fps, enc_choice = self._config_version, self._fps, self._encoder
-        selected = detect_best_h264_encoder(self._ffmpeg_bin) if enc_choice == "auto" else enc_choice
+            cfg_ver, fps, enc_choice, hw_fallback = (
+                self._config_version,
+                self._fps,
+                self._encoder,
+                self._hw_fallback_to_software,
+            )
+        if enc_choice == "auto":
+            selected = "libx264" if hw_fallback else detect_best_h264_encoder(self._ffmpeg_bin)
+        else:
+            selected = enc_choice
         with self._metrics_lock:
             self._metrics.encoder = selected
-        return cfg_ver, 1.0 / fps
+        return cfg_ver, 1.0 / fps, enc_choice, selected
+
+    def _record_hw_startup_failure(self, encoder: str) -> None:
+        """硬编启动连续失败达阈值时自动回退至 libx264，避免消费级 GPU 会话超限后死循环。"""
+        switched = False
+        with self._config_lock:
+            self._hw_consecutive_failures += 1
+            if self._hw_consecutive_failures >= _HW_FALLBACK_FAILURE_THRESHOLD and not self._hw_fallback_to_software:
+                self._hw_fallback_to_software = True
+                switched = True
+        if switched and self._log:
+            self._log.breadcrumb("ffmpeg_hw_fallback_libx264", failed_encoder=encoder)
+            self._log.dev_warning(
+                f"Hardware encoder {encoder} failed repeatedly; falling back to libx264",
+                stream_id=self.stream_id,
+            )
 
     def _push_loop(self) -> None:
         backoff = 1.0
         while not self._stop_event.is_set():
+            enc_choice, selected, session_pushed = "auto", "libx264", 0
             try:
-                cfg_ver, frame_interval = self._prepare_push_session()
+                cfg_ver, frame_interval, enc_choice, selected = self._prepare_push_session()
                 proc = self._spawn_process()
                 if self._stop_event.is_set():
                     self._terminate_process()
@@ -483,8 +554,12 @@ class VideoPublisher:
                         continue
                     if (stdin := proc.stdin) is None:
                         raise RuntimeError("FFmpeg stdin pipe is unavailable")
-                    _write_all(stdin, payload)
+                    _write_all(stdin, payload, timeout=self._write_timeout_sec, stop_event=self._stop_event)
                     self._inc_metric("pushed_frames")
+                    session_pushed += 1
+                    if session_pushed == _HW_STABLE_FRAMES_THRESHOLD:
+                        with self._config_lock:
+                            self._hw_consecutive_failures = 0
                     win_frames += 1
                     now = time.monotonic()
                     if now - win_start >= 1.0:
@@ -499,6 +574,8 @@ class VideoPublisher:
             except Exception as exc:
                 if self._stop_event.is_set():
                     break
+                if enc_choice == "auto" and selected != "libx264" and session_pushed < _HW_STABLE_FRAMES_THRESHOLD:
+                    self._record_hw_startup_failure(selected)
                 code = (
                     ErrorCode.PUSH_PIPE_BROKEN if isinstance(exc, BrokenPipeError) else ErrorCode.PUSH_PROCESS_CRASHED
                 )

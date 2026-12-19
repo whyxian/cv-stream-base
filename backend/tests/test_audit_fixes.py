@@ -18,10 +18,11 @@ from fastapi.testclient import TestClient
 from cv_stream_base.api import ApiCode
 from cv_stream_base.api.responses import _status_to_api_code
 from cv_stream_base.config import AppSettings, InferenceServiceConfig
+from cv_stream_base.core.ingest import RtspStream
 from cv_stream_base.core.logging import ErrorCode, LogHub
 from cv_stream_base.core.pipeline.manager import PipelineManager
 from cv_stream_base.core.pipeline.models import AlgoResult
-from cv_stream_base.core.publish.video_publisher import VideoPublisher
+from cv_stream_base.core.publish.video_publisher import VideoPublisher, _write_all
 from cv_stream_base.core.storage import AppDatabase
 from cv_stream_base.inference import InferenceServiceRegistry
 from cv_stream_base.inference.http_client import HttpInferenceClient
@@ -315,3 +316,127 @@ def test_tier1_503_code_and_fingerprint_nested_params() -> None:
     )
     fp = snap.fingerprint()
     assert isinstance(hash(fp), int)
+
+
+def test_tier2_rtsp_timeout_cap_and_draining_thread_wait() -> None:
+    """Fix 2.1: RTSP C 层超时封顶 5s，stop 超时残留线程会被 start() 接管等待释放。"""
+    stream = RtspStream("rtsp://127.0.0.1:8554/live/cam_t2", stream_id="cam_t2")
+    stream.set_read_timeout(120.0)
+    opts = stream._build_av_options()
+    assert opts["timeout"] == "5000000"
+    assert opts["rw_timeout"] == "5000000"
+
+    entered, release = threading.Event(), threading.Event()
+    calls = 0
+
+    def _slow_open(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            release.wait(timeout=2.0)
+        raise RuntimeError("open aborted")
+
+    with patch("cv_stream_base.core.ingest.rtsp_stream.av.open", side_effect=_slow_open):
+        stream.start()
+        assert entered.wait(timeout=1.0)
+        stream.stop(timeout=0.02)
+        assert len(stream._draining_threads) == 1
+        # 延迟 50ms 后释放旧线程，下一次 start() 应等待旧线程退出后才继续
+        threading.Timer(0.05, release.set).start()
+        stream.start()
+        assert stream._draining_threads == []
+        stream.stop(timeout=1.0)
+
+
+def test_tier2_pipe_write_timeout_and_hw_encoder_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fix 2.2: 阻塞管道写超时抛出 TimeoutError；自动硬编连续失败后回退 libx264。"""
+    import os
+
+    r_fd, w_fd = os.pipe()
+    try:
+        with os.fdopen(w_fd, "wb", buffering=0) as writer:
+            # 写满内核管道缓冲直至触发 TimeoutError
+            chunk = b"x" * (1024 * 1024)
+            with pytest.raises(TimeoutError, match="timed out"):
+                _write_all(writer, chunk, timeout=0.05)
+    finally:
+        os.close(r_fd)
+
+    pub = VideoPublisher("cam_hw")
+    monkeypatch.setattr(
+        "cv_stream_base.core.publish.video_publisher.detect_best_h264_encoder",
+        lambda _bin: "h264_nvenc",
+    )
+    _, _, _, enc1 = pub._prepare_push_session()
+    assert enc1 == "h264_nvenc"
+    pub._record_hw_startup_failure("h264_nvenc")
+    pub._record_hw_startup_failure("h264_nvenc")
+    _, _, _, enc2 = pub._prepare_push_session()
+    assert enc2 == "libx264"
+
+
+def test_tier2_http_client_4xx_cb_isolation_and_image_dim_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fix 2.6: 4xx 与畸形 JSON 不触发共享熔断器，超大尺寸图像头在解码前被拦截。"""
+    import io
+
+    from PIL import Image
+
+    client = HttpInferenceClient(
+        {
+            "endpoint": "http://127.0.0.1:9000/infer",
+            "circuit_breaker_threshold": 1,
+            "max_concurrency": 1,
+        }
+    )
+    client._client.close()
+    client._client = httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(400, text="bad request")),
+        trust_env=False,
+    )
+    try:
+        pkt = make_frame_packet("cam_4xx", width=16, height=16)
+        with pytest.raises(httpx.HTTPStatusError):
+            client.process(pkt)
+        assert client._consecutive_failures == 0
+        assert client._cb_half_open_probing is False
+    finally:
+        client.close()
+
+    # 模拟 9000x9000 超大分辨率 PNG 触发安全拦截，且不调用 cv2.imdecode
+    buf = io.BytesIO()
+    Image.new("RGB", (9000, 10)).save(buf, format="PNG")
+    big_png = buf.getvalue()
+    img_client = HttpInferenceClient({"endpoint": "http://127.0.0.1:9000/render"}, response_mode="image")
+    img_client._client.close()
+    img_client._client = httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=big_png)),
+        trust_env=False,
+    )
+    try:
+        with patch("cv_stream_base.inference.http_client.cv2.imdecode") as mock_imdecode:
+            with pytest.raises(ValueError, match="exceed safety limit"):
+                img_client.process(make_frame_packet("cam_bomb", width=16, height=16))
+            mock_imdecode.assert_not_called()
+        assert img_client._consecutive_failures == 0
+    finally:
+        img_client.close()
+
+
+def test_tier2_loghub_isolates_alert_events_when_debug_queue_full(
+    tmp_path: Path, make_hub: Callable[..., LogHub]
+) -> None:
+    """Fix 3.2: 普通 dev 日志队列满时，record_event() 仍经独立队列持久化到 SQLite events 表。"""
+    db = AppDatabase(tmp_path / "events.db")
+    try:
+        hub = make_hub(db=db)
+        # 故意填满普通写队列，模拟日志风暴
+        while not hub._write_queue.full():
+            hub._write_queue.put_nowait(("dev", ("noise", 20, "flood")))
+        hub.record_event(stream_id="cam_alert", event_type="defect", level="ERROR", summary="critical defect")
+        assert hub.flush(timeout=5.0)
+        events = db.query_events(stream_id="cam_alert", limit=10)
+        assert len(events) == 1
+        assert events[0]["summary"] == "critical defect"
+    finally:
+        db.close()
