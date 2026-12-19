@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import threading
 import time
 from dataclasses import dataclass, field
@@ -142,7 +143,7 @@ class RuleStateSnapshot:
             self.cycle_count,
             self.detail,
             self.detail_key,
-            tuple(sorted(self.detail_params.items())),
+            json.dumps(self.detail_params, sort_keys=True, ensure_ascii=False, default=str),
         )
 
     def to_dict(self) -> dict[str, Any]:

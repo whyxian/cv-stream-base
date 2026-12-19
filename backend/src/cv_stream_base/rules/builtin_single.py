@@ -258,7 +258,7 @@ class ActionSequenceParams(_VoiceParamsBase):
     )
     step_timeout_sec: float = _f(15.0, "api.rule.step_timeout_title", "api.rule.step_timeout_desc", ge=1.0, le=3600.0)
     demo_step_interval_sec: float = _f(
-        3.0, "api.rule.demo_interval_title", "api.rule.demo_interval_desc", ge=0.0, le=60.0
+        0.0, "api.rule.demo_interval_title", "api.rule.demo_interval_desc", ge=0.0, le=60.0
     )
 
     @field_validator("step_labels")

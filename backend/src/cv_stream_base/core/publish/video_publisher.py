@@ -174,6 +174,7 @@ class VideoPublisher:
         self._placeholder_text = f"Waiting for {self.stream_id}..."
         self._stop_event = threading.Event()
         self._lifecycle_lock, self._config_lock = threading.Lock(), threading.Lock()
+        self._config_version: int = 0
         self._lock, self._proc_lock = threading.Lock(), threading.Lock()
         self._metrics_lock, self._stderr_lock = threading.Lock(), threading.Lock()
         self._latest_frame: np.ndarray | None = None
@@ -190,6 +191,7 @@ class VideoPublisher:
         val = _check_positive(fps, "fps must be finite and > 0")
         with self._config_lock:
             self._fps = val
+            self._config_version += 1
         return self
 
     def set_resolution(self, width: int, height: int) -> VideoPublisher:
@@ -214,6 +216,7 @@ class VideoPublisher:
             raise ValueError(f"Invalid bitrate format: {bitrate!r}")
         with self._config_lock:
             self._bitrate = cleaned
+            self._config_version += 1
         return self
 
     def set_encoder(self, encoder: str) -> VideoPublisher:
@@ -222,6 +225,7 @@ class VideoPublisher:
             raise ValueError(f"Unsupported encoder: {encoder!r}")
         with self._config_lock:
             self._encoder = cleaned
+            self._config_version += 1
         return self
 
     def set_keepalive(self, enabled: bool = True, placeholder_text: str | None = None) -> VideoPublisher:
@@ -233,13 +237,18 @@ class VideoPublisher:
                 self._placeholder_bytes = None
         return self
 
+    def is_running(self) -> bool:
+        return self._worker_thread is not None and self._worker_thread.is_alive()
+
     def start(self) -> VideoPublisher:
         with self._lifecycle_lock:
             if self._worker_thread is not None and self._worker_thread.is_alive():
                 return self
             resolved_ffmpeg = resolve_ffmpeg_binary(self._ffmpeg_bin)
             if resolved_ffmpeg is None:
+                self._stop_event.set()
                 with self._metrics_lock:
+                    self._metrics.running = False
                     self._metrics.last_error = sanitize_url(f"FFmpeg binary not found: {self._ffmpeg_bin}")
                 if self._log:
                     self._log.biz_error(
@@ -352,7 +361,9 @@ class VideoPublisher:
         t_err = threading.Thread(
             target=self._drain_stderr, args=(proc,), name=f"ffmpeg-stderr-{self.stream_id}", daemon=True
         )
-        self._stderr_thread = t_err
+        with self._proc_lock:
+            self._proc = proc
+            self._stderr_thread = t_err
         t_err.start()
         return proc
 
@@ -434,15 +445,21 @@ class VideoPublisher:
             self._inc_metric("keepalive_frames")
         return memoryview(frame)
 
-    def _push_loop(self) -> None:
+    def _prepare_push_session(self) -> tuple[int, float]:
+        """读取最新推流参数并刷新目标编码器，返回 (config_version, frame_interval)。"""
         with self._config_lock:
-            frame_interval = 1.0 / self._fps
+            cfg_ver, fps, enc_choice = self._config_version, self._fps, self._encoder
+        selected = detect_best_h264_encoder(self._ffmpeg_bin) if enc_choice == "auto" else enc_choice
+        with self._metrics_lock:
+            self._metrics.encoder = selected
+        return cfg_ver, 1.0 / fps
+
+    def _push_loop(self) -> None:
         backoff = 1.0
         while not self._stop_event.is_set():
             try:
+                cfg_ver, frame_interval = self._prepare_push_session()
                 proc = self._spawn_process()
-                with self._proc_lock:
-                    self._proc = proc
                 if self._stop_event.is_set():
                     self._terminate_process()
                     break
@@ -453,6 +470,9 @@ class VideoPublisher:
                 win_frames = 0
 
                 while not self._stop_event.is_set():
+                    with self._config_lock:
+                        if self._config_version != cfg_ver:
+                            break
                     if proc.poll() is not None:
                         with self._stderr_lock:
                             tail = " | ".join(list(self._stderr_tail)[-5:])

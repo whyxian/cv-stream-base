@@ -8,7 +8,7 @@ from typing import Any, cast
 import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from cv_stream_base import __version__
 from cv_stream_base.api import api_ok, logs_router, register_exception_handlers, streams_router
@@ -144,7 +144,7 @@ def create_app(
     app.include_router(logs_router)
 
     @app.get("/api/health", tags=["system"])
-    def health(request: Request) -> dict[str, Any]:
+    def health(request: Request) -> JSONResponse:
         db = getattr(request.app.state, "db", None)
         log_hub = getattr(request.app.state, "log_hub", None)
         manager = getattr(request.app.state, "pipeline_manager", None)
@@ -159,16 +159,19 @@ def create_app(
         streams_total = len(streams)
         streams_running = sum(1 for item in streams if item.get("running"))
 
-        return api_ok(
-            {
-                "status": "ok" if (db_ok and writer_ok) else "degraded",
-                "app": cfg.app_name,
-                "version": __version__,
-                "db_ok": db_ok,
-                "log_writer_alive": writer_ok,
-                "streams_total": streams_total,
-                "streams_running": streams_running,
-            }
+        healthy = db_ok and writer_ok
+        payload = {
+            "status": "ok" if healthy else "degraded",
+            "app": cfg.app_name,
+            "version": __version__,
+            "db_ok": db_ok,
+            "log_writer_alive": writer_ok,
+            "streams_total": streams_total,
+            "streams_running": streams_running,
+        }
+        return JSONResponse(
+            status_code=200 if healthy else 503,
+            content=api_ok(payload, message="ok" if healthy else "degraded"),
         )
 
     @app.get("/api/auth/verify", tags=["system"], dependencies=[Depends(verify_api_token)])

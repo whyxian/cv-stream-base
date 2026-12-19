@@ -6,6 +6,9 @@ const MAX_WHEP_SDP_BYTES = 256 * 1024;
 const MAX_TTS_TEXT_LENGTH = 2000;
 const TTS_TIMEOUT_MS = 30_000;
 const WHEP_TIMEOUT_MS = 10_000;
+const ALLOWED_PERMISSIONS = new Set(["fullscreen", "clipboard-sanitized-write"]);
+const MAX_RENDERER_RELOADS = 5;
+const RENDERER_RELOAD_WINDOW_MS = 60_000;
 
 let activeTts = null;
 let mainWindow = null;
@@ -285,6 +288,25 @@ function registerWhepIpc() {
   });
 }
 
+/** 监听渲染进程异常崩溃并做限频自动重载，避免 7x24 值守大屏永久白屏。 */
+function attachRendererRecovery(win) {
+  let reloadTimestamps = [];
+  win.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit") return;
+    const now = Date.now();
+    reloadTimestamps = reloadTimestamps.filter((ts) => now - ts < RENDERER_RELOAD_WINDOW_MS);
+    if (reloadTimestamps.length >= MAX_RENDERER_RELOADS) {
+      console.error(`Renderer crashed (${details.reason}); reload limit reached.`);
+      return;
+    }
+    reloadTimestamps.push(now);
+    console.error(`Renderer process gone (${details.reason}); reloading window...`);
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.reload();
+    }, 1000);
+  });
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1440,
@@ -322,6 +344,7 @@ function createWindow() {
   }
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  attachRendererRecovery(win);
 
   const loader = devServerUrl
     ? win.loadURL(devServerUrl)
@@ -329,22 +352,37 @@ function createWindow() {
   loader.catch((err) => console.error("Failed to load window:", err));
 }
 
-app
-  .whenReady()
-  .then(() => {
-    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-    session.defaultSession.setPermissionCheckHandler(() => false);
-    registerWhepIpc();
-    registerTtsIpc();
-    createWindow();
-    app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    });
-  })
-  .catch((err) => {
-    console.error("Electron app initialization failed:", err);
-    app.quit();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
   });
+
+  app
+    .whenReady()
+    .then(() => {
+      session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
+        cb(ALLOWED_PERMISSIONS.has(permission)),
+      );
+      session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+        ALLOWED_PERMISSIONS.has(permission),
+      );
+      registerWhepIpc();
+      registerTtsIpc();
+      createWindow();
+      app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      });
+    })
+    .catch((err) => {
+      console.error("Electron app initialization failed:", err);
+      app.quit();
+    });
+}
 
 app.on("before-quit", stopActiveTts);
 app.on("window-all-closed", () => {

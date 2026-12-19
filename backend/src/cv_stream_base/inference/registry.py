@@ -10,6 +10,7 @@ from typing import Any, Literal
 from cv_stream_base.config import InferenceServiceConfig
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest.models import FramePacket
+from cv_stream_base.core.logging import sanitize_url
 from cv_stream_base.core.pipeline.models import AlgoResult
 from cv_stream_base.inference.base import (
     DisplaySpec,
@@ -83,39 +84,58 @@ def _is_sensitive_header(name: str) -> bool:
 
 
 def _mask_service_dump(dumped: dict[str, Any]) -> dict[str, Any]:
-    """对序列化后的服务配置中的敏感请求头值进行脱敏。"""
+    """对序列化后的服务配置中的敏感请求头与 endpoint URL 凭据进行脱敏。"""
     params = dumped.get("params")
     if not isinstance(params, dict):
         return dumped
+    updated_params = dict(params)
+    changed = False
     raw_headers = params.get("headers")
-    if not isinstance(raw_headers, dict) or not raw_headers:
-        return dumped
-    masked_headers = {k: (_MASKED_VALUE if _is_sensitive_header(str(k)) else v) for k, v in raw_headers.items()}
-    return {**dumped, "params": {**params, "headers": masked_headers}}
+    if isinstance(raw_headers, dict) and raw_headers:
+        updated_params["headers"] = {
+            k: (_MASKED_VALUE if _is_sensitive_header(str(k)) else v) for k, v in raw_headers.items()
+        }
+        changed = True
+    endpoint = params.get("endpoint")
+    if isinstance(endpoint, str) and endpoint:
+        masked_ep = sanitize_url(endpoint)
+        if masked_ep != endpoint:
+            updated_params["endpoint"] = masked_ep
+            changed = True
+    return {**dumped, "params": updated_params} if changed else dumped
 
 
 def _restore_masked_headers(
     cfg: InferenceServiceConfig,
     old_entry: _ManagedService | None,
 ) -> InferenceServiceConfig:
-    """当更新请求中的敏感请求头仍为掩码 '***' 时，按大小写不敏感匹配保留既有运行态中的真实密钥值。"""
+    """当更新请求中的敏感请求头仍为掩码 '***' 或 endpoint 仍为脱敏 URL 时，保留既有运行态中的真实凭据。"""
     if old_entry is None:
         return cfg
+    updated_params = dict(cfg.params)
+    changed = False
     new_headers = cfg.params.get("headers")
     old_headers = old_entry.config.params.get("headers")
-    if not isinstance(new_headers, dict) or not isinstance(old_headers, dict):
-        return cfg
-    old_headers_ci = {str(k).strip().lower(): v for k, v in old_headers.items()}
-    restored = dict(new_headers)
-    changed = False
-    for key, val in new_headers.items():
-        lower_key = str(key).strip().lower()
-        if _is_sensitive_header(str(key)) and val == _MASKED_VALUE and lower_key in old_headers_ci:
-            restored[key] = old_headers_ci[lower_key]
+    if isinstance(new_headers, dict) and isinstance(old_headers, dict):
+        old_headers_ci = {str(k).strip().lower(): v for k, v in old_headers.items()}
+        restored = dict(new_headers)
+        headers_changed = False
+        for key, val in new_headers.items():
+            lower_key = str(key).strip().lower()
+            if _is_sensitive_header(str(key)) and val == _MASKED_VALUE and lower_key in old_headers_ci:
+                restored[key] = old_headers_ci[lower_key]
+                headers_changed = True
+        if headers_changed:
+            updated_params["headers"] = restored
             changed = True
+    new_ep = cfg.params.get("endpoint")
+    old_ep = old_entry.config.params.get("endpoint")
+    if isinstance(new_ep, str) and isinstance(old_ep, str) and new_ep != old_ep and new_ep == sanitize_url(old_ep):
+        updated_params["endpoint"] = old_ep
+        changed = True
     if not changed:
         return cfg
-    return cfg.model_copy(update={"params": {**cfg.params, "headers": restored}})
+    return cfg.model_copy(update={"params": updated_params})
 
 
 @dataclass

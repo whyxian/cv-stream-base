@@ -10,12 +10,14 @@ const MAX_IN_MEMORY_LOGS = 500;
 const MAX_CLEARED_IDS = 1000;
 const MAX_CONSECUTIVE_FAST_FAILURES = 5;
 const FAST_FAILURE_WINDOW_MS = 2000;
+const SLOW_RETRY_INTERVAL_MS = 30_000;
 
 interface BizLogStoreState {
   entries: BizLogEntry[];
   sseStatus: SseStatus;
   connectedUrl: string | null;
   connect: (apiBaseUrl: string) => void;
+  reconnect: () => void;
   disconnect: () => void;
   clear: (streamId?: string) => void;
 }
@@ -147,13 +149,15 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
         activeEventSource = null;
         consecutiveFastFailures =
           Date.now() - lastOpenAt < FAST_FAILURE_WINDOW_MS ? consecutiveFastFailures + 1 : 0;
-        if (consecutiveFastFailures >= MAX_CONSECUTIVE_FAST_FAILURES) {
+        const slowRetry = consecutiveFastFailures >= MAX_CONSECUTIVE_FAST_FAILURES;
+        if (slowRetry) {
           activeRawSseUrl = null;
-          set({ sseStatus: "disconnected", connectedUrl: null });
-          return;
+          set({ sseStatus: "disconnected" });
         }
         if (reconnectTimer === null) {
-          const delayMs = Math.min(30_000, 1000 * 2 ** reconnectAttempt++);
+          const delayMs = slowRetry
+            ? SLOW_RETRY_INTERVAL_MS
+            : Math.min(30_000, 1000 * 2 ** reconnectAttempt++);
           reconnectTimer = globalThis.setTimeout(() => {
             reconnectTimer = null;
             if (get().connectedUrl !== null && lastApiBaseUrl === normalizedBaseUrl) {
@@ -165,6 +169,15 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     };
 
     openEventSource();
+  },
+
+  reconnect: () => {
+    if (!lastApiBaseUrl) return;
+    clearReconnectTimer();
+    reconnectAttempt = 0;
+    consecutiveFastFailures = 0;
+    activeRawSseUrl = null;
+    get().connect(lastApiBaseUrl);
   },
 
   disconnect: () => {

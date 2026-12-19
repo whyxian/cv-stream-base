@@ -51,6 +51,8 @@ _BIZ_LEVEL_KEYS = {
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 _MAX_DEV_BACKUP_COUNT = 30
+_MAX_DAILY_LOG_BYTES = 200 * 1024 * 1024  # 单日单个 L1/L3 日志文件上限 200MB
+_MAX_INCIDENT_FILES = 500  # AI Incident 快照目录最多保留 500 个文件
 
 
 def _validate_date_str(date_str: str) -> None:
@@ -187,8 +189,9 @@ class LogHub:
         self.ai_incidents_dir = self.ai_dir / "incidents"
         self._ensure_dirs()
 
-        # 运行时共享状态
+        # 运行时共享状态（_lock 仅保护轻量内存结构，绝不持锁执行磁盘/SQLite I/O）
         self._lock = threading.RLock()
+        self._io_lock = threading.Lock()
         self._stream_names: dict[str, str] = {}
         self._metrics_providers: dict[str, Callable[[], dict[str, Any]]] = {}
         self._breadcrumbs: dict[str, deque[Breadcrumb]] = {}
@@ -210,7 +213,10 @@ class LogHub:
 
         # 三层日志统一非阻塞异步落盘队列、当天文件句柄缓存与 Incident 冷却表
         self._daily_handles: dict[Path, TextIO] = {}
+        self._daily_sizes: dict[Path, int] = {}
         self._daily_handles_day: str = ""
+        self._max_daily_log_bytes: int = _MAX_DAILY_LOG_BYTES
+        self._max_incident_files: int = _MAX_INCIDENT_FILES
         self._incident_last_written: dict[tuple[str | None, str | None], float] = {}
         self._last_dedup_prune: float = 0.0
         self._last_incident_prune: float = 0.0
@@ -277,7 +283,7 @@ class LogHub:
         child.propagate = True
 
         if self.config.dev.enabled and self.config.dev.enable_module_logs:
-            with self._lock:
+            with self._io_lock:
                 if safe_mod not in self._module_handlers:
                     self.dev_modules_dir.mkdir(parents=True, exist_ok=True)
                     handler = self._attach_rotating_handler(
@@ -609,53 +615,62 @@ class LogHub:
     # ---- 后台异步落盘线程 ----
 
     def _get_daily_handle(self, path: Path, today: str) -> TextIO:
-        """复用当天已打开的日志追加文件句柄，跨天自动关闭旧句柄并清理过期日志。"""
-        with self._lock:
-            if today != self._daily_handles_day:
-                self._close_daily_handles()
-                self._daily_handles_day = today
-            fh = self._daily_handles.get(path)
-            if fh is None or fh.closed:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                # 行缓冲模式：既免去每条日志重复 open/close，又保证写入后立即可被 tail/查询读到
-                fh = path.open("a", encoding="utf-8", buffering=1)
-                self._daily_handles[path] = fh
-            return fh
+        """复用当天已打开的日志追加文件句柄，跨天自动关闭旧句柄并清理过期日志（需在 _io_lock 内调用）。"""
+        if today != self._daily_handles_day:
+            self._close_daily_handles_locked()
+            self._daily_handles_day = today
+        fh = self._daily_handles.get(path)
+        if fh is None or fh.closed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # 行缓冲模式：既免去每条日志重复 open/close，又保证写入后立即可被 tail/查询读到
+            fh = path.open("a", encoding="utf-8", buffering=1)
+            self._daily_handles[path] = fh
+            self._daily_sizes[path] = path.stat().st_size if path.exists() else 0
+        return fh
+
+    def _append_daily_line(self, path: Path, today: str, line: str) -> None:
+        with self._io_lock:
+            fh = self._get_daily_handle(path, today)
+            current_size = self._daily_sizes.get(path, 0)
+            if current_size >= self._max_daily_log_bytes:
+                return
+            fh.write(line)
+            self._daily_sizes[path] = current_size + len(line.encode("utf-8"))
+
+    def _close_daily_handles_locked(self) -> None:
+        _flush_items(self._daily_handles.values())
+        for fh in list(self._daily_handles.values()):
+            with contextlib.suppress(OSError):
+                fh.close()
+        self._daily_handles.clear()
+        self._daily_sizes.clear()
 
     def _close_daily_handles(self) -> None:
-        with self._lock:
-            _flush_items(self._daily_handles.values())
-            for fh in list(self._daily_handles.values()):
-                with contextlib.suppress(OSError):
-                    fh.close()
-            self._daily_handles.clear()
+        with self._io_lock:
+            self._close_daily_handles_locked()
 
     def _flush_all_handlers(self) -> None:
-        with self._lock:
+        with self._io_lock:
             _flush_items(self._daily_handles.values())
             _flush_items(self._dev_root_logger.handlers)
             _flush_items(self._module_handlers.values())
 
     def _dispatch_write(self, kind: str, payload: Any, today: str) -> None:
-        if kind == "event":
-            if self._db is None:
-                return
-            with self._lock:
-                if self._closed:
-                    return
-            self._db.insert_event(**payload)
-            return
-
         with self._lock:
             if self._closed:
                 return
-            if kind == "dev":
-                module, lvl_num, full_msg = payload
-                self._get_module_logger(module).log(lvl_num, full_msg)
-            elif kind == "biz":
-                self._write_biz_entry(payload, _local_day_from_iso(payload.ts, today))
-            elif kind == "ai":
-                self._write_ai_event(payload, _local_day_from_iso(payload.ts, today))
+        if kind == "event":
+            if self._db is not None:
+                self._db.insert_event(**payload)
+            return
+
+        if kind == "dev":
+            module, lvl_num, full_msg = payload
+            self._get_module_logger(module).log(lvl_num, full_msg)
+        elif kind == "biz":
+            self._write_biz_entry(payload, _local_day_from_iso(payload.ts, today))
+        elif kind == "ai":
+            self._write_ai_event(payload, _local_day_from_iso(payload.ts, today))
 
     def _writer_loop(self) -> None:
         """单写者后台消费循环：串行处理三层日志落盘，彻底避免多线程文件竞争与主线程 I/O 阻塞。"""
@@ -682,7 +697,8 @@ class LogHub:
                         with self._lock:
                             if self._closed:
                                 continue
-                            self._close_daily_handles()
+                        with self._io_lock:
+                            self._close_daily_handles_locked()
                             self._daily_handles_day = today
                         self.cleanup_expired_logs()
                     # 3) 按层级分发落盘
@@ -707,17 +723,27 @@ class LogHub:
         hint_tag = t("log.fmt.hint_suffix", hint=_escape_log_line(entry.hint)) if entry.hint else ""
         repeat_tag = t("log.fmt.repeat_suffix", count=entry.repeat_count) if entry.repeat_count > 1 else ""
         line = f"[{entry.ts}] [{level_label}] {stream_tag}{_escape_log_line(entry.message)}{code_tag}{repeat_tag}{hint_tag}\n"
-        self._get_daily_handle(self.biz_dir / f"{today}.log", today).write(line)
+        self._append_daily_line(self.biz_dir / f"{today}.log", today, line)
 
         # 2) 可选写入结构化 JSONL 与双写 SQLite 索引表
         if self.config.biz.write_jsonl:
-            self._get_daily_handle(self.biz_dir / f"{today}.jsonl", today).write(entry.model_dump_json() + "\n")
+            self._append_daily_line(self.biz_dir / f"{today}.jsonl", today, entry.model_dump_json() + "\n")
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.insert_biz_log(entry, today)
 
+    def _prune_incident_files(self) -> None:
+        if self._max_incident_files <= 0 or not self.ai_incidents_dir.exists():
+            return
+        files = sorted(self.ai_incidents_dir.glob("*.json"), key=lambda p: p.name)
+        excess = len(files) - (self._max_incident_files - 1)
+        if excess > 0:
+            for stale in files[:excess]:
+                with contextlib.suppress(OSError):
+                    stale.unlink()
+
     def _write_ai_event(self, event: AiLogEvent, today: str) -> None:
         # 1) 始终追加到当日 AI 诊断 NDJSON 流水
-        self._get_daily_handle(self.ai_dir / f"{today}.jsonl", today).write(event.model_dump_json() + "\n")
+        self._append_daily_line(self.ai_dir / f"{today}.jsonl", today, event.model_dump_json() + "\n")
 
         # 2) 仅在系统级故障（携带 error_code、exception 或显式标记 is_system_fault）且达到严重级别时生成 Incident 快照包
         has_fault = event.error_code is not None or event.exception is not None or event.is_system_fault
@@ -740,6 +766,7 @@ class LogHub:
                 self._incident_last_written[key] = now_mono
 
         self.ai_incidents_dir.mkdir(parents=True, exist_ok=True)
+        self._prune_incident_files()
         ts_compact = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:18]
         code_part = _safe_filename_part(event.error_code or "ERR")
         stream_part = _safe_filename_part(event.stream_id)
@@ -941,7 +968,8 @@ class LogHub:
         self._writer_thread.join(timeout=5.0)
         with self._lock:
             self._closed = True
-            self._close_daily_handles()
+        with self._io_lock:
+            self._close_daily_handles_locked()
             self._close_logger_handlers(self._dev_root_logger, self._dev_root_logger.handlers)
             for mod_key, handler in list(self._module_handlers.items()):
                 child = self._module_loggers.get(mod_key)

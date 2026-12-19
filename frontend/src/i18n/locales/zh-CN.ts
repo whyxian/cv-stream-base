@@ -128,6 +128,7 @@ export const zhCN = {
   "ui.logs.pause_scroll": "暂停自动滚屏",
   "ui.logs.open_history": "近15天历史复盘与导出",
   "ui.logs.clear_display": "清空当前显示",
+  "ui.logs.reconnect": "重新连接日志流",
   "ui.logs.search_placeholder": "搜关键词 / 错误码...",
   "ui.logs.empty": "暂无运行日志，等待系统推送...",
   "ui.logs.copy_error": "复制错误码发给 IT",

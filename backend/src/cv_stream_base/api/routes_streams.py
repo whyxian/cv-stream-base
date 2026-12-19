@@ -80,22 +80,9 @@ def update_inference_services(
     log_hub = request.app.state.log_hub
     with _services_update_lock:
         try:
-            validated = manager.validate_services_update(payload.items, locale=locale)
+            configured = manager.apply_services_update(payload.items, db=db, locale=locale)
         except (ValueError, KeyError) as exc:
             raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
-
-        previous_services = db.list_inference_services()
-        try:
-            configured = registry.configure(validated, locale=locale)
-        except (ValueError, KeyError) as exc:
-            raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
-
-        try:
-            db.replace_inference_services(configured)
-        except Exception:
-            with contextlib.suppress(Exception):
-                registry.configure(previous_services, locale=locale)
-            raise
 
     log_hub.get_logger("inference_registry").biz_info(
         message_key="log.biz.services_updated",
@@ -324,7 +311,11 @@ def restart_stream(
     locale: str = Depends(get_locale),
 ) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
-    if not manager.restart_stream(stream_id):
+    try:
+        restarted = manager.restart_stream(stream_id)
+    except ValueError as exc:
+        raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
+    if not restarted:
         raise ApiError(
             404,
             ApiCode.STREAM_NOT_FOUND,

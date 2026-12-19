@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import av
 
-from cv_stream_base.config import AppSettings, InferenceServiceConfig, StreamItemConfig
+from cv_stream_base.config import AppSettings, InferenceServiceConfig, StreamItemConfig, validate_rtsp_url
 from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import AspectMode, StreamState
 from cv_stream_base.core.logging import ErrorCode, LogHub, sanitize_url
@@ -139,47 +139,73 @@ class PipelineManager:
                         exc=exc,
                     )
 
+    def _validate_services_update_unlocked(
+        self, new_services: list[InferenceServiceConfig], *, locale: str | None = None
+    ) -> list[InferenceServiceConfig]:
+        """更新推理服务列表前的引用完整性与模式兼容性保护（调用方需已持有 self._op_lock）。"""
+        normalized = self._service_registry.validate_configs(new_services, locale=locale)
+        next_by_id = {s.service_id: s for s in normalized}
+        with self._lock:
+            all_streams = list(self._configs.values())
+        for sid_key in {s.inference_service_id for s in all_streams}:
+            referencing = [s for s in all_streams if s.inference_service_id == sid_key]
+            target = next_by_id.get(sid_key)
+            if target is None or (not target.enabled and any(s.enabled for s in referencing)):
+                streams_str = ", ".join(s.stream_id for s in referencing)
+                raise ValueError(t("api.service.in_use_delete", locale=locale, service_id=sid_key, streams=streams_str))
+            spec = self._inference_specs.get(target.driver)
+            new_mode = spec.output_mode if spec else "json"
+            conflicts = [
+                st.stream_id
+                for st in referencing
+                if any(
+                    b.enabled
+                    and (rs := self._single_rule_specs.get(b.rule)) is not None
+                    and new_mode not in rs.supported_modes
+                    for b in st.rules
+                )
+                or self._find_incompatible_multi_rule(st.stream_id, new_mode) is not None
+            ]
+            if conflicts:
+                raise ValueError(
+                    t(
+                        "api.service.mode_conflict",
+                        locale=locale,
+                        service_id=sid_key,
+                        mode=new_mode,
+                        streams=", ".join(conflicts),
+                    )
+                )
+        return normalized
+
     def validate_services_update(
         self, new_services: list[InferenceServiceConfig], *, locale: str | None = None
     ) -> list[InferenceServiceConfig]:
         """更新推理服务列表前的引用完整性与模式兼容性保护。"""
         with self._op_lock:
-            normalized = self._service_registry.validate_configs(new_services, locale=locale)
-            next_by_id = {s.service_id: s for s in normalized}
-            with self._lock:
-                all_streams = list(self._configs.values())
-            for sid_key in {s.inference_service_id for s in all_streams}:
-                referencing = [s for s in all_streams if s.inference_service_id == sid_key]
-                target = next_by_id.get(sid_key)
-                if target is None or (not target.enabled and any(s.enabled for s in referencing)):
-                    streams_str = ", ".join(s.stream_id for s in referencing)
-                    raise ValueError(
-                        t("api.service.in_use_delete", locale=locale, service_id=sid_key, streams=streams_str)
-                    )
-                spec = self._inference_specs.get(target.driver)
-                new_mode = spec.output_mode if spec else "json"
-                conflicts = [
-                    st.stream_id
-                    for st in referencing
-                    if any(
-                        b.enabled
-                        and (rs := self._single_rule_specs.get(b.rule)) is not None
-                        and new_mode not in rs.supported_modes
-                        for b in st.rules
-                    )
-                    or self._find_incompatible_multi_rule(st.stream_id, new_mode) is not None
-                ]
-                if conflicts:
-                    raise ValueError(
-                        t(
-                            "api.service.mode_conflict",
-                            locale=locale,
-                            service_id=sid_key,
-                            mode=new_mode,
-                            streams=", ".join(conflicts),
-                        )
-                    )
-            return normalized
+            return self._validate_services_update_unlocked(new_services, locale=locale)
+
+    def apply_services_update(
+        self,
+        new_services: list[InferenceServiceConfig],
+        *,
+        db: AppDatabase | None = None,
+        locale: str | None = None,
+    ) -> list[InferenceServiceConfig]:
+        """在同一 _op_lock 原子临界区内完成服务校验、热重载与持久化，消除与新建流的 TOCTOU 竞态。"""
+        with self._op_lock:
+            validated = self._validate_services_update_unlocked(new_services, locale=locale)
+            target_db = db if db is not None else self._db
+            previous_services = target_db.list_inference_services() if target_db is not None else []
+            configured = self._service_registry.configure(validated, locale=locale)
+            if target_db is not None:
+                try:
+                    target_db.replace_inference_services(configured)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        self._service_registry.configure(previous_services, locale=locale)
+                    raise
+            return configured
 
     @staticmethod
     def _mode_error(spec: RuleSpec, mode: str, locale: str | None) -> ValueError:
@@ -332,6 +358,10 @@ class PipelineManager:
                 cfg, pipeline = self._configs.pop(stream_id, None), self._pipelines.pop(stream_id, None)
             if pipeline is not None:
                 pipeline.stop()
+            if self._rule_coordinator is not None:
+                self._rule_coordinator.remove_stream(stream_id)
+            if self._rule_state_hub is not None:
+                self._rule_state_hub.clear_owner("single", stream_id)
             if cfg is not None or pipeline is not None or deleted_db:
                 self._log.biz_info(
                     message_key="log.biz.stream_deleted",
@@ -418,6 +448,10 @@ class PipelineManager:
                 existing_cfg = self._configs.get(stream_id)
             if existing_cfg is not None:
                 resolved_url = _preserve_masked_password(rtsp_url, existing_cfg.rtsp_url)
+        try:
+            resolved_url = validate_rtsp_url(resolved_url)
+        except ValueError as exc:
+            return {"ok": False, "error": sanitize_url(str(exc))}
 
         clamped_timeout = max(0.5, min(float(timeout_sec), 30.0)) if math.isfinite(timeout_sec) else 3.0
         timeout_us = str(int(clamped_timeout * 1_000_000))

@@ -1,9 +1,16 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   # 1. MediaMTX 流媒体网关（负责 RTSP 接收与 WebRTC/HLS 多终端分发）
   mediamtx:
     image: bluenviron/mediamtx:1.21.4-ffmpeg
     container_name: cv-mediamtx
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 512m
     environment:
       # Docker 桥接模式下注入宿主机可访问 IP，确保局域网客户端收到有效 WebRTC ICE 候选地址
@@ -33,6 +40,7 @@ services:
         APP_GID: ${APP_GID:-1000}
     container_name: cv-backend
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 2g
     depends_on:
       mediamtx:
@@ -65,6 +73,7 @@ services:
       dockerfile: infra/frontend/Dockerfile
     container_name: cv-frontend
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 256m
     depends_on:
       backend:
@@ -88,6 +97,7 @@ services:
         APP_GID: ${APP_GID:-1000}
     container_name: cv-mock-rtsp
     profiles: ["mock"]
+    logging: *default-logging
     mem_limit: 512m
     depends_on:
       mediamtx:

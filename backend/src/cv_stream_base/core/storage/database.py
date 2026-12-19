@@ -138,6 +138,7 @@ class AppDatabase:
                 """
             )
             for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS idx_biz_logs_ts ON biz_logs (ts DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)",
                 "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream_ts ON biz_logs (date_str, stream_id, ts DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_biz_logs_error_code ON biz_logs (error_code)",

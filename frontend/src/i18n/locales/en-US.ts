@@ -133,6 +133,7 @@ export const enUS = {
   "ui.logs.pause_scroll": "Pause auto-scroll",
   "ui.logs.open_history": "15-day history & export",
   "ui.logs.clear_display": "Clear current view",
+  "ui.logs.reconnect": "Reconnect Log Stream",
   "ui.logs.search_placeholder": "Filter keyword / code...",
   "ui.logs.empty": "No logs yet, waiting for events...",
   "ui.logs.copy_error": "Copy error summary for IT",

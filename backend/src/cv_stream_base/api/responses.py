@@ -32,6 +32,7 @@ class ApiCode(StrEnum):
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
     CONFLICT = "CONFLICT"
     RATE_LIMITED = "RATE_LIMITED"
+    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     SSE_SUBSCRIBER_LIMIT = "SSE_SUBSCRIBER_LIMIT"
     INTERNAL_ERROR = ErrorCode.SYS_UNEXPECTED.value
 
@@ -98,7 +99,7 @@ def _status_to_api_code(status_code: int) -> ApiCode:
         409: ApiCode.CONFLICT,
         422: ApiCode.VALIDATION_ERROR,
         429: ApiCode.RATE_LIMITED,
-        503: ApiCode.SSE_SUBSCRIBER_LIMIT,
+        503: ApiCode.SERVICE_UNAVAILABLE,
     }
     if status_code in mapping:
         return mapping[status_code]

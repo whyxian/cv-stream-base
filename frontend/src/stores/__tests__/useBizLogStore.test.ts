@@ -173,7 +173,7 @@ describe("useBizLogStore", () => {
     setApiClientToken("");
   });
 
-  it("stops reconnecting after consecutive fast SSE failures", () => {
+  it("falls back to 30s slow keepalive after consecutive fast failures and supports manual reconnect", () => {
     useBizLogStore.getState().connect("http://127.0.0.1:8000");
     for (let i = 0; i < 4; i++) {
       const es = MockEventSource.instances[i];
@@ -186,9 +186,15 @@ describe("useBizLogStore", () => {
     const es5 = MockEventSource.instances[4];
     es5.readyState = MockEventSource.CLOSED;
     es5.onerror?.(new Event("error"));
-    vi.advanceTimersByTime(60_000);
-    expect(MockEventSource.instances).toHaveLength(5);
     expect(useBizLogStore.getState().sseStatus).toBe("disconnected");
-    expect(useBizLogStore.getState().connectedUrl).toBeNull();
+    expect(useBizLogStore.getState().connectedUrl).not.toBeNull();
+
+    vi.advanceTimersByTime(29_999);
+    expect(MockEventSource.instances).toHaveLength(5);
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(6);
+
+    useBizLogStore.getState().reconnect();
+    expect(MockEventSource.instances).toHaveLength(7);
   });
 });

@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import cv2
+import httpx
+import numpy as np
+import pytest
+from conftest import make_frame_packet, make_logging_config, make_stream_cfg
+from fastapi.testclient import TestClient
+
+from cv_stream_base.api import ApiCode
+from cv_stream_base.api.responses import _status_to_api_code
+from cv_stream_base.config import AppSettings, InferenceServiceConfig
+from cv_stream_base.core.logging import ErrorCode, LogHub
+from cv_stream_base.core.pipeline.manager import PipelineManager
+from cv_stream_base.core.pipeline.models import AlgoResult
+from cv_stream_base.core.publish.video_publisher import VideoPublisher
+from cv_stream_base.core.storage import AppDatabase
+from cv_stream_base.inference import InferenceServiceRegistry
+from cv_stream_base.inference.http_client import HttpInferenceClient
+from cv_stream_base.inference.registry import _mask_service_dump, _restore_masked_headers
+from cv_stream_base.rules import BUILTIN_MULTI_RULE_SPECS, RuleCoordinator, RuleStateHub
+from cv_stream_base.rules.builtin_single import ActionSequenceParams, DefectFlagRule
+from cv_stream_base.rules.models import FrameInferenceSnapshot
+from cv_stream_base.rules.state_machine import RuleStateSnapshot
+
+
+def test_http_client_half_open_recovers_on_imencode_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bug 1.3: 半开探测期间 cv2.imencode 异常必须释放 _cb_half_open_probing 避免永久死锁。"""
+    client = HttpInferenceClient(
+        {
+            "endpoint": "http://127.0.0.1:9000/infer",
+            "circuit_breaker_threshold": 1,
+            "circuit_breaker_cooldown_sec": 0.5,
+        }
+    )
+    try:
+        client._record_failure()
+        client._cb_open_until = time.monotonic() - 0.1
+        pkt = make_frame_packet("cam_01", width=16, height=16)
+
+        monkeypatch.setattr(cv2, "imencode", lambda *_a, **_kw: (False, np.array([])))
+        with pytest.raises(RuntimeError, match="Failed to encode"):
+            client.process(pkt)
+        assert client._cb_half_open_probing is False
+        assert client._cb_open_until > time.monotonic()
+    finally:
+        client.close()
+
+
+def test_http_image_parses_metadata_headers_for_defect_rule() -> None:
+    """Bug 1.2: http_image 模式解析 X-CV-Has-Defect / X-CV-Extra / X-CV-Alerts 触发规则告警。"""
+    ok, encoded = cv2.imencode(".png", np.zeros((16, 16, 3), dtype=np.uint8))
+    assert ok
+    img_bytes = encoded.tobytes()
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=img_bytes,
+            headers={
+                "Content-Type": "image/png",
+                "X-CV-Has-Defect": "true",
+                "X-CV-Has-Alert": "1",
+                "X-CV-Extra": json.dumps({"defect_box": [1, 2, 10, 12]}),
+                "X-CV-Alerts": json.dumps([{"level": "WARNING", "message": "crack detected"}]),
+            },
+        )
+
+    client = HttpInferenceClient({"endpoint": "http://127.0.0.1:9000/render"}, response_mode="image")
+    client._client.close()
+    client._client = httpx.Client(transport=httpx.MockTransport(_handler), trust_env=False)
+    try:
+        pkt = make_frame_packet("cam_img", width=16, height=16)
+        res = client.process(pkt)
+        assert res.rendered_image is not None
+        assert res.extra["has_defect"] is True
+        assert res.extra["has_alert"] is True
+        assert res.extra["defect_box"] == [1, 2, 10, 12]
+        assert len(res.alerts) == 1 and res.alerts[0].message == "crack detected"
+
+        rule = DefectFlagRule({"cooldown_sec": 0.0})
+        alerts = rule.evaluate(
+            FrameInferenceSnapshot(
+                stream_id="cam_img", stream_name="ImgCam", frame_id=1, mono_ts=1.0, wall_ts=1.0, result=res
+            )
+        )
+        assert len(alerts) == 1
+    finally:
+        client.close()
+
+
+def test_action_sequence_default_demo_interval_is_disabled() -> None:
+    """Bug 1.4: ActionSequenceParams 默认关闭自动演示步进定时器（0.0）。"""
+    assert ActionSequenceParams().demo_step_interval_sec == 0.0
+
+
+def test_probe_rtsp_rejects_non_rtsp_and_link_local() -> None:
+    """Bug 1.7: PipelineManager.probe_rtsp 强制前置 validate_rtsp_url 拦截非 RTSP 协议与元数据地址。"""
+    mgr = PipelineManager(AppSettings(), LogHub(), InferenceServiceRegistry(driver_factories={}))
+    with patch("cv_stream_base.core.pipeline.manager.av.open") as mock_open:
+        for bad_url in ("file:///etc/passwd", "http://169.254.169.254/latest/meta-data/", "concat:a|b"):
+            res = mgr.probe_rtsp(bad_url)
+            assert res["ok"] is False
+        mock_open.assert_not_called()
+
+
+def test_loghub_lock_free_dispatch_and_incident_cap(make_hub: Callable[..., LogHub]) -> None:
+    """Bug 1.1 & 3.1: 后台写盘/入库不持有 _lock，且 incident 文件数受配额上限约束。"""
+    hub = make_hub(enable_incidents=True, incident_cooldown_sec=0.0)
+    hub._max_incident_files = 3
+    for idx in range(5):
+        hub.emit_biz("ERROR", "algo", f"fault {idx}", code=ErrorCode.ALGO_RUNTIME_ERROR, deduplicate=False)
+    assert hub.flush(timeout=5.0)
+    incidents = list(hub.ai_incidents_dir.glob("*.json"))
+    assert len(incidents) <= 3
+
+    entered, release = threading.Event(), threading.Event()
+    orig_write = hub._write_biz_entry
+
+    def _slow_write(entry: Any, today: str) -> None:
+        entered.set()
+        release.wait(timeout=2.0)
+        orig_write(entry, today)
+
+    hub._write_biz_entry = _slow_write  # type: ignore[method-assign]
+    hub.emit_biz("INFO", "test", "slow write", deduplicate=False)
+    assert entered.wait(timeout=2.0)
+    try:
+        # 后台写盘阻塞期间，读取缓冲不应被 _lock 阻塞
+        t0 = time.monotonic()
+        _ = hub.get_recent_biz_logs(limit=5)
+        assert (time.monotonic() - t0) < 0.5
+    finally:
+        release.set()
+        hub._write_biz_entry = orig_write  # type: ignore[method-assign]
+
+
+def test_health_503_restart_disabled_400_and_delete_cleanup(
+    make_client: Callable[..., TestClient], make_hub: Callable[..., LogHub]
+) -> None:
+    """Bug 4.1 & 4.6: health 异常返回 503，重启禁用流返回 400，删停用流清理规则状态。"""
+    client = make_client()
+    app: Any = client.app
+
+    # 1) 4.1: db_ok=False 时 /api/health 返回 503
+    orig_health_check = app.state.db.health_check
+    app.state.db.health_check = lambda: False
+    try:
+        degraded = client.get("/api/health")
+        assert degraded.status_code == 503
+        assert degraded.json()["data"]["status"] == "degraded"
+    finally:
+        app.state.db.health_check = orig_health_check
+
+    # 2) 4.6: 重启禁用流返回 400 BAD_REQUEST，而非 500
+    payload = make_stream_cfg("cam_dis", enabled=False).model_dump()
+    assert client.post("/api/streams", json=payload).status_code == 200
+    restart_res = client.post("/api/streams/cam_dis/restart")
+    assert restart_res.status_code == 400
+    assert restart_res.json()["code"] == ApiCode.BAD_REQUEST
+
+    # 3) 4.6: 删除未运行流时同步清理 RuleStateHub 与 RuleCoordinator
+    hub = make_hub()
+    state_hub = RuleStateHub()
+    coord = RuleCoordinator(multi_rule_specs=BUILTIN_MULTI_RULE_SPECS, log_hub=hub, rule_state_hub=state_hub)
+    mgr = PipelineManager(
+        AppSettings(logging=make_logging_config(hub.root_dir.parent)),
+        hub,
+        InferenceServiceRegistry(driver_factories={}),
+        rule_coordinator=coord,
+        rule_state_hub=state_hub,
+    )
+    mgr._configs["cam_stopped"] = make_stream_cfg("cam_stopped", enabled=False)
+    state_hub.publish(
+        RuleStateSnapshot(
+            scope="single",
+            owner_id="cam_stopped",
+            rule_name="action_sequence",
+            rule_label_key="api.rule.action_sequence_label",
+            stream_ids=["cam_stopped"],
+            current_state="A",
+            visited_states=["A"],
+            status="active",
+            entered_at=1.0,
+            updated_at=1.0,
+        )
+    )
+    coord._latest["cam_stopped"] = FrameInferenceSnapshot(
+        stream_id="cam_stopped",
+        stream_name="Stopped",
+        frame_id=1,
+        mono_ts=1.0,
+        wall_ts=1.0,
+        result=AlgoResult(),
+    )
+    assert mgr.delete_stream("cam_stopped") is True
+    assert state_hub.list_snapshots(stream_id="cam_stopped") == []
+    assert "cam_stopped" not in coord._latest
+
+
+def test_tier1_atomic_services_update_and_rollback(tmp_path: Path, make_hub: Callable[..., LogHub]) -> None:
+    """Fix 4.4: apply_services_update 在 _op_lock 内原子执行校验/重载/落盘并在 DB 异常时回滚。"""
+    db = AppDatabase(tmp_path / "app.db")
+    try:
+        hub = make_hub()
+        old_cfg = InferenceServiceConfig(service_id="svc_a", name="A", driver="mock_json", enabled=True, params={})
+        new_cfg = InferenceServiceConfig(service_id="svc_b", name="B", driver="mock_json", enabled=True, params={})
+        reg = InferenceServiceRegistry(driver_factories={"mock_json": lambda _p: None})  # type: ignore[arg-type, return-value]
+        reg.configure([old_cfg])
+        db.replace_inference_services([old_cfg])
+        mgr = PipelineManager(AppSettings(), hub, reg, db=db)
+
+        orig_replace = db.replace_inference_services
+        lock_states: list[bool] = []
+
+        def _failing_replace(_items: list[InferenceServiceConfig]) -> None:
+            # _op_lock 为 RLock，需在另一线程检测是否已被当前调用线程独占持有
+            def _probe() -> None:
+                acquired = mgr._op_lock.acquire(blocking=False)
+                if acquired:
+                    mgr._op_lock.release()
+                lock_states.append(not acquired)
+
+            t = threading.Thread(target=_probe)
+            t.start()
+            t.join(timeout=2.0)
+            raise RuntimeError("disk full")
+
+        db.replace_inference_services = _failing_replace  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="disk full"):
+            mgr.apply_services_update([new_cfg], db=db)
+        assert lock_states == [True]
+        # 注册表已回滚到旧服务配置
+        assert reg.get_service("svc_a") is not None
+        assert reg.get_service("svc_b") is None
+
+        db.replace_inference_services = orig_replace  # type: ignore[method-assign]
+        applied = mgr.apply_services_update([new_cfg], db=db)
+        assert [s.service_id for s in applied] == ["svc_b"]
+        assert [s.service_id for s in db.list_inference_services()] == ["svc_b"]
+    finally:
+        db.close()
+
+
+def test_tier1_biz_logs_ts_index_exists(tmp_path: Path) -> None:
+    """Fix 3.4: SQLite 初始化应创建 idx_biz_logs_ts 独立时间倒序索引。"""
+    db = AppDatabase(tmp_path / "idx.db")
+    try:
+        rows = db._conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='biz_logs'").fetchall()
+        names = {row["name"] for row in rows}
+        assert "idx_biz_logs_ts" in names
+    finally:
+        db.close()
+
+
+def test_tier1_video_publisher_missing_ffmpeg_and_config_version() -> None:
+    """Fix 2.3: 缺失 ffmpeg 时显式置 running=False 且拒绝 push，参数 setter 递增 _config_version。"""
+    pub = VideoPublisher("cam_missing", ffmpeg_bin="/nonexistent/ffmpeg-binary-xyz")
+    pub.start()
+    metrics = pub.get_metrics()
+    assert metrics["running"] is False
+    assert pub.is_running() is False
+    assert metrics["last_error"]
+    assert pub.push(np.zeros((16, 16, 3), dtype=np.uint8)) is False
+
+    v0 = pub._config_version
+    pub.set_fps(15.0).set_bitrate("4M").set_encoder("libx264")
+    assert pub._config_version == v0 + 3
+
+
+def test_tier1_service_endpoint_mask_and_restore() -> None:
+    """Fix 1.8: _mask_service_dump 脱敏 endpoint 凭据，未修改脱敏 URL 时回填原凭据。"""
+    raw_ep = "http://admin:secret123@10.0.0.8:9000/infer?api_key=abc999"
+    cfg = InferenceServiceConfig(
+        service_id="http_1",
+        name="HTTP",
+        driver="http_json",
+        enabled=True,
+        params={"endpoint": raw_ep, "headers": {"Authorization": "Bearer topsecret"}},
+    )
+    dumped = _mask_service_dump(cfg.model_dump())
+    assert dumped["params"]["endpoint"] == "http://admin:***@10.0.0.8:9000/infer?api_key=***"
+    assert dumped["params"]["headers"]["Authorization"] == "***"
+
+    from cv_stream_base.inference.registry import _ManagedService
+
+    old_entry = _ManagedService(config=cfg, output_mode="json", client=None, display_map={})
+    submitted = InferenceServiceConfig.model_validate(dumped)
+    restored = _restore_masked_headers(submitted, old_entry)
+    assert restored.params["endpoint"] == raw_ep
+    assert restored.params["headers"]["Authorization"] == "Bearer topsecret"
+
+
+def test_tier1_503_code_and_fingerprint_nested_params() -> None:
+    """Fix 4.7: 通用 503 映射 SERVICE_UNAVAILABLE，fingerprint 支持嵌套 dict/list。"""
+    assert _status_to_api_code(503) == ApiCode.SERVICE_UNAVAILABLE
+
+    snap = RuleStateSnapshot(
+        scope="single",
+        owner_id="cam_1",
+        rule_name="demo",
+        rule_label_key="api.rule.demo",
+        stream_ids=["cam_1"],
+        current_state="S1",
+        visited_states=["S1"],
+        detail_params={"nested": {"a": [1, 2, {"b": "c"}]}, "tags": ["x", "y"]},
+    )
+    fp = snap.fingerprint()
+    assert isinstance(hash(fp), int)

@@ -7,6 +7,7 @@ import {
   Link2,
   Pause,
   Play,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -312,6 +313,7 @@ export function BizLogPanel({
   const streams = useStreamStore((s) => s.streams);
   const entries = useBizLogStore((s) => s.entries);
   const sseStatus = useBizLogStore((s) => s.sseStatus);
+  const reconnectSse = useBizLogStore((s) => s.reconnect);
   const clearLogs = useBizLogStore((s) => s.clear);
 
   const [selectedStream, setSelectedStream] = useState("all");
@@ -382,6 +384,17 @@ export function BizLogPanel({
   };
 
   const actions = [
+    ...(sseStatus !== "connected"
+      ? [
+          {
+            k: "reconnect",
+            l: t("ui.logs.reconnect"),
+            fn: () => reconnectSse(),
+            cls: "text-(--plt-warning) hover:bg-(--plt-warning)/20 hover:text-white",
+            icon: <RefreshCw className="h-3.5 w-3.5" />,
+          },
+        ]
+      : []),
     ...(mode === "switchable"
       ? [
           {

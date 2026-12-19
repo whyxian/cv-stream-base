@@ -14,6 +14,57 @@ from cv_stream_base.core.pipeline.models import AlgoAlert, AlgoResult, Detection
 
 _MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MB
 _VALID_ALERT_LEVELS = ("INFO", "WARNING", "ERROR")
+_TRUTHY_HEADER_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def _parse_alerts(raw_alerts: Any) -> list[AlgoAlert]:
+    if not isinstance(raw_alerts, list):
+        raise ValueError("Inference payload 'alerts' must be a list")
+    alerts: list[AlgoAlert] = []
+    for item in raw_alerts:
+        if not isinstance(item, dict):
+            raise ValueError("Each alert item must be an object")
+        raw_level = str(item.get("level", "WARNING")).upper()
+        if raw_level not in _VALID_ALERT_LEVELS:
+            raise ValueError(f"Invalid alert level: {raw_level}")
+        level: Literal["INFO", "WARNING", "ERROR"] = raw_level  # type: ignore[assignment]
+        detail = item.get("detail")
+        message_params = item.get("message_params")
+        alerts.append(
+            AlgoAlert(
+                message=str(item.get("message", "")),
+                level=level,
+                detail=detail if isinstance(detail, dict) else {},
+                message_key=str(item["message_key"]) if item.get("message_key") is not None else None,
+                message_params=message_params if isinstance(message_params, dict) else {},
+            )
+        )
+    return alerts
+
+
+def _parse_image_headers(headers: httpx.Headers) -> tuple[dict[str, Any], list[AlgoAlert]]:
+    """从 image 模式 HTTP 响应头提取结构化元数据与告警，供 DefectFlagRule / 跨流规则判定。"""
+    extra: dict[str, Any] = {}
+    if raw_extra := headers.get("x-cv-extra"):
+        try:
+            parsed_extra = json.loads(raw_extra)
+            if isinstance(parsed_extra, dict):
+                extra.update(parsed_extra)
+        except (ValueError, TypeError):
+            pass
+
+    if (raw_defect := headers.get("x-cv-has-defect")) is not None:
+        extra["has_defect"] = raw_defect.strip().lower() in _TRUTHY_HEADER_VALUES
+    if (raw_alert := headers.get("x-cv-has-alert")) is not None:
+        extra["has_alert"] = raw_alert.strip().lower() in _TRUTHY_HEADER_VALUES
+
+    alerts: list[AlgoAlert] = []
+    if raw_alerts := headers.get("x-cv-alerts"):
+        try:
+            alerts = _parse_alerts(json.loads(raw_alerts))
+        except (ValueError, TypeError):
+            alerts = []
+    return extra, alerts
 
 
 class HttpInferenceClient:
@@ -83,16 +134,16 @@ class HttpInferenceClient:
         # 0) 熔断开启时直接快速失败，避免无意义的 JPEG 编码 CPU 开销
         self._check_circuit_breaker()
 
-        # 1) 将 BGR 帧在内存中编码为 JPEG，平衡内网带宽占用与编解码 CPU 开销
-        ok, encoded = cv2.imencode(
-            ".jpg",
-            packet.image,
-            [int(cv2.IMWRITE_JPEG_QUALITY), self._jpeg_quality],
-        )
-        if not ok:
-            raise RuntimeError("Failed to encode frame to JPEG")
-
         try:
+            # 1) 将 BGR 帧在内存中编码为 JPEG（置于 try 内确保半开探测异常也能释放探测锁）
+            ok, encoded = cv2.imencode(
+                ".jpg",
+                packet.image,
+                [int(cv2.IMWRITE_JPEG_QUALITY), self._jpeg_quality],
+            )
+            if not ok:
+                raise RuntimeError("Failed to encode frame to JPEG")
+
             # 2) 以流式 multipart/form-data 请求推理服务，边读边校验上限以防止大响应体 OOM
             with self._client.stream(
                 "POST",
@@ -122,14 +173,16 @@ class HttpInferenceClient:
                         raise ValueError("Inference response exceeds 10MB limit")
                     chunks.append(chunk)
                 raw_body = b"".join(chunks)
+                resp_headers = resp.headers
 
-            # 3) 按返回模式解析结果：image 模式直接解码标注图；json 模式提取原始检测框与透传字段交由规则层判定
+            # 3) 按返回模式解析结果：image 模式解码标注图并提取元数据头；json 模式解析检测框与透传字段
             if self._response_mode == "image":
                 arr = np.frombuffer(raw_body, dtype=np.uint8)
                 decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if decoded is None:
                     raise ValueError("Inference service returned invalid image bytes")
-                result = AlgoResult(rendered_image=decoded)
+                extra, alerts = _parse_image_headers(resp_headers)
+                result = AlgoResult(rendered_image=decoded, alerts=alerts, extra=extra)
             else:
                 payload = json.loads(raw_body)
                 if not isinstance(payload, dict):
@@ -163,30 +216,7 @@ class HttpInferenceClient:
                         )
                     )
 
-                raw_alerts = payload.get("alerts", [])
-                if not isinstance(raw_alerts, list):
-                    raise ValueError("Inference payload 'alerts' must be a list")
-
-                alerts: list[AlgoAlert] = []
-                for item in raw_alerts:
-                    if not isinstance(item, dict):
-                        raise ValueError("Each alert item must be an object")
-                    raw_level = str(item.get("level", "WARNING")).upper()
-                    if raw_level not in _VALID_ALERT_LEVELS:
-                        raise ValueError(f"Invalid alert level: {raw_level}")
-                    level: Literal["INFO", "WARNING", "ERROR"] = raw_level  # type: ignore[assignment]
-                    detail = item.get("detail")
-                    message_params = item.get("message_params")
-                    alerts.append(
-                        AlgoAlert(
-                            message=str(item.get("message", "")),
-                            level=level,
-                            detail=detail if isinstance(detail, dict) else {},
-                            message_key=str(item["message_key"]) if item.get("message_key") is not None else None,
-                            message_params=message_params if isinstance(message_params, dict) else {},
-                        )
-                    )
-
+                alerts = _parse_alerts(payload.get("alerts", []))
                 raw_extra = payload.get("extra")
                 result = AlgoResult(
                     detections=detections,
