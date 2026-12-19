@@ -511,7 +511,9 @@ def test_extensibility_render_before_alert_snapshot_and_quota(tmp_path: Path, ma
         events = db.query_events(stream_id="cam_snap", limit=10)
         assert len(events) == 3
         assert all(ev["image_path"] for ev in events)
-        assert Path(events[0]["image_path"]).exists()
+        assert {Path(ev["image_path"]).name for ev in events if Path(ev["image_path"]).exists()} == {
+            p.name for p in jpgs
+        }
     finally:
         hub.close()
         db.close()
