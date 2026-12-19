@@ -5,6 +5,7 @@
 
 ## 必读规范索引
 
+- **项目定位与边界声明（Non-Goals）**：[docs/project-positioning.md](./docs/project-positioning.md)
 - **后端编码规范**：[docs/backend-coding-spec.md](./docs/backend-coding-spec.md)
 - **前端编码规范**：[docs/frontend-coding-spec.md](./docs/frontend-coding-spec.md)
 - **前端视觉设计系统（Palantir Gotham）**：[docs/FRONTEND-DESIGN.md](./docs/FRONTEND-DESIGN.md)

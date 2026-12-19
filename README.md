@@ -2,6 +2,8 @@
 
 面向工业视觉项目（YOLO 动作识别、表面缺陷检测、工序状态机等）的**可复用全栈脚手架模板**，开箱即用提供：
 
+> **项目定位**：面向工厂受控内网 / 单台边缘工控机（1~16 路）的轻量级工业视觉流**二次开发基座**（非多租户公网 SaaS，非商业 NVR 成品）。详见 **[项目定位与边界声明（Non-Goals）](docs/project-positioning.md)**。
+
 - **RTSP 稳定拉流与预处理（`RtspStream`）**：PyAV 按需降帧解码、4 种长宽比变换、单槽丢旧保新背压与指数退避重连。
 - **FFmpeg + MediaMTX 低延迟推流（`VideoPublisher`）**：硬件编码器自动探测（NVENC / QSV / VideoToolbox / libx264）、断帧保活与 WebRTC WHEP（~300ms）多终端观看。
 - **推理服务池与双模式渲染（`inference/` + `FrameRenderer`）**：物理服务一等实体热切换、`json` / `image` 双模式、`DISPLAY_MAP` 驱动级多语言翻译与无状态 `OverlayLayer` 图层组合。
@@ -26,6 +28,7 @@ PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
 
 | 文档 | 内容说明 |
 |---|---|
+| **[项目定位与边界](docs/project-positioning.md)** | 目标运行画像（1~16 路单机内网）、In-Scope 能力边界与 Non-Goals 评审准则 |
 | **[使用指南](docs/usage-guide.md)** | 本地热重载启动、Electron 打包、Mock 演练、控制台操作、算法接入、环境变量与 FAQ |
 | **[视频流管线架构](docs/video-pipeline-spec.md)** | 全链路并发模型、PyAV/FFmpeg 调优、ROI 中文渲染、WHEP 零重连与短视频扩展蓝图 |
 | **[API 与状态机规范](docs/api-and-fsm-spec.md)** | REST 权限矩阵、SSE 三类事件协议与工作流状态机（FSM）前后端扩展契约 |
