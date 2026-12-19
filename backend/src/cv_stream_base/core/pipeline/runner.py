@@ -5,8 +5,11 @@ import json
 import threading
 import time
 import uuid
+from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import httpx
 
 from cv_stream_base.config import MediaMtxConfig, StreamItemConfig
@@ -14,7 +17,7 @@ from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import RtspStream
 from cv_stream_base.core.logging import ErrorCode, LogHub
 from cv_stream_base.core.pipeline.models import AlgoAlert, AlgorithmAdapter
-from cv_stream_base.core.pipeline.renderer import FrameRenderer
+from cv_stream_base.core.pipeline.renderer import FrameRenderer, OverlayLayer
 from cv_stream_base.core.publish import VideoPublisher
 from cv_stream_base.rules.models import FrameInferenceSnapshot
 from cv_stream_base.rules.state_machine import RuleStateSnapshot
@@ -45,6 +48,9 @@ class StreamPipeline:
         rule_state_hub: RuleStateHub | None = None,
         db: AppDatabase | None = None,
         heartbeat_interval_sec: float = 30.0,
+        extra_overlay_layers: Sequence[OverlayLayer] | None = None,
+        alert_snapshot_dir: str | Path | None = None,
+        alert_snapshot_max_files: int = 500,
     ) -> None:
         self.config, self.stream_id, self.name = config, config.stream_id, config.name
         self._inference_client = inference_client
@@ -52,8 +58,10 @@ class StreamPipeline:
         self._rule_coordinator, self._rule_state_hub, self._db = rule_coordinator, rule_state_hub, db
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
-        self._renderer = FrameRenderer(show_hud=True)
+        self._renderer = FrameRenderer(show_hud=True, extra_layers=extra_overlay_layers)
         self._heartbeat_interval = heartbeat_interval_sec
+        self._alert_snapshot_dir = Path(alert_snapshot_dir) if alert_snapshot_dir else None
+        self._alert_snapshot_max_files = max(1, int(alert_snapshot_max_files))
 
         self.ingest = RtspStream(config.rtsp_url, stream_id=config.stream_id, name=config.name, log_hub=log_hub)
         ing = self.ingest
@@ -204,7 +212,36 @@ class StreamPipeline:
             trace_id=trace_id,
         )
 
-    def _dispatch_alert(self, alert: AlgoAlert, frame_id: int, trace_id: str) -> None:
+    def _save_alert_snapshot(self, image: Any, frame_id: int, trace_id: str) -> str | None:
+        """在告警瞬间保存带叠加图层的抓拍 JPEG（受目录配额上限保护），用于 events.image_path 取证。"""
+        if self._alert_snapshot_dir is None or image is None:
+            return None
+        try:
+            ok, encoded = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if not ok:
+                return None
+            self._alert_snapshot_dir.mkdir(parents=True, exist_ok=True)
+            out_path = (
+                self._alert_snapshot_dir / f"{self.stream_id}_{int(time.time() * 1000)}_{frame_id}_{trace_id[:6]}.jpg"
+            )
+            out_path.write_bytes(encoded.tobytes())
+            files = sorted(self._alert_snapshot_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
+            excess = len(files) - self._alert_snapshot_max_files
+            for stale in files[: max(0, excess)]:
+                with contextlib.suppress(OSError):
+                    stale.unlink()
+            return str(out_path)
+        except Exception:
+            return None
+
+    def _dispatch_alert(
+        self,
+        alert: AlgoAlert,
+        frame_id: int,
+        trace_id: str,
+        *,
+        image_path: str | None = None,
+    ) -> None:
         v = alert.voice
         voice = v.to_dict(fallback_text=t(v.text_key, **v.text_params) if v.text_key else "") if v else None
         log_fn = {"ERROR": self._log.biz_error, "WARNING": self._log.biz_warning}.get(alert.level, self._log.biz_info)
@@ -232,6 +269,7 @@ class StreamPipeline:
                 event_type=str(alert.detail.get("rule", "stream_alert")),
                 level=alert.level,
                 summary=summary,
+                image_path=image_path,
                 detail=alert.detail,
             )
 
@@ -308,17 +346,11 @@ class StreamPipeline:
                     except Exception as exc:
                         self._log_phase_b_error("rule_coordinator", packet.frame_id, trace_id, exc)
 
-        if self._is_active(run_gen, stop_event):
-            for idx, alert in enumerate(all_alerts):
-                if not self._is_active(run_gen, stop_event):
-                    break
-                try:
-                    self._dispatch_alert(alert, packet.frame_id, trace_id)
-                except Exception as exc:
-                    self._log_phase_b_error(f"alert[{idx}]", packet.frame_id, trace_id, exc)
-
+        # 先执行图层叠加渲染与推流（确保告警抓拍图包含检测框与电子围栏，且异常时回退原始帧）
+        rendered_frame: Any = packet.image
         try:
             rendered = self._renderer.render(packet, result, stream_name=self.name)
+            rendered_frame = rendered
             if self.publisher:
                 self.publisher.push(rendered)
         except Exception as exc:
@@ -335,6 +367,18 @@ class StreamPipeline:
             if self.publisher:
                 with contextlib.suppress(Exception):
                     self.publisher.push(packet.image)
+
+        if self._is_active(run_gen, stop_event) and all_alerts:
+            snapshot_path: str | None = None
+            if self._alert_snapshot_dir is not None and any(a.level in ("WARNING", "ERROR") for a in all_alerts):
+                snapshot_path = self._save_alert_snapshot(rendered_frame, packet.frame_id, trace_id)
+            for idx, alert in enumerate(all_alerts):
+                if not self._is_active(run_gen, stop_event):
+                    break
+                try:
+                    self._dispatch_alert(alert, packet.frame_id, trace_id, image_path=snapshot_path)
+                except Exception as exc:
+                    self._log_phase_b_error(f"alert[{idx}]", packet.frame_id, trace_id, exc)
         return True
 
     def _run_loop(self, run_gen: int | None = None, stop_event: threading.Event | None = None) -> None:

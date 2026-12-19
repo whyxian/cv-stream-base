@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -16,17 +16,19 @@ from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
 from cv_stream_base.core.logging import LogHub
-from cv_stream_base.core.pipeline import InferenceFactory, PipelineManager
+from cv_stream_base.core.pipeline import InferenceFactory, OverlayLayer, PipelineManager
 from cv_stream_base.core.storage import AppDatabase
 from cv_stream_base.inference import (
     BUILTIN_INFERENCE_CLIENTS,
     BUILTIN_INFERENCE_SPECS,
     InferenceServiceRegistry,
+    InferenceSpec,
 )
 from cv_stream_base.rules import (
     BUILTIN_MULTI_RULE_SPECS,
     BUILTIN_SINGLE_RULE_SPECS,
     RuleCoordinator,
+    RuleSpec,
     RuleStateHub,
 )
 
@@ -55,11 +57,22 @@ def create_app(
     settings: AppSettings | None = None,
     *,
     extra_inferences: dict[str, InferenceFactory] | None = None,
+    extra_inference_specs: dict[str, InferenceSpec] | None = None,
+    extra_single_rules: dict[str, RuleSpec] | None = None,
+    extra_multi_rules: dict[str, RuleSpec] | None = None,
+    extra_overlay_layers: Sequence[OverlayLayer] | None = None,
     auto_start_streams: bool = True,
 ) -> FastAPI:
     cfg = settings or load_settings()
     set_default_locale(cfg.locale)
-    inferences = {**BUILTIN_INFERENCE_CLIENTS, **(extra_inferences or {})}
+    inference_specs = {**BUILTIN_INFERENCE_SPECS, **(extra_inference_specs or {})}
+    inferences = {
+        **BUILTIN_INFERENCE_CLIENTS,
+        **{k: spec.factory for k, spec in (extra_inference_specs or {}).items()},
+        **(extra_inferences or {}),
+    }
+    single_rule_specs = {**BUILTIN_SINGLE_RULE_SPECS, **(extra_single_rules or {})}
+    multi_rule_specs = {**BUILTIN_MULTI_RULE_SPECS, **(extra_multi_rules or {})}
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
@@ -70,14 +83,14 @@ def create_app(
 
         service_registry = InferenceServiceRegistry(
             driver_factories=inferences,
-            driver_specs=BUILTIN_INFERENCE_SPECS,
+            driver_specs=inference_specs,
         )
         db.seed_inference_services_if_empty(cfg.inference_services or _builtin_default_services())
         service_registry.configure(db.list_inference_services())
 
         rule_state_hub = RuleStateHub()
         coordinator = RuleCoordinator(
-            multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
+            multi_rule_specs=multi_rule_specs,
             log_hub=log_hub,
             db=db,
             rule_state_hub=rule_state_hub,
@@ -89,11 +102,12 @@ def create_app(
             log_hub,
             service_registry,
             db=db,
-            inference_specs=BUILTIN_INFERENCE_SPECS,
-            single_rule_specs=BUILTIN_SINGLE_RULE_SPECS,
-            multi_rule_specs=BUILTIN_MULTI_RULE_SPECS,
+            inference_specs=inference_specs,
+            single_rule_specs=single_rule_specs,
+            multi_rule_specs=multi_rule_specs,
             rule_coordinator=coordinator,
             rule_state_hub=rule_state_hub,
+            extra_overlay_layers=extra_overlay_layers,
         )
 
         fastapi_app.state.settings = cfg

@@ -23,6 +23,9 @@ class BizLogConfig(BaseModel):
 
 class StorageConfig(BaseModel):
     db_path: str = "data/cv_stream.db"
+    alert_snapshots_enabled: bool = False
+    alert_snapshots_dir: str = "data/snapshots"
+    alert_snapshots_max_files: int = Field(default=500, ge=10, le=50000)
 
 
 class DevLogConfig(BaseModel):

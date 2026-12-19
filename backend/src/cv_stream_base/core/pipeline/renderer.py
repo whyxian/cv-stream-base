@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 import cv2
 import numpy as np
@@ -130,6 +131,108 @@ class OverlayLayer(Protocol):
         *,
         stream_name: str = "",
     ) -> None: ...
+
+
+def _parse_bgr_color(raw: Any, *, is_alert: bool = False) -> tuple[int, int, int]:
+    """解析 '#rrggbb' 十六进制或 (B, G, R) 序列颜色，缺省按告警状态返回红/绿。"""
+    default = (40, 50, 235) if is_alert else (45, 200, 90)
+    if isinstance(raw, str):
+        cleaned = raw.strip().lstrip("#")
+        if len(cleaned) == 6:
+            with contextlib.suppress(ValueError):
+                return int(cleaned[4:6], 16), int(cleaned[2:4], 16), int(cleaned[0:2], 16)
+    elif isinstance(raw, (list, tuple)) and len(raw) == 3:
+        with contextlib.suppress(TypeError, ValueError):
+            b, g, r = (max(0, min(255, int(cast(Any, v)))) for v in raw)
+            return b, g, r
+    return default
+
+
+def _resolve_polygon_pts(raw_points: Any, width: int, height: int) -> np.ndarray | None:
+    """将归一化 [0..1] 或像素坐标顶点列表转换为闭合 OpenCV int32 点阵。"""
+    if not isinstance(raw_points, (list, tuple)) or len(raw_points) < 3:
+        return None
+    coords: list[tuple[float, float]] = []
+    for pt in raw_points:
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            return None
+        try:
+            fx, fy = float(cast(Any, pt[0])), float(cast(Any, pt[1]))
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(fx) and math.isfinite(fy)):
+            return None
+        coords.append((fx, fy))
+    is_norm = all(0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 for x, y in coords)
+    scaled = [
+        (
+            max(0, min(width - 1, int(round(x * width if is_norm else x)))),
+            max(0, min(height - 1, int(round(y * height if is_norm else y)))),
+        )
+        for x, y in coords
+    ]
+    return np.array(scaled, dtype=np.int32)
+
+
+class PolygonLayer:
+    """
+    通用多边形/电子围栏叠加图层：
+    从 `result.extra["polygons"]` 读取 `[{points, label, color, alert, fill_alpha, thickness}]` 并绘制半透明区域与标签。
+    """
+
+    def __init__(self, *, font_size: int = 16) -> None:
+        self._font_size = font_size
+
+    def draw(
+        self,
+        canvas: np.ndarray,
+        packet: FramePacket,
+        result: AlgoResult,
+        *,
+        stream_name: str = "",
+    ) -> None:
+        raw_polys = result.extra.get("polygons")
+        if not isinstance(raw_polys, list) or not raw_polys:
+            return
+        h, w = canvas.shape[:2]
+        if h <= 0 or w <= 0:
+            return
+        is_gray = canvas.ndim == 2 or (canvas.ndim == 3 and canvas.shape[2] == 1)
+        is_bgra = canvas.ndim == 3 and canvas.shape[2] == 4
+        unicode_labels: list[_UnicodeLabelItem] = []
+
+        for item in raw_polys:
+            if not isinstance(item, dict):
+                continue
+            pts = _resolve_polygon_pts(item.get("points"), w, h)
+            if pts is None:
+                continue
+            bgr = _parse_bgr_color(item.get("color"), is_alert=bool(item.get("alert", False)))
+            draw_color: int | tuple[int, ...] = 255 if is_gray else ((*bgr, 255) if is_bgra else bgr)
+            with contextlib.suppress(TypeError, ValueError):
+                alpha = max(0.0, min(0.8, float(item.get("fill_alpha", 0.18))))
+                if alpha > 0.0:
+                    x_min, y_min = int(pts[:, 0].min()), int(pts[:, 1].min())
+                    x_max, y_max = int(pts[:, 0].max()) + 1, int(pts[:, 1].max()) + 1
+                    if x_max > x_min and y_max > y_min:
+                        roi = canvas[y_min:y_max, x_min:x_max]
+                        overlay = roi.copy()
+                        cv2.fillPoly(overlay, [pts - np.array([x_min, y_min], dtype=np.int32)], draw_color)
+                        cv2.addWeighted(overlay, alpha, roi, 1.0 - alpha, 0, roi)
+            with contextlib.suppress(TypeError, ValueError):
+                thickness = max(1, min(12, int(item.get("thickness", 2))))
+                cv2.polylines(canvas, [pts], isClosed=True, color=draw_color, thickness=thickness, lineType=cv2.LINE_AA)
+            label = str(item.get("label", "")).strip()
+            if label:
+                lx = max(0, min(w - 1, int(pts[0, 0])))
+                ly = max(24, min(h - 4, int(pts[0, 1]) - 6))
+                if _needs_unicode_font(label) and _load_cjk_font(self._font_size) is not None:
+                    unicode_labels.append((lx, ly, label, bgr, self._font_size, True))
+                else:
+                    cv2.putText(canvas, label, (lx, ly), cv2.FONT_HERSHEY_SIMPLEX, 0.55, draw_color, 1, cv2.LINE_AA)
+
+        if unicode_labels:
+            _draw_unicode_batch(canvas, unicode_labels)
 
 
 class BBoxLayer:
@@ -286,7 +389,8 @@ class HudLayer:
 class FrameRenderer:
     """
     可组合图层帧渲染器：
-    默认按序执行 [BBoxLayer, HudLayer]；调用方也可通过 `layers` 参数注入自定义图层（如 Pose/围栏/OCR）。
+    默认按序执行 [PolygonLayer, BBoxLayer, *extra_layers, HudLayer]；
+    调用方也可通过 `layers` 完全自定义或 `extra_layers` 追加自定义图层（如 Pose/OCR）。
     """
 
     def __init__(
@@ -295,11 +399,16 @@ class FrameRenderer:
         show_hud: bool = True,
         font_size: int = 18,
         layers: Sequence[OverlayLayer] | None = None,
+        extra_layers: Sequence[OverlayLayer] | None = None,
     ) -> None:
         if layers is not None:
             self._layers: list[OverlayLayer] = list(layers)
         else:
-            self._layers = [BBoxLayer(font_size=font_size)]
+            self._layers = [
+                PolygonLayer(font_size=min(font_size, 16)),
+                BBoxLayer(font_size=font_size),
+                *(extra_layers or ()),
+            ]
             if show_hud:
                 self._layers.append(HudLayer(font_size=min(font_size, 16)))
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -14,6 +14,7 @@ from cv_stream_base.core.i18n import t
 from cv_stream_base.core.ingest import AspectMode, StreamState
 from cv_stream_base.core.logging import ErrorCode, LogHub, sanitize_url
 from cv_stream_base.core.pipeline.models import AlgorithmAdapter
+from cv_stream_base.core.pipeline.renderer import OverlayLayer
 from cv_stream_base.core.pipeline.runner import StreamPipeline
 from cv_stream_base.core.publish import detect_best_h264_encoder
 
@@ -69,6 +70,7 @@ class PipelineManager:
         multi_rule_specs: dict[str, RuleSpec] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
         rule_state_hub: RuleStateHub | None = None,
+        extra_overlay_layers: Sequence[OverlayLayer] | None = None,
     ) -> None:
         self._settings, self._log_hub, self._service_registry = settings, log_hub, service_registry
         self._log = log_hub.get_logger("pipeline_manager")
@@ -76,6 +78,7 @@ class PipelineManager:
         self._single_rule_specs = dict(single_rule_specs or {})
         self._multi_rule_specs = dict(multi_rule_specs or {})
         self._rule_coordinator, self._rule_state_hub, self._db = rule_coordinator, rule_state_hub, db
+        self._extra_overlay_layers = tuple(extra_overlay_layers or ())
         self._lock, self._op_lock = threading.RLock(), threading.RLock()
         self._configs: dict[str, StreamItemConfig] = {}
         self._pipelines: dict[str, StreamPipeline] = {}
@@ -284,6 +287,11 @@ class PipelineManager:
             rule_state_hub=self._rule_state_hub,
             db=self._db,
             heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
+            extra_overlay_layers=self._extra_overlay_layers,
+            alert_snapshot_dir=(
+                self._settings.storage.alert_snapshots_dir if self._settings.storage.alert_snapshots_enabled else None
+            ),
+            alert_snapshot_max_files=self._settings.storage.alert_snapshots_max_files,
         )
         try:
             pipeline.start()

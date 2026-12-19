@@ -440,3 +440,143 @@ def test_tier2_loghub_isolates_alert_events_when_debug_queue_full(
         assert events[0]["summary"] == "critical defect"
     finally:
         db.close()
+
+
+def test_extensibility_polygon_layer_and_extra_layers() -> None:
+    """扩展钩子 2: FrameRenderer 内置 PolygonLayer 并支持 extra_layers 注入自定义图层。"""
+    from cv_stream_base.core.pipeline import FrameRenderer
+
+    drawn_custom: list[str] = []
+
+    class _MarkerLayer:
+        def draw(self, canvas: Any, packet: Any, result: Any, *, stream_name: str = "") -> None:
+            drawn_custom.append(stream_name or packet.stream_id)
+            canvas[0:4, 0:4] = (255, 0, 0)
+
+    renderer = FrameRenderer(show_hud=False, extra_layers=[_MarkerLayer()])
+    pkt = make_frame_packet("cam_poly", width=100, height=100)
+    res = AlgoResult(
+        extra={
+            "polygons": [
+                {"points": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]], "alert": True, "label": "ZoneA"},
+                {"points": [[1, 2]]},  # 畸形多边形应安全跳过
+            ]
+        }
+    )
+    out = renderer.render(pkt, res, stream_name="PolyCam")
+    assert drawn_custom == ["PolyCam"]
+    assert tuple(int(v) for v in out[1, 1]) == (255, 0, 0)
+    # 多边形顶点内部应被半透明红色叠加（B=40, G=50, R=235 混合后 R > 0）
+    assert int(out[30, 30, 2]) > 0
+
+
+def test_extensibility_render_before_alert_snapshot_and_quota(tmp_path: Path, make_hub: Callable[..., LogHub]) -> None:
+    """扩展钩子 3: 先渲染再派发告警，告警抓拍落盘并受配额上限约束且回填 events.image_path。"""
+    from cv_stream_base.config import MediaMtxConfig
+    from cv_stream_base.core.pipeline import StreamPipeline
+    from cv_stream_base.core.pipeline.models import AlgoAlert
+
+    db = AppDatabase(tmp_path / "snap.db")
+    hub = make_hub(db=db)
+    snap_dir = tmp_path / "snapshots"
+
+    class _MockClient:
+        def process(self, packet: Any) -> AlgoResult:
+            _ = packet
+            return AlgoResult(
+                extra={"polygons": [{"points": [[10, 10], [60, 10], [60, 60], [10, 60]], "alert": True}]},
+                alerts=[AlgoAlert(message="intrusion", level="ERROR", detail={"rule": "fence"})],
+            )
+
+        def close(self) -> None:
+            return None
+
+    pipe = StreamPipeline(
+        make_stream_cfg("cam_snap", publish_enabled=False),
+        inference_client=_MockClient(),
+        mediamtx=MediaMtxConfig(),
+        ffmpeg_bin="ffmpeg",
+        log_hub=hub,
+        db=db,
+        alert_snapshot_dir=snap_dir,
+        alert_snapshot_max_files=2,
+    )
+    try:
+        for fid in (1, 2, 3):
+            pkt = make_frame_packet("cam_snap", frame_id=fid, width=80, height=80)
+            assert pipe._process_packet(pkt, pipe._run_generation, pipe._stop_event) is True
+        assert hub.flush(timeout=5.0)
+        jpgs = list(snap_dir.glob("*.jpg"))
+        assert len(jpgs) == 2
+        events = db.query_events(stream_id="cam_snap", limit=10)
+        assert len(events) == 3
+        assert all(ev["image_path"] for ev in events)
+        assert Path(events[0]["image_path"]).exists()
+    finally:
+        hub.close()
+        db.close()
+
+
+def test_extensibility_create_app_extra_specs_and_layers(tmp_path: Path) -> None:
+    """扩展钩子 1: create_app 支持注入自定义驱动/单流/跨流规则与叠加图层，且不污染内置字典。"""
+    from pydantic import BaseModel
+
+    from cv_stream_base.config import LoggingConfig, StorageConfig
+    from cv_stream_base.inference import BUILTIN_INFERENCE_SPECS, InferenceSpec
+    from cv_stream_base.main import create_app
+    from cv_stream_base.rules import BUILTIN_MULTI_RULE_SPECS, BUILTIN_SINGLE_RULE_SPECS, RuleSpec
+
+    class _DummyParams(BaseModel):
+        threshold: float = 0.5
+
+    class _CustomLayer:
+        def draw(self, canvas: Any, packet: Any, result: Any, *, stream_name: str = "") -> None:
+            return None
+
+    custom_inf = InferenceSpec(
+        name="custom_ext_driver",
+        label_key="api.inference.mock_json_label",
+        description_key="api.inference.mock_json_desc",
+        params_model=_DummyParams,
+        factory=lambda _p: None,  # type: ignore[arg-type, return-value]
+        output_mode="json",
+    )
+    custom_single = RuleSpec(
+        name="custom_ext_single",
+        scope="single",
+        label_key="api.rule.defect_flag_label",
+        description_key="api.rule.defect_flag_desc",
+        params_model=_DummyParams,
+        factory=lambda _p: None,  # type: ignore[arg-type, return-value]
+        supported_modes=("json",),
+    )
+    custom_multi = RuleSpec(
+        name="custom_ext_multi",
+        scope="multi",
+        label_key="api.rule.multi_co_alert_label",
+        description_key="api.rule.multi_co_alert_desc",
+        params_model=_DummyParams,
+        factory=lambda _p: None,  # type: ignore[arg-type, return-value]
+        supported_modes=("json",),
+    )
+
+    cfg = AppSettings(
+        storage=StorageConfig(db_path=str(tmp_path / "ext.db")),
+        logging=LoggingConfig(root_dir=str(tmp_path / "logs")),
+    )
+    app = create_app(
+        cfg,
+        extra_inference_specs={"custom_ext_driver": custom_inf},
+        extra_single_rules={"custom_ext_single": custom_single},
+        extra_multi_rules={"custom_ext_multi": custom_multi},
+        extra_overlay_layers=[_CustomLayer()],
+        auto_start_streams=False,
+    )
+    with TestClient(app) as client:
+        meta = client.get("/api/streams/meta").json()["data"]
+        assert "custom_ext_driver" in [item["name"] for item in meta["inference_drivers"]]
+        assert "custom_ext_single" in [item["name"] for item in meta["single_rules"]]
+        assert "custom_ext_multi" in [item["name"] for item in meta["multi_rules"]]
+    assert "custom_ext_driver" not in BUILTIN_INFERENCE_SPECS
+    assert "custom_ext_single" not in BUILTIN_SINGLE_RULE_SPECS
+    assert "custom_ext_multi" not in BUILTIN_MULTI_RULE_SPECS
