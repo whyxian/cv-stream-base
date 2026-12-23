@@ -170,14 +170,15 @@ export class WebSpeechProvider implements VoiceProvider {
         Math.max(15_000, text.length * 400),
       );
 
+      let onStop: (() => void) | null = null;
       const finish = createSettler(() => {
         globalThis.clearTimeout(guardTimer);
         globalThis.clearInterval(keepaliveTimer);
         utter.onstart = utter.onend = utter.onerror = null;
         if (this.activeUtterance === utter) this.activeUtterance = null;
-        if (this.activeResolve === onStop) this.activeResolve = null;
+        if (onStop && this.activeResolve === onStop) this.activeResolve = null;
       });
-      const onStop = () => finish(resolve);
+      onStop = () => finish(resolve);
       this.activeResolve = onStop;
 
       utter.onstart = () => {

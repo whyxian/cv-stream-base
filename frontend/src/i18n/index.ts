@@ -70,7 +70,7 @@ export function getCurrentLocale(): Locale {
 
 function interpolate(template: string, params?: Record<string, unknown>): string {
   if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => {
+  return template.replace(/\{(\w+)}/g, (match, key: string) => {
     const val = Object.hasOwn(params, key) ? params[key] : undefined;
     return val === undefined || val === null ? match : String(val);
   });

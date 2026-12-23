@@ -74,8 +74,8 @@ export function Tooltip({ label, align = "right", placement = "bottom", children
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    let left = 0;
-    let top = 0;
+    let left: number;
+    let top: number;
 
     if (placement === "right") {
       const rightSpace = vw - triggerRect.right - TRIGGER_GAP - VIEWPORT_PADDING;

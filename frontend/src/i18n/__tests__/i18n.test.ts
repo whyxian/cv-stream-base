@@ -3,7 +3,7 @@ import { enUS } from "../locales/en-US";
 import { zhCN } from "../locales/zh-CN";
 
 function extractPlaceholders(template: string): string[] {
-  const matches = template.match(/\{(\w+)\}/g) ?? [];
+  const matches = template.match(/\{(\w+)}/g) ?? [];
   return [...new Set(matches)].sort();
 }
 

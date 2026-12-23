@@ -126,80 +126,82 @@ export class WhepSession {
         }
       };
 
-      // 3) 生成本地 SDP Offer 并等待 ICE 候选收集（带 1.5s 超时兜底，避免慢网卡导致握手长时间阻塞）
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await this.waitForIceGathering(pc, 1500);
-
-      if (this.closed) return;
-      const localSdp = pc.localDescription?.sdp;
-      if (!localSdp) {
-        throw new Error("Failed to gather local SDP offer");
-      }
-
-      // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch（带 10s 超时）
-      const bridge = getDesktopBridge();
-      let answerSdp: string;
-      let locationHeader: string | null = null;
-
-      if (bridge?.whepPost) {
-        const res = await bridge.whepPost(this.whepUrl, localSdp);
-        if (!res.ok) {
-          throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
-        }
-        locationHeader = res.location;
-        answerSdp = res.sdp;
-      } else {
-        const controller = new AbortController();
-        this.handshakeAbort = controller;
-        const timeoutId = globalThis.setTimeout(() => {
-          controller.abort(new Error("WHEP handshake timeout"));
-        }, WHEP_HANDSHAKE_TIMEOUT_MS);
-        try {
-          const res = await fetch(this.whepUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/sdp" },
-            body: localSdp,
-            signal: controller.signal,
-          });
-          if (!res.ok) {
-            throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
-          }
-          locationHeader = res.headers.get("Location");
-          answerSdp = await res.text();
-        } finally {
-          globalThis.clearTimeout(timeoutId);
-          if (this.handshakeAbort === controller) {
-            this.handshakeAbort = null;
-          }
-        }
-      }
-
-      // 5) 解析 Location 头保存 WHEP 会话资源 URL；支持同源相对路径如 /whep/...
-      const baseUrl =
-        typeof window !== "undefined" && window.location?.href
-          ? new URL(this.whepUrl, window.location.href).toString()
-          : this.whepUrl;
-      const resolvedResourceUrl = locationHeader
-        ? new URL(locationHeader, baseUrl).toString()
-        : null;
-
-      if (this.closed) {
-        if (resolvedResourceUrl) {
-          this.deleteResource(resolvedResourceUrl);
-        }
-        return;
-      }
-
-      if (resolvedResourceUrl) {
-        this.resourceUrl = resolvedResourceUrl;
-      }
-
-      await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+      await this.negotiate(pc);
     } catch (err) {
       this.close();
       throw err;
     }
+  }
+
+  private async negotiate(pc: RTCPeerConnection): Promise<void> {
+    // 3) 生成本地 SDP Offer 并等待 ICE 候选收集（带 1.5s 超时兜底，避免慢网卡导致握手长时间阻塞）
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await this.waitForIceGathering(pc, 1500);
+
+    if (this.closed) return;
+    const localSdp = pc.localDescription?.sdp;
+    if (!localSdp) {
+      throw new Error("Failed to gather local SDP offer");
+    }
+
+    // 4) 发送 WHEP SDP 握手：Electron 桌面端经主进程 IPC 代发以绕过 file:// Sec-Fetch-Site 403，Web 端直接 fetch（带 10s 超时）
+    const bridge = getDesktopBridge();
+    let answerSdp: string;
+    let locationHeader: string | null = null;
+
+    if (bridge?.whepPost) {
+      const res = await bridge.whepPost(this.whepUrl, localSdp);
+      if (!res.ok) {
+        throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
+      }
+      locationHeader = res.location;
+      answerSdp = res.sdp;
+    } else {
+      const controller = new AbortController();
+      this.handshakeAbort = controller;
+      const timeoutId = globalThis.setTimeout(() => {
+        controller.abort(new Error("WHEP handshake timeout"));
+      }, WHEP_HANDSHAKE_TIMEOUT_MS);
+      try {
+        const res = await fetch(this.whepUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/sdp" },
+          body: localSdp,
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`WHEP handshake failed (HTTP ${res.status})`);
+        }
+        locationHeader = res.headers.get("Location");
+        answerSdp = await res.text();
+      } finally {
+        globalThis.clearTimeout(timeoutId);
+        if (this.handshakeAbort === controller) {
+          this.handshakeAbort = null;
+        }
+      }
+    }
+
+    // 5) 解析 Location 头保存 WHEP 会话资源 URL；支持同源相对路径如 /whep/...
+    const baseUrl =
+      typeof window !== "undefined" && window.location?.href
+        ? new URL(this.whepUrl, window.location.href).toString()
+        : this.whepUrl;
+    const resolvedResourceUrl = locationHeader ? new URL(locationHeader, baseUrl).toString() : null;
+
+    if (this.closed) {
+      if (resolvedResourceUrl) {
+        this.deleteResource(resolvedResourceUrl);
+      }
+      return;
+    }
+
+    if (resolvedResourceUrl) {
+      this.resourceUrl = resolvedResourceUrl;
+    }
+
+    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
   }
 
   close(): void {
