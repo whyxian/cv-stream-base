@@ -594,10 +594,28 @@ class AppDatabase:
                 station_set.add(sid)
 
         shift_map: dict[str, str] = {}
-        for cfg in self.list_shift_configs():
-            for slot in cfg.shifts:
-                shift_map.setdefault(slot.shift_id, slot.name)
-        for r in conn.execute("SELECT DISTINCT shift_id, shift_name FROM events WHERE shift_id IS NOT NULL").fetchall():
+        all_shift_cfgs = self.list_shift_configs()
+        if station_id:
+            target_cfg = next(
+                (cfg for cfg in all_shift_cfgs if cfg.station_id == station_id),
+                next((cfg for cfg in all_shift_cfgs if cfg.station_id == DEFAULT_STATION_KEY), None),
+            )
+            if target_cfg is not None:
+                for slot in target_cfg.shifts:
+                    shift_map.setdefault(slot.shift_id, slot.name)
+            ev_rows = conn.execute(
+                "SELECT DISTINCT shift_id, shift_name FROM events "
+                "WHERE shift_id IS NOT NULL AND COALESCE(station_id, stream_id) = ?",
+                (station_id,),
+            ).fetchall()
+        else:
+            for cfg in all_shift_cfgs:
+                for slot in cfg.shifts:
+                    shift_map.setdefault(slot.shift_id, slot.name)
+            ev_rows = conn.execute(
+                "SELECT DISTINCT shift_id, shift_name FROM events WHERE shift_id IS NOT NULL"
+            ).fetchall()
+        for r in ev_rows:
             shift_map.setdefault(str(r["shift_id"]), str(r["shift_name"] or r["shift_id"]))
 
         return {

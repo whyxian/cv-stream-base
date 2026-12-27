@@ -80,6 +80,15 @@ export function StatsWorkspace() {
     return () => controller.abort();
   }, [loadSummary]);
 
+  // 工位与班次联动：若当前选中班次不在新工位可选班次列表中，自动重置为全部班次
+  useEffect(() => {
+    if (!shiftId || !summary) return;
+    const valid = summary.available_shifts.some((sh) => sh.shift_id === shiftId);
+    if (!valid) {
+      setShiftId("");
+    }
+  }, [shiftId, summary]);
+
   useEffect(() => {
     if (!drillStation) return;
     const controller = new AbortController();
