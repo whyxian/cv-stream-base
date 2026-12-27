@@ -5,6 +5,7 @@ import { useI18n } from "../../i18n";
 import { useRuleStateStore } from "../../stores/useRuleStateStore";
 import { useStreamStore } from "../../stores/useStreamStore";
 import type { RuleMeta, RuleStateSnapshot, StateMachineSpec } from "../../types";
+import { SegmentedTabs } from "../SegmentedTabs";
 import { Tooltip } from "../Tooltip";
 import { RuleStateSvgGraph } from "./RuleStateSvgGraph";
 
@@ -149,32 +150,27 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
 
         <div className="flex shrink-0 items-center gap-1.5">
           {focusCandidates.length > 0 && multiItems.length > 0 && (
-            <div className="flex items-center rounded-[3px] border border-[#aaaaaa]/25 bg-[#141619] p-0.5 text-[10px]">
-              <button
-                type="button"
-                onClick={() => setTab("focus")}
-                className={clsx(
-                  "rounded-xs px-1.5 py-0.5 transition-colors",
-                  effectiveTab === "focus"
-                    ? "bg-white font-medium text-[#1e2124]"
-                    : "text-[#aaaaaa]",
-                )}
-              >
-                {t("ui.fsm.tab_focus")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab("multi")}
-                className={clsx(
-                  "rounded-xs px-1.5 py-0.5 transition-colors",
-                  effectiveTab === "multi"
-                    ? "bg-white font-medium text-[#1e2124]"
-                    : "text-[#aaaaaa]",
-                )}
-              >
-                {t("ui.fsm.tab_multi")}
-              </button>
-            </div>
+            <SegmentedTabs
+              value={effectiveTab}
+              onChange={(next) => setTab(next as "focus" | "multi")}
+              buttonClassName="px-1.5 py-0.5 text-[10px]"
+              items={[
+                {
+                  id: "focus",
+                  label:
+                    focusCandidates.length > 1
+                      ? `${t("ui.fsm.tab_focus")} · ${focusCandidates.length}`
+                      : t("ui.fsm.tab_focus"),
+                },
+                {
+                  id: "multi",
+                  label:
+                    multiItems.length > 1
+                      ? `${t("ui.fsm.tab_multi")} · ${multiItems.length}`
+                      : t("ui.fsm.tab_multi"),
+                },
+              ]}
+            />
           )}
 
           <Tooltip label={collapsed ? t("ui.fsm.expand_panel") : t("ui.fsm.collapse_panel")}>
@@ -237,14 +233,26 @@ export function RuleStateGraphPanel({ activeStreamId, className }: RuleStateGrap
                     type="button"
                     onClick={() => setSelectedRuleKey(item.snapshot.state_key)}
                     className={clsx(
-                      "rounded-xs border px-2 py-0.5 text-[10px] transition-colors",
+                      "inline-flex items-center gap-1.5 rounded-xs border px-2 py-0.5 text-[10px] transition-colors",
                       selected
                         ? "border-white bg-white/10 font-medium text-white"
                         : "border-[#aaaaaa]/20 bg-[#141619] text-[#aaaaaa] hover:text-white",
                     )}
                   >
-                    {item.ownerLabel} · {item.ruleMeta.label}
-                    {indexSuffix}
+                    <span
+                      className={clsx(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        item.snapshot.status === "fault"
+                          ? "bg-[#ff4136]"
+                          : item.snapshot.status === "completed"
+                            ? "bg-[#3d8b68]"
+                            : "bg-[#2b95d6]",
+                      )}
+                    />
+                    <span>
+                      {item.ownerLabel} · {item.ruleMeta.label}
+                      {indexSuffix}
+                    </span>
                   </button>
                 );
               })}

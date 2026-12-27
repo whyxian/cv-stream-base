@@ -6,6 +6,9 @@ import type {
   InferenceServiceConfig,
   MultiStreamRuleConfig,
   RtspProbeResult,
+  StationShiftsConfig,
+  StatsEventItem,
+  StatsSummaryData,
   StreamItemConfig,
   StreamSummary,
   StreamsMeta,
@@ -408,3 +411,114 @@ export async function downloadBizLogFile(
 /** @deprecated 仅作过渡兼容，请改用 downloadBizLogFile（避免在 URL 中携带凭据） */
 export const buildBizLogDownloadUrl = (baseUrl: string, date: string): string =>
   `${normalizeBase(baseUrl)}/api/logs/biz/download?${new URLSearchParams({ date }).toString()}`;
+
+export interface StatsQueryParams {
+  startDate?: string;
+  endDate?: string;
+  stationId?: string;
+  shiftId?: string;
+  outcome?: "compliant" | "non_compliant" | "";
+  limit?: number;
+}
+
+function buildStatsQueryString(params: StatsQueryParams): string {
+  const qs = new URLSearchParams();
+  if (params.startDate) qs.set("start_date", params.startDate);
+  if (params.endDate) qs.set("end_date", params.endDate);
+  if (params.stationId) qs.set("station_id", params.stationId);
+  if (params.shiftId) qs.set("shift_id", params.shiftId);
+  if (params.outcome) qs.set("outcome", params.outcome);
+  if (params.limit) qs.set("limit", String(params.limit));
+  return qs.toString();
+}
+
+export function fetchShiftConfigs(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<StationShiftsConfig[]> {
+  return requestItems<StationShiftsConfig>(
+    baseUrl,
+    "/api/stats/shifts",
+    dyn("ui.stats.load_shifts_failed", "ui.sdk.fetch_streams_failed"),
+    { signal },
+  );
+}
+
+export function updateShiftConfigs(
+  baseUrl: string,
+  items: StationShiftsConfig[],
+): Promise<StationShiftsConfig[]> {
+  return requestItems<StationShiftsConfig>(
+    baseUrl,
+    "/api/stats/shifts",
+    dyn("ui.stats.save_shifts_failed", "ui.stats.save_shifts_failed"),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    },
+  );
+}
+
+export function fetchStatsSummary(
+  baseUrl: string,
+  params: StatsQueryParams,
+  signal?: AbortSignal,
+): Promise<StatsSummaryData> {
+  const qs = buildStatsQueryString(params);
+  const path = qs ? `/api/stats/summary?${qs}` : "/api/stats/summary";
+  return requestJson<StatsSummaryData>(
+    baseUrl,
+    path,
+    dyn("ui.stats.load_failed", "ui.sdk.fetch_streams_failed"),
+    { signal },
+  );
+}
+
+export function fetchStatsEvents(
+  baseUrl: string,
+  params: StatsQueryParams,
+  signal?: AbortSignal,
+): Promise<StatsEventItem[]> {
+  const qs = buildStatsQueryString(params);
+  const path = qs ? `/api/stats/events?${qs}` : "/api/stats/events";
+  return requestItems<StatsEventItem>(
+    baseUrl,
+    path,
+    dyn("ui.stats.load_events_failed", "ui.sdk.fetch_streams_failed"),
+    { signal },
+  );
+}
+
+export async function downloadStatsCsv(baseUrl: string, params: StatsQueryParams): Promise<void> {
+  const qs = buildStatsQueryString(params);
+  const path = qs ? `/api/stats/export.csv?${qs}` : "/api/stats/export.csv";
+  const res = await requestResponse(
+    baseUrl,
+    path,
+    dyn("ui.stats.export_failed", "ui.sdk.export_failed"),
+    { timeoutMs: DOWNLOAD_REQUEST_TIMEOUT_MS },
+  );
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `station_stats_${params.startDate ?? "recent"}_${params.endDate ?? "today"}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function fetchEventSnapshotBlobUrl(
+  baseUrl: string,
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await requestResponse(
+    baseUrl,
+    `/api/stats/events/${encodeURIComponent(eventId)}/snapshot`,
+    dyn("ui.stats.snapshot_failed", "ui.sdk.fetch_streams_failed"),
+    { signal },
+  );
+  return URL.createObjectURL(await res.blob());
+}

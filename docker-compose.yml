@@ -106,7 +106,7 @@ services:
       - MEDIAMTX_RTSP_BASE=rtsp://mediamtx:8554
       - MOCK_VIDEO_DIR=/mock_videos
       - MOCK_SYNTHETIC_IF_EMPTY=true
-      - MOCK_SYNTHETIC_COUNT=2
+      - MOCK_SYNTHETIC_COUNT=4
       - MOCK_FPS=25
     volumes:
       - ./mock_videos:/mock_videos:ro

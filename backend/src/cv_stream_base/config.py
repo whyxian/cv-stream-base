@@ -23,6 +23,7 @@ class BizLogConfig(BaseModel):
 
 class StorageConfig(BaseModel):
     db_path: str = "data/cv_stream.db"
+    events_retention_days: int = Field(default=180, ge=1, le=3650)
     alert_snapshots_enabled: bool = False
     alert_snapshots_dir: str = "data/snapshots"
     alert_snapshots_max_files: int = Field(default=500, ge=10, le=50000)
@@ -157,6 +158,7 @@ class StreamItemConfig(BaseModel):
     """单路摄像头的拉流、算法适配器与推流全量配置。"""
 
     stream_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    station_id: str = Field(default="", max_length=64)
     name: str
     rtsp_url: str
     enabled: bool = True

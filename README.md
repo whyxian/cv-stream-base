@@ -7,20 +7,21 @@
 - **RTSP 稳定拉流与预处理（`RtspStream`）**：PyAV 按需降帧解码、4 种长宽比变换、单槽丢旧保新背压与指数退避重连。
 - **FFmpeg + MediaMTX 低延迟推流（`VideoPublisher`）**：硬件编码器自动探测（NVENC / QSV / VideoToolbox / libx264）、断帧保活与 WebRTC WHEP（~300ms）多终端观看。
 - **推理服务池与双模式渲染（`inference/` + `FrameRenderer`）**：物理服务一等实体热切换、`json` / `image` 双模式、`DISPLAY_MAP` 驱动级多语言翻译与无状态 `OverlayLayer` 图层组合。
-- **规则引擎、状态机与跨端语音（`rules/` + `voice/`）**：单流/跨摄像头联动防抖、交互式 FSM 状态流转图、SSE 实时下发及 `AudioUrl → Web Speech → Electron 原生 TTS → Beep` 四级语音播报。
+- **规则引擎、状态机与跨端语音（`rules/` + `voice/`）**：单流/跨摄像头联动防抖、交互式 FSM（含单工位多机位与跨工位联合状态机）、SSE 实时下发及 `AudioUrl → Web Speech → Electron 原生 TTS → Beep` 四级语音播报。
+- **工位合规统计与每工位班次（`routes_stats.py` + `StatsWorkspace`）**：规则级 `compliant`/`non_compliant` 自动打标、支持跨午夜的多班次快照、趋势图、右侧挤压式明细下钻、抓拍取证预览与 CSV 导出。
 - **三层日志与全栈国际化（`LogHub` + `i18n`）**：现场人话日志（SSE + 历史回溯）、开发 gzip 轮转日志与 AI 故障快照（`incidents/`），前后端中英双语键 100% 同步校验。
-- **Electron + React 战术控制台 & Mock RTSP**：Palantir 暗色三栏配置工作台与 `cv-mock-rtsp` 断流注入测试工具。
+- **Electron + React 战术控制台 & 可删全场景 Demo**：Palantir 暗色三栏配置工作台、`demos/` 独立可拔插参考包（4 路全场景 + 14 天历史统计自动播种，支持一键关闭或整目录删除）与 `cv-mock-rtsp` 断流注入测试工具。
 
 ---
 
 ## 30 秒快速体验
 
 ```bash
-# 一键启动全栈服务 + 2 路合成 Mock RTSP 测试流（局域网部署将 127.0.0.1 替换为服务器 IP）
+# 一键启动全栈服务 + 4 路全场景 Mock RTSP 测试流（局域网部署将 127.0.0.1 替换为服务器 IP）
 PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
 ```
 
-启动后打开 Web 控制台 `http://127.0.0.1:5173`（后端 Swagger 文档 `http://127.0.0.1:8000/docs`）。
+启动后打开 Web 控制台 `http://127.0.0.1:5173`（后端 Swagger 文档 `http://127.0.0.1:8000/docs`）。后续正式开发可按 [demos/README.md](backend/src/cv_stream_base/demos/README.md) 两步关闭或删除全部示例。
 
 ---
 
@@ -29,6 +30,7 @@ PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
 | 文档 | 内容说明 |
 |---|---|
 | **[项目定位与边界](docs/project-positioning.md)** | 目标运行画像（1~16 路单机内网）、In-Scope 能力边界与 Non-Goals 评审准则 |
+| **[功能全景清单](docs/features.md)** | 6 大核心模块功能汇总（视频管线、推理服务池、规则/FSM/语音、日志/API、控制台、部署门禁） |
 | **[使用指南](docs/usage-guide.md)** | 本地热重载启动、Electron 打包、Mock 演练、控制台操作、算法接入、环境变量与 FAQ |
 | **[视频流管线架构](docs/video-pipeline-spec.md)** | 全链路并发模型、PyAV/FFmpeg 调优、ROI 中文渲染、WHEP 零重连与短视频扩展蓝图 |
 | **[API 与状态机规范](docs/api-and-fsm-spec.md)** | REST 权限矩阵、SSE 三类事件协议与工作流状态机（FSM）前后端扩展契约 |

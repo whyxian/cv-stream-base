@@ -14,6 +14,7 @@ export interface PlayUrls {
 /** 单路视频流运行态摘要（由 /api/streams 轮询返回，用于列表、电视墙与指标展示） */
 export interface StreamSummary {
   stream_id: string;
+  station_id?: string;
   name: string;
   rtsp_url?: string;
   enabled?: boolean;
@@ -77,6 +78,7 @@ export type PublishEncoder =
 /** 单路视频流完整配置（涵盖拉流、缩放、重连、推流编码、绑定的推理服务 ID 与单流后处理规则链） */
 export interface StreamItemConfig {
   stream_id: string;
+  station_id?: string;
   name: string;
   rtsp_url: string;
   enabled: boolean;
@@ -229,4 +231,69 @@ export interface ApiEnvelope<T = unknown> {
   code: string;
   message: string;
   data: T;
+}
+
+/** 单个班次时段定义（支持跨午夜班次如 20:00 -> 08:00） */
+export interface ShiftSlot {
+  shift_id: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+}
+
+/** 某个工位（或 "_default" 全局默认）的班次列表 */
+export interface StationShiftsConfig {
+  station_id: string;
+  shifts: ShiftSlot[];
+}
+
+export interface StatsKpi {
+  compliant: number;
+  non_compliant: number;
+  total: number;
+  compliance_rate: number;
+}
+
+export interface StatsTrendPoint {
+  biz_date: string;
+  shift_id: string;
+  shift_name: string;
+  compliant: number;
+  non_compliant: number;
+  total: number;
+}
+
+export interface StationStatRow {
+  station_id: string;
+  compliant: number;
+  non_compliant: number;
+  total: number;
+  compliance_rate: number;
+}
+
+export interface StatsSummaryData {
+  start_date: string;
+  end_date: string;
+  kpi: StatsKpi;
+  trend: StatsTrendPoint[];
+  stations: StationStatRow[];
+  available_stations: string[];
+  available_shifts: Array<{ shift_id: string; shift_name: string }>;
+}
+
+export interface StatsEventItem {
+  id: string;
+  ts: string;
+  biz_date: string | null;
+  shift_id: string | null;
+  shift_name: string | null;
+  station_id: string | null;
+  stream_id: string;
+  outcome: "compliant" | "non_compliant" | null;
+  event_type: string;
+  level: string;
+  summary: string;
+  image_path: string | null;
+  has_snapshot: boolean;
+  detail: Record<string, unknown>;
 }

@@ -254,7 +254,7 @@ class StreamPipeline:
             trace_id=trace_id,
             voice=voice,
         )
-        if alert.level not in ("WARNING", "ERROR"):
+        if alert.outcome is None and alert.level not in ("WARNING", "ERROR"):
             return
         record_fn = getattr(self._log_hub, "record_event", None)
         sink = record_fn if callable(record_fn) else (self._db.insert_event if self._db is not None else None)
@@ -271,6 +271,8 @@ class StreamPipeline:
                 summary=summary,
                 image_path=image_path,
                 detail=alert.detail,
+                station_id=self.config.station_id.strip() or self.stream_id,
+                outcome=alert.outcome,
             )
 
     def _is_active(self, run_gen: int, stop_event: threading.Event) -> bool:

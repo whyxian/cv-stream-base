@@ -178,9 +178,16 @@ class LogHub:
       - 第三层（AI 诊断日志）：面向 AI 排障的 NDJSON 全量上下文，严重故障时自动生成独立 Incident 快照包。
     """
 
-    def __init__(self, config: LoggingConfig | None = None, *, db: AppDatabase | None = None) -> None:
+    def __init__(
+        self,
+        config: LoggingConfig | None = None,
+        *,
+        db: AppDatabase | None = None,
+        events_retention_days: int = 180,
+    ) -> None:
         self.config = config or LoggingConfig()
         self._db = db
+        self._events_retention_days = max(1, int(events_retention_days))
         self.root_dir = Path(self.config.root_dir)
         self.biz_dir = self.root_dir / "biz"
         self.dev_dir = self.root_dir / "dev"
@@ -590,6 +597,8 @@ class LogHub:
         task_id: str | None = None,
         image_path: str | None = None,
         detail: dict[str, Any] | None = None,
+        station_id: str | None = None,
+        outcome: str | None = None,
     ) -> None:
         """异步入队业务告警/质检事件到 SQLite events 表，不阻塞调用线程。"""
         if self._db is None or self._stop_event.is_set():
@@ -602,6 +611,8 @@ class LogHub:
             "task_id": task_id,
             "image_path": image_path,
             "detail": sanitize_value(detail) if detail is not None else None,
+            "station_id": station_id,
+            "outcome": outcome,
         }
         # 告警事件走独立高优队列，避免普通开发日志打满 4096 队列时静默丢弃业务告警
         try:
@@ -833,7 +844,8 @@ class LogHub:
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
         if self._db is not None:
-            self._db.prune_events_before(biz_cutoff.isoformat(timespec="milliseconds"))
+            events_cutoff = now - timedelta(days=self._events_retention_days)
+            self._db.prune_events_before(events_cutoff.isoformat(timespec="milliseconds"))
         for directory, days in (
             (self.biz_dir, self.config.biz.retention_days),
             (self.ai_dir, self.config.ai.retention_days),

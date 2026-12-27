@@ -12,6 +12,13 @@ from typing import Any, Protocol, TypeVar
 
 from cv_stream_base.config import InferenceServiceConfig, MultiStreamRuleConfig, StreamItemConfig
 from cv_stream_base.core.logging.models import BizLogEntry
+from cv_stream_base.core.storage.shifts import (
+    DEFAULT_STATION_KEY,
+    ShiftSlot,
+    StationShiftsConfig,
+    default_shift_config,
+    resolve_shift_for_timestamp,
+)
 
 _T = TypeVar("_T")
 
@@ -133,10 +140,36 @@ class AppDatabase:
                 """
                 CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY, ts TEXT NOT NULL, stream_id TEXT NOT NULL, event_type TEXT NOT NULL,
-                    level TEXT NOT NULL, summary TEXT NOT NULL, task_id TEXT, image_path TEXT, detail_json TEXT
+                    level TEXT NOT NULL, summary TEXT NOT NULL, task_id TEXT, image_path TEXT, detail_json TEXT,
+                    station_id TEXT, outcome TEXT, biz_date TEXT, shift_id TEXT, shift_name TEXT
                 )
                 """
             )
+            # 2.2) 兼容升级旧版 events 表：补充工位、合规结果与冻结班次快照字段
+            event_cols = {row["name"] for row in cur.execute("PRAGMA table_info(events)").fetchall()}
+            for col in ("station_id", "outcome", "biz_date", "shift_id", "shift_name"):
+                if col not in event_cols:
+                    cur.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS shift_configs (
+                    station_id TEXT PRIMARY KEY, shifts_json TEXT NOT NULL, updated_at TEXT NOT NULL
+                )
+                """
+            )
+            shift_cnt = cur.execute("SELECT COUNT(*) AS cnt FROM shift_configs").fetchone()
+            if not shift_cnt or int(shift_cnt["cnt"]) == 0:
+                dflt = default_shift_config()
+                cur.execute(
+                    "INSERT INTO shift_configs (station_id, shifts_json, updated_at) VALUES (?, ?, ?)",
+                    (
+                        dflt.station_id,
+                        json.dumps([s.model_dump() for s in dflt.shifts], ensure_ascii=False),
+                        _now_iso(),
+                    ),
+                )
+
             for idx_sql in (
                 "CREATE INDEX IF NOT EXISTS idx_biz_logs_ts ON biz_logs (ts DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_biz_logs_date_stream ON biz_logs (date_str, stream_id, level)",
@@ -146,9 +179,11 @@ class AppDatabase:
                 "CREATE INDEX IF NOT EXISTS idx_events_stream_ts ON events (stream_id, ts DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events (event_type, ts DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_events_task_id ON events (task_id)",
+                "CREATE INDEX IF NOT EXISTS idx_events_stats ON events (biz_date, station_id, shift_id, outcome)",
             ):
                 cur.execute(idx_sql)
             self._conn.commit()
+            self._shift_cache: dict[str, list[ShiftSlot]] = self._load_shift_cache_locked()
 
     # ---- 通用三一等实体配置 CRUD 辅助 ----
 
@@ -331,7 +366,68 @@ class AppDatabase:
     def prune_biz_logs_before(self, cutoff_date_str: str) -> int:
         return self._prune_before("biz_logs", "date_str", cutoff_date_str)
 
-    # ---- 业务事件记录（供工序违规、安全区闯入、间隙检测 task_id 等扩展） ----
+    # ---- 工位班次配置 CRUD 与内存快照缓存 ----
+
+    def _load_shift_cache_locked(self) -> dict[str, list[ShiftSlot]]:
+        rows = self._conn.execute("SELECT station_id, shifts_json FROM shift_configs").fetchall()
+        cache: dict[str, list[ShiftSlot]] = {}
+        for row in rows:
+            try:
+                raw_list = json.loads(row["shifts_json"])
+                cfg = StationShiftsConfig(station_id=row["station_id"], shifts=raw_list)
+                cache[cfg.station_id] = list(cfg.shifts)
+            except Exception:  # noqa: S112 - 忽略损坏的班次行并回退默认班次配置，避免阻断数据库启动
+                continue
+        if DEFAULT_STATION_KEY not in cache:
+            cache[DEFAULT_STATION_KEY] = list(default_shift_config().shifts)
+        return cache
+
+    def list_shift_configs(self) -> list[StationShiftsConfig]:
+        rows = (
+            self._get_read_conn()
+            .execute(
+                "SELECT station_id, shifts_json FROM shift_configs "
+                "ORDER BY CASE WHEN station_id = ? THEN 0 ELSE 1 END, station_id ASC",
+                (DEFAULT_STATION_KEY,),
+            )
+            .fetchall()
+        )
+        items: list[StationShiftsConfig] = []
+        for row in rows:
+            with contextlib.suppress(Exception):
+                items.append(StationShiftsConfig(station_id=row["station_id"], shifts=json.loads(row["shifts_json"])))
+        if not any(cfg.station_id == DEFAULT_STATION_KEY for cfg in items):
+            items.insert(0, default_shift_config())
+        return items
+
+    def replace_shift_configs(self, configs: list[StationShiftsConfig]) -> list[StationShiftsConfig]:
+        seen: set[str] = set()
+        normalized: list[StationShiftsConfig] = []
+        for cfg in configs:
+            sid = cfg.station_id.strip()
+            if not sid:
+                raise ValueError("station_id cannot be empty")
+            if sid in seen:
+                raise ValueError(f"Duplicate shift config for station '{sid}'")
+            seen.add(sid)
+            normalized.append(cfg.model_copy(update={"station_id": sid}))
+        if DEFAULT_STATION_KEY not in seen:
+            normalized.insert(0, default_shift_config())
+
+        now = _now_iso()
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM shift_configs")
+            self._conn.executemany(
+                "INSERT INTO shift_configs (station_id, shifts_json, updated_at) VALUES (?, ?, ?)",
+                [
+                    (cfg.station_id, json.dumps([s.model_dump() for s in cfg.shifts], ensure_ascii=False), now)
+                    for cfg in normalized
+                ],
+            )
+            self._shift_cache = {cfg.station_id: list(cfg.shifts) for cfg in normalized}
+        return self.list_shift_configs()
+
+    # ---- 业务事件记录（供工序违规、合规计数、抓拍取证与班次冻结快照） ----
 
     def insert_event(
         self,
@@ -343,15 +439,25 @@ class AppDatabase:
         task_id: str | None = None,
         image_path: str | None = None,
         detail: dict[str, Any] | None = None,
+        station_id: str | None = None,
+        outcome: str | None = None,
+        event_dt: datetime | None = None,
     ) -> str:
         event_id = uuid.uuid4().hex[:16]
+        resolved_station = (station_id or "").strip() or stream_id
+        dt_local = event_dt.astimezone() if event_dt is not None else datetime.now().astimezone()
+        ts_iso = dt_local.astimezone(UTC).isoformat(timespec="milliseconds")
         with self._lock:
+            shifts = self._shift_cache.get(resolved_station) or self._shift_cache.get(DEFAULT_STATION_KEY) or []
+            biz_date, shift_id, shift_name = resolve_shift_for_timestamp(dt_local, shifts)
             self._conn.execute(
-                "INSERT INTO events (id, ts, stream_id, event_type, level, summary, task_id, image_path, detail_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO events "
+                "(id, ts, stream_id, event_type, level, summary, task_id, image_path, detail_json, "
+                "station_id, outcome, biz_date, shift_id, shift_name) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     event_id,
-                    _now_iso(),
+                    ts_iso,
                     stream_id,
                     event_type,
                     level.upper(),
@@ -359,10 +465,183 @@ class AppDatabase:
                     task_id,
                     image_path,
                     json.dumps(detail or {}, ensure_ascii=False),
+                    resolved_station,
+                    outcome,
+                    biz_date,
+                    shift_id,
+                    shift_name,
                 ),
             )
             self._conn.commit()
         return event_id
+
+    def get_event_by_id(self, event_id: str) -> dict[str, Any] | None:
+        row = self._get_read_conn().execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        if row is None:
+            return None
+        item = _row_to_dict(row)
+        item["detail"] = _parse_json_dict(item.pop("detail_json", None))
+        return item
+
+    def _build_stats_filter(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        station_id: str | None = None,
+        shift_id: str | None = None,
+        outcome: str | None = None,
+    ) -> tuple[str, list[Any]]:
+        clauses = ["outcome IN ('compliant', 'non_compliant')", "biz_date >= ?", "biz_date <= ?"]
+        params: list[Any] = [start_date, end_date]
+        if station_id:
+            clauses.append("station_id = ?")
+            params.append(station_id)
+        if shift_id:
+            clauses.append("shift_id = ?")
+            params.append(shift_id)
+        if outcome in ("compliant", "non_compliant"):
+            clauses.append("outcome = ?")
+            params.append(outcome)
+        return f"WHERE {' AND '.join(clauses)}", params
+
+    def query_stats_summary(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        station_id: str | None = None,
+        shift_id: str | None = None,
+    ) -> dict[str, Any]:
+        conn = self._get_read_conn()
+        where, params = self._build_stats_filter(
+            start_date=start_date,
+            end_date=end_date,
+            station_id=station_id,
+            shift_id=shift_id,
+        )
+
+        # 1) 总体 KPI
+        kpi_row = conn.execute(
+            "SELECT "  # noqa: S608 - WHERE 子句仅拼接固定条件模板，条件值全参数化
+            "SUM(CASE WHEN outcome = 'compliant' THEN 1 ELSE 0 END) AS compliant, "
+            "SUM(CASE WHEN outcome = 'non_compliant' THEN 1 ELSE 0 END) AS non_compliant "
+            f"FROM events {where}",
+            params,
+        ).fetchone()
+        compliant = int(kpi_row["compliant"] or 0) if kpi_row else 0
+        non_compliant = int(kpi_row["non_compliant"] or 0) if kpi_row else 0
+        total = compliant + non_compliant
+        rate = round(compliant / total * 100.0, 1) if total > 0 else 0.0
+
+        # 2) 按日/班次趋势序列
+        trend_rows = conn.execute(
+            "SELECT biz_date, COALESCE(shift_id, 'unassigned') AS shift_id, "  # noqa: S608 - 条件全参数化
+            "COALESCE(MAX(shift_name), '未分配') AS shift_name, "
+            "SUM(CASE WHEN outcome = 'compliant' THEN 1 ELSE 0 END) AS compliant, "
+            "SUM(CASE WHEN outcome = 'non_compliant' THEN 1 ELSE 0 END) AS non_compliant "
+            f"FROM events {where} "
+            "GROUP BY biz_date, shift_id "
+            "ORDER BY biz_date ASC, shift_id ASC",
+            params,
+        ).fetchall()
+        trend = [
+            {
+                "biz_date": str(r["biz_date"]),
+                "shift_id": str(r["shift_id"]),
+                "shift_name": str(r["shift_name"]),
+                "compliant": int(r["compliant"] or 0),
+                "non_compliant": int(r["non_compliant"] or 0),
+                "total": int(r["compliant"] or 0) + int(r["non_compliant"] or 0),
+            }
+            for r in trend_rows
+        ]
+
+        # 3) 按工位汇总明细
+        st_rows = conn.execute(
+            "SELECT COALESCE(station_id, stream_id) AS station_id, "  # noqa: S608 - 条件全参数化
+            "SUM(CASE WHEN outcome = 'compliant' THEN 1 ELSE 0 END) AS compliant, "
+            "SUM(CASE WHEN outcome = 'non_compliant' THEN 1 ELSE 0 END) AS non_compliant "
+            f"FROM events {where} "
+            "GROUP BY COALESCE(station_id, stream_id) "
+            "ORDER BY non_compliant DESC, station_id ASC",
+            params,
+        ).fetchall()
+        stations: list[dict[str, Any]] = []
+        for r in st_rows:
+            c_cnt = int(r["compliant"] or 0)
+            nc_cnt = int(r["non_compliant"] or 0)
+            s_total = c_cnt + nc_cnt
+            stations.append(
+                {
+                    "station_id": str(r["station_id"]),
+                    "compliant": c_cnt,
+                    "non_compliant": nc_cnt,
+                    "total": s_total,
+                    "compliance_rate": round(c_cnt / s_total * 100.0, 1) if s_total > 0 else 0.0,
+                }
+            )
+
+        # 4) 可筛选工位与班次集合（合并配置与历史数据）
+        station_set: set[str] = set()
+        for r in conn.execute("SELECT DISTINCT COALESCE(station_id, stream_id) AS sid FROM events").fetchall():
+            if r["sid"]:
+                station_set.add(str(r["sid"]))
+        for r in conn.execute("SELECT stream_id, config_json FROM streams").fetchall():
+            cfg = _parse_json_dict(r["config_json"])
+            sid = str(cfg.get("station_id") or "").strip() or str(r["stream_id"])
+            if sid:
+                station_set.add(sid)
+
+        shift_map: dict[str, str] = {}
+        for cfg in self.list_shift_configs():
+            for slot in cfg.shifts:
+                shift_map.setdefault(slot.shift_id, slot.name)
+        for r in conn.execute("SELECT DISTINCT shift_id, shift_name FROM events WHERE shift_id IS NOT NULL").fetchall():
+            shift_map.setdefault(str(r["shift_id"]), str(r["shift_name"] or r["shift_id"]))
+
+        return {
+            "kpi": {
+                "compliant": compliant,
+                "non_compliant": non_compliant,
+                "total": total,
+                "compliance_rate": rate,
+            },
+            "trend": trend,
+            "stations": stations,
+            "available_stations": sorted(station_set),
+            "available_shifts": [{"shift_id": k, "shift_name": v} for k, v in sorted(shift_map.items())],
+        }
+
+    def query_stats_events(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        station_id: str | None = None,
+        shift_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        where, params = self._build_stats_filter(
+            start_date=start_date,
+            end_date=end_date,
+            station_id=station_id,
+            shift_id=shift_id,
+            outcome=outcome,
+        )
+        rows = (
+            self._get_read_conn()
+            .execute(f"SELECT * FROM events {where} ORDER BY ts DESC LIMIT ?", [*params, limit])  # noqa: S608 - 条件全参数化
+            .fetchall()
+        )
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = _row_to_dict(row)
+            item["detail"] = _parse_json_dict(item.pop("detail_json", None))
+            item["has_snapshot"] = bool(item.get("image_path") and Path(str(item["image_path"])).exists())
+            items.append(item)
+        return items
 
     def query_events(
         self,

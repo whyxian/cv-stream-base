@@ -108,6 +108,7 @@ class MultiCamCoAlertRule:
                     "frame_ids": {s.stream_id: s.frame_id for s in participants},
                 },
                 voice=voice,
+                outcome="non_compliant",
             )
         ]
 

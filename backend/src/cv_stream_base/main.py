@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, cast
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from cv_stream_base import __version__
-from cv_stream_base.api import api_ok, logs_router, register_exception_handlers, streams_router
+from cv_stream_base.api import api_ok, logs_router, register_exception_handlers, stats_router, streams_router
 from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
@@ -53,6 +54,25 @@ def _builtin_default_services() -> list[InferenceServiceConfig]:
     ]
 
 
+def _env_flag_enabled(name: str, *, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _try_load_demo_bundle(enable_demos: bool | None) -> Any | None:
+    """按开关软加载独立 demos 包；删除 demos/ 目录或关闭开关时零报错返回 None。"""
+    enabled = _env_flag_enabled("CV_ENABLE_DEMOS", default=True) if enable_demos is None else enable_demos
+    if not enabled:
+        return None
+    try:
+        from cv_stream_base.demos import load_demo_bundle
+    except ImportError:
+        return None
+    return load_demo_bundle()
+
+
 def create_app(
     settings: AppSettings | None = None,
     *,
@@ -62,23 +82,34 @@ def create_app(
     extra_multi_rules: dict[str, RuleSpec] | None = None,
     extra_overlay_layers: Sequence[OverlayLayer] | None = None,
     auto_start_streams: bool = True,
+    enable_demos: bool | None = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
     set_default_locale(cfg.locale)
-    inference_specs = {**BUILTIN_INFERENCE_SPECS, **(extra_inference_specs or {})}
+    demo_bundle = _try_load_demo_bundle(enable_demos)
+    demo_inf_specs: dict[str, InferenceSpec] = dict(demo_bundle.inference_specs) if demo_bundle else {}
+    demo_single_rules: dict[str, RuleSpec] = dict(demo_bundle.single_rule_specs) if demo_bundle else {}
+    demo_multi_rules: dict[str, RuleSpec] = dict(demo_bundle.multi_rule_specs) if demo_bundle else {}
+    demo_layers: tuple[OverlayLayer, ...] = tuple(demo_bundle.overlay_layers) if demo_bundle else ()
+
+    inference_specs = {**BUILTIN_INFERENCE_SPECS, **demo_inf_specs, **(extra_inference_specs or {})}
     inferences = {
         **BUILTIN_INFERENCE_CLIENTS,
+        **{k: spec.factory for k, spec in demo_inf_specs.items()},
         **{k: spec.factory for k, spec in (extra_inference_specs or {}).items()},
         **(extra_inferences or {}),
     }
-    single_rule_specs = {**BUILTIN_SINGLE_RULE_SPECS, **(extra_single_rules or {})}
-    multi_rule_specs = {**BUILTIN_MULTI_RULE_SPECS, **(extra_multi_rules or {})}
+    single_rule_specs = {**BUILTIN_SINGLE_RULE_SPECS, **demo_single_rules, **(extra_single_rules or {})}
+    multi_rule_specs = {**BUILTIN_MULTI_RULE_SPECS, **demo_multi_rules, **(extra_multi_rules or {})}
+    merged_overlay_layers: tuple[OverlayLayer, ...] = (*demo_layers, *(extra_overlay_layers or ()))
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
         # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
         db = AppDatabase(cfg.storage.db_path)
-        log_hub = LogHub(cfg.logging, db=db)
+        if demo_bundle is not None and demo_bundle.seed_on_startup is not None and auto_start_streams:
+            demo_bundle.seed_on_startup(db)
+        log_hub = LogHub(cfg.logging, db=db, events_retention_days=cfg.storage.events_retention_days)
         sys_log = log_hub.get_logger("api_server")
 
         service_registry = InferenceServiceRegistry(
@@ -89,11 +120,19 @@ def create_app(
         service_registry.configure(db.list_inference_services())
 
         rule_state_hub = RuleStateHub()
+
+        def _resolve_station(stream_id: str) -> str:
+            st = db.get_stream(stream_id)
+            if st is not None and st.station_id.strip():
+                return st.station_id.strip()
+            return stream_id
+
         coordinator = RuleCoordinator(
             multi_rule_specs=multi_rule_specs,
             log_hub=log_hub,
             db=db,
             rule_state_hub=rule_state_hub,
+            station_resolver=_resolve_station,
         )
         db.seed_multi_rules_if_empty(cfg.multi_stream_rules)
         coordinator.configure(db.list_multi_rules())
@@ -107,7 +146,7 @@ def create_app(
             multi_rule_specs=multi_rule_specs,
             rule_coordinator=coordinator,
             rule_state_hub=rule_state_hub,
-            extra_overlay_layers=extra_overlay_layers,
+            extra_overlay_layers=merged_overlay_layers or None,
         )
 
         fastapi_app.state.settings = cfg
@@ -156,6 +195,7 @@ def create_app(
 
     app.include_router(streams_router)
     app.include_router(logs_router)
+    app.include_router(stats_router)
 
     @app.get("/api/health", tags=["system"])
     def health(request: Request) -> JSONResponse:

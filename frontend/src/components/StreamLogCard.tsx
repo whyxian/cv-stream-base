@@ -43,7 +43,9 @@ export function StreamLogCard({
 
   const expandedSnapshot = expandedRuleKey ? statesByKey[expandedRuleKey] : undefined;
   const expandedSpec = expandedSnapshot
-    ? meta?.single_rules.find((r) => r.name === expandedSnapshot.rule_name)?.state_machine
+    ? (expandedSnapshot.scope === "multi" ? meta?.multi_rules : meta?.single_rules)?.find(
+        (r) => r.name === expandedSnapshot.rule_name,
+      )?.state_machine
     : undefined;
 
   return (

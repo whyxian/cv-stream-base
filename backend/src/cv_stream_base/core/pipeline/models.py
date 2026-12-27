@@ -73,6 +73,7 @@ class AlgoAlert:
     message_key: str | None = None
     message_params: dict[str, Any] = field(default_factory=dict)
     voice: VoicePayload | None = None
+    outcome: Literal["compliant", "non_compliant"] | None = None
 
 
 @dataclass(slots=True)

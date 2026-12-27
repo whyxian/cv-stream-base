@@ -521,6 +521,7 @@ class PipelineManager:
         ing = m["ingest"] if m else {}
         return {
             "stream_id": pipeline.stream_id if pipeline else cfg.stream_id,
+            "station_id": cfg.station_id,
             "name": pipeline.name if pipeline else cfg.name,
             "rtsp_url": sanitize_url(cfg.rtsp_url),
             "enabled": cfg.enabled,

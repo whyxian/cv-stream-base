@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import {
+  BarChart3,
   Cctv,
   Check,
   Columns2,
@@ -18,6 +19,7 @@ import {
   InferenceServicesEditor,
   MultiRulesEditor,
   SegmentedTabs,
+  StatsWorkspace,
   StreamConfigWorkspace,
   StreamLogCard,
   StreamWall,
@@ -32,11 +34,12 @@ import { useRuleStateStore } from "./stores/useRuleStateStore";
 import { useStreamStore } from "./stores/useStreamStore";
 import type { StreamsMeta } from "./types";
 
-type AppNavView = "monitor" | "services" | "cameras" | "rules";
+type AppNavView = "monitor" | "stats" | "services" | "cameras" | "rules";
 type DemoMode = "control-room" | "workstation-cards";
 
 const TAG_KEYS = {
   monitor: "ui.nav.monitor_tag",
+  stats: "ui.nav.stats_tag",
   services: "ui.nav.services_tag",
   cameras: "ui.nav.cameras_tag",
   rules: "ui.nav.rules_tag",
@@ -309,6 +312,7 @@ export function App() {
     divider?: boolean;
   }> = [
     { id: "monitor", label: t("ui.nav.monitor"), icon: Monitor },
+    { id: "stats", label: t("ui.nav.stats"), icon: BarChart3 },
     { id: "services", label: t("ui.nav.services"), icon: Cpu, divider: true },
     { id: "cameras", label: t("ui.nav.cameras"), icon: Cctv },
     { id: "rules", label: t("ui.nav.rules"), icon: GitMerge },
@@ -509,6 +513,8 @@ export function App() {
                 ))}
               </div>
             ))}
+
+          {activeView === "stats" && <StatsWorkspace />}
 
           {activeView === "services" && (
             <InferenceServicesEditor

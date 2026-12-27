@@ -18,4 +18,5 @@ export {
 export { StreamLogCard, type StreamLogCardProps } from "./StreamLogCard";
 export { StreamPlayer, type StreamPlayerProps } from "./StreamPlayer";
 export { StreamWall, type StreamWallProps } from "./StreamWall";
+export { StatsWorkspace } from "./stats/StatsWorkspace";
 export { VoiceControlButton } from "./VoiceControlButton";

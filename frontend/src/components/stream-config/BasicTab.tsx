@@ -34,7 +34,7 @@ export function BasicTab({
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="space-y-1">
           <label htmlFor="basic-stream-id" className="block font-medium text-(--plt-silver)">
             {t("ui.modal.stream_id_label")}
@@ -46,6 +46,18 @@ export function BasicTab({
             onChange={(e) => onChange({ ...draft, stream_id: e.target.value.trim() })}
             placeholder={t("ui.modal.stream_id_placeholder")}
             className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white disabled:opacity-50"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="basic-station-id" className="block font-medium text-(--plt-silver)">
+            {t("ui.modal.station_id_label")}
+          </label>
+          <input
+            id="basic-station-id"
+            value={draft.station_id ?? ""}
+            onChange={(e) => onChange({ ...draft, station_id: e.target.value.trim() })}
+            placeholder={t("ui.modal.station_id_placeholder")}
+            className="plt-mono w-full rounded-sm border border-(--plt-hairline) bg-(--plt-floor) px-3 py-1.5 text-(--plt-ink-on-dark) outline-none focus:border-white"
           />
         </div>
         <div className="space-y-1">

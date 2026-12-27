@@ -231,7 +231,9 @@ class LoiteringRule:
 ```
 
 - **跨摄像头规则**：实现 `MultiStreamRule`（`evaluate(snapshots, *, trigger_stream_id, stream_ids)`），注册时设 `scope="multi"` 并放入 `BUILTIN_MULTI_RULE_SPECS`；`RuleCoordinator` 会按配置自动过滤各流快照并剥离 `rendered_image` 节省内存。
+- **合规 / 不合规统计打标（`AlgoAlert.outcome`）**：任何单流或跨流规则在返回的 `AlgoAlert` 中设置 `outcome="compliant"` 或 `outcome="non_compliant"` 即可自动进入 SQLite `events` 表与「数据统计」看板（`outcome=None` 仅作过程日志，不计入统计）；入库瞬间自动根据摄像头 `station_id`（缺省回退 `stream_id`）及工位班次冻结 `biz_date`、`shift_id`、`shift_name`。
 - **可视化状态机**：若单流/跨流规则需要前端展示进度条或 DAG 状态图，附加 `state_machine=StateMachineSpec(...)` 并实现 `get_state_snapshot()`，详见 [API 契约与状态机扩展规范](./api-and-fsm-spec.md)。
+- **零侵入参考示例包（`demos/`）**：[backend/src/cv_stream_base/demos/](../backend/src/cv_stream_base/demos/README.md) 提供了经 `create_app()` 注入的完整参考（4 个场景驱动、单工位双视角与四路全串联跨工位联合 FSM、无状态 `OverlayLayer`、`http_server_example.py` 及 14 天历史统计播种器），支持 `CV_ENABLE_DEMOS=false` 一键关闭或整目录删除。
 
 ### 5.2 自定义画面叠加图层（`OverlayLayer`）
 

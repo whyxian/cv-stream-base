@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -39,12 +40,14 @@ class RuleCoordinator:
         log_hub: LogHub | None = None,
         db: AppDatabase | None = None,
         rule_state_hub: RuleStateHub | None = None,
+        station_resolver: Callable[[str], str] | None = None,
     ) -> None:
         self._specs = dict(multi_rule_specs)
         self._log_hub = log_hub
         self._log = log_hub.get_logger("rule_coordinator") if log_hub else None
         self._db = db
         self._rule_state_hub = rule_state_hub
+        self._station_resolver = station_resolver
         self._lock = threading.RLock()
         self._latest: dict[str, FrameInferenceSnapshot] = {}
         self._rules: dict[str, _RegisteredMultiRule] = {}
@@ -165,6 +168,12 @@ class RuleCoordinator:
                         if callable(get_state_fn):
                             rule_state = get_state_fn()
                             if isinstance(rule_state, RuleStateSnapshot):
+                                if not rule_state.owner_id:
+                                    rule_state = replace(
+                                        rule_state,
+                                        owner_id=reg.config.rule_id,
+                                        stream_ids=list(reg.config.stream_ids),
+                                    )
                                 pending_states.append(rule_state)
             except Exception as exc:
                 if self._log is not None:
@@ -230,12 +239,15 @@ class RuleCoordinator:
                     voice=voice_dict,
                 )
 
-        # 跨流联合告警优先通过 LogHub 异步队列归档至 SQLite events 表，兼容未升级 LogHub 时回退同步写库
-        if alert.level in ("WARNING", "ERROR"):
+        # 跨流联合告警或带 outcome 的统计事件优先通过 LogHub 异步队列归档至 SQLite events 表
+        if alert.outcome is not None or alert.level in ("WARNING", "ERROR"):
             summary = (
                 entry.message
                 if entry is not None
                 else (t(alert.message_key, **alert.message_params) if alert.message_key else alert.message)
+            )
+            resolved_station = (
+                self._station_resolver(snapshot.stream_id) if self._station_resolver is not None else snapshot.stream_id
             )
             record_fn = getattr(self._log_hub, "record_event", None) if self._log_hub is not None else None
             if callable(record_fn):
@@ -245,6 +257,8 @@ class RuleCoordinator:
                     level=alert.level,
                     summary=summary,
                     detail=detail,
+                    station_id=resolved_station,
+                    outcome=alert.outcome,
                 )
             elif self._db is not None:
                 self._db.insert_event(
@@ -253,4 +267,6 @@ class RuleCoordinator:
                     level=alert.level,
                     summary=summary,
                     detail=detail,
+                    station_id=resolved_station,
+                    outcome=alert.outcome,
                 )

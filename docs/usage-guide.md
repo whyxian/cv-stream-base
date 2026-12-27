@@ -68,7 +68,7 @@ PUBLIC_HOST=127.0.0.1 docker compose up -d --build
 # 2) 局域网部署（替换为工控机/服务器真实局域网 IP，确保其他机器可播放 WebRTC）
 PUBLIC_HOST=192.168.1.50 docker compose up -d --build
 
-# 3) 附带 Mock RTSP 测试流一键启动（自动扫描 mock_videos/，空目录生成 2 路合成流）
+# 3) 附带 Mock RTSP 测试流一键启动（自动扫描 mock_videos/，空目录生成 4 路全场景合成流）
 PUBLIC_HOST=127.0.0.1 docker compose --profile mock up -d --build
 ```
 
@@ -310,6 +310,7 @@ log.biz_error(
 |---|---|---|
 | `PUBLIC_HOST` | 宿主机/服务器局域网 IP（用于 Docker 注入 `MTX_WEBRTCADDITIONALHOSTS` 与返回播放地址） | `127.0.0.1` |
 | `CV_API_TOKEN` | 可选 API 鉴权令牌（设置后所有受保护 REST/日志/指标/SSE 接口强制校验；支持 `CV_SERVER_API_TOKEN` 别名） | `""`（不启用） |
+| `CV_ENABLE_DEMOS` | 是否软加载独立 `demos/` 全场景示例包（设 `false` 可一键关闭全部 Demo 驱动、规则与自动播种） | `true` |
 | `CV_LOCALE` | 后端默认语言（`zh-CN` / `en-US`） | `zh-CN` |
 | `CV_STORAGE_DB_PATH` | SQLite 数据库路径 | `data/cv_stream.db` |
 | `CV_LOG_ROOT_DIR` | 三层日志根目录 | `logs` |
@@ -341,7 +342,7 @@ log.biz_error(
 
 ```bash
 make check          # 一键运行全部检查（后端 + 前端 + 基础设施）
-make check-backend  # ruff check + ruff format --check + pyright + pytest (110项)
+make check-backend  # ruff check + ruff format --check + pyright + pytest (141项)
 make check-frontend # biome check + tsc --noEmit + vitest run (26项) + vite build
 make check-infra    # docker compose config + .githooks 语法检查
 make format         # 一键格式化前后端代码

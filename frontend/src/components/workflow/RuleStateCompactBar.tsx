@@ -25,24 +25,39 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
 
-  // 1) 筛选当前摄像头下所有具备状态机拓扑定义的单流规则快照
+  // 1) 筛选当前摄像头下的单流状态机及该摄像头参与的跨摄像头状态机（先单流后跨流）
   const items = useMemo(() => {
     if (!streamId || !meta) return [];
-    const specByRule = new Map<string, StateMachineSpec>();
+    const singleMap = new Map<string, { spec: StateMachineSpec; label: string }>();
     for (const rule of meta.single_rules) {
       if (rule.state_machine) {
-        specByRule.set(rule.name, rule.state_machine);
+        singleMap.set(rule.name, { spec: rule.state_machine, label: rule.label });
       }
     }
-    const result: Array<{ snapshot: RuleStateSnapshot; spec: StateMachineSpec }> = [];
+    const multiMap = new Map<string, { spec: StateMachineSpec; label: string }>();
+    for (const rule of meta.multi_rules) {
+      if (rule.state_machine) {
+        multiMap.set(rule.name, { spec: rule.state_machine, label: rule.label });
+      }
+    }
+    const singles: Array<{ snapshot: RuleStateSnapshot; spec: StateMachineSpec; label: string }> =
+      [];
+    const multis: Array<{ snapshot: RuleStateSnapshot; spec: StateMachineSpec; label: string }> =
+      [];
     for (const snap of Object.values(statesByKey)) {
-      if (snap.scope !== "single" || snap.owner_id !== streamId) continue;
-      const spec = specByRule.get(snap.rule_name);
-      if (spec) {
-        result.push({ snapshot: snap, spec });
+      if (snap.scope === "single" && snap.owner_id === streamId) {
+        const entry = singleMap.get(snap.rule_name);
+        if (entry) {
+          singles.push({ snapshot: snap, spec: entry.spec, label: entry.label });
+        }
+      } else if (snap.scope === "multi" && snap.stream_ids.includes(streamId)) {
+        const entry = multiMap.get(snap.rule_name);
+        if (entry) {
+          multis.push({ snapshot: snap, spec: entry.spec, label: entry.label });
+        }
       }
     }
-    return result;
+    return [...singles, ...multis];
   }, [streamId, meta, statesByKey]);
 
   const activeItem = items.length > 0 ? items[selectedIdx % items.length] : null;
@@ -74,9 +89,9 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
       onDoubleClick={(e) => e.stopPropagation()}
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        {/* 多规则切换胶囊 */}
+        {/* 多规则切换胶囊（单流 + 参与的跨流状态机统一轮换） */}
         {items.length > 1 && (
-          <Tooltip label={t("ui.fsm.switch_rule")}>
+          <Tooltip label={`${activeItem.label} · ${t("ui.fsm.switch_rule")}`}>
             <button
               type="button"
               onClick={() => setSelectedIdx((prev) => (prev + 1) % items.length)}
@@ -84,6 +99,15 @@ export function RuleStateCompactBar({ streamId, onExpand }: RuleStateCompactBarP
             >
               {(selectedIdx % items.length) + 1}/{items.length}
             </button>
+          </Tooltip>
+        )}
+
+        {/* 跨摄像头联合状态机标识 */}
+        {snapshot.scope === "multi" && (
+          <Tooltip label={activeItem.label}>
+            <span className="shrink-0 rounded-xs border border-[#2b95d6]/50 bg-[#2b95d6]/15 px-1 py-0.5 text-[9px] leading-none font-medium text-[#7cc4f0]">
+              {t("ui.fsm.multi_badge")}
+            </span>
           </Tooltip>
         )}
 

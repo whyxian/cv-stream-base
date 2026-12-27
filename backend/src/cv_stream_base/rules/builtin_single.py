@@ -44,6 +44,7 @@ def _warn(
     msg_params: dict[str, Any] | None = None,
     detail: dict[str, Any] | None = None,
     voice: VoicePayload | None = None,
+    outcome: Literal["compliant", "non_compliant"] | None = "non_compliant",
 ) -> list[AlgoAlert]:
     return [
         AlgoAlert(
@@ -52,6 +53,7 @@ def _warn(
             level="WARNING",
             detail={"rule": rule, **(detail or {})},
             voice=voice,
+            outcome=outcome,
         )
     ]
 
@@ -307,6 +309,16 @@ class ActionSequenceRule(_BaseStateMachineRule):
             else:
                 self._step_index += 1
                 self._status = "completed" if self._step_index == len(_ACTION_STEP_IDS) - 1 else "active"
+                if self._status == "completed":
+                    alerts = [
+                        AlgoAlert(
+                            message_key="log.biz.rule_action_cycle_ok",
+                            message_params={"cycle": self._cycle_count + 1},
+                            level="INFO",
+                            detail={"rule": self._rule_name, "state": "E", "cycle_count": self._cycle_count + 1},
+                            outcome="compliant",
+                        )
+                    ]
             self._touch_entry(snapshot)
             self._timeout_alerted = False
         elif self._status != "completed" and elapsed >= self._step_timeout_sec and not self._timeout_alerted:
@@ -410,6 +422,16 @@ class QcBranchFlowRule(_BaseStateMachineRule):
                     f"{snapshot.stream_id}:qc_branch:scrap",
                     max(5.0, self._step_interval * 2),
                 )
+            elif scenario[self._step_index] == "D1":
+                alerts = [
+                    AlgoAlert(
+                        message_key="log.biz.rule_qc_pass",
+                        message_params={"cycle": self._cycle_count + 1},
+                        level="INFO",
+                        detail={"rule": self._rule_name, "state": "D1", "cycle_count": self._cycle_count + 1},
+                        outcome="compliant",
+                    )
+                ]
 
         cur = scenario[self._step_index]
         if cur == "D2":
