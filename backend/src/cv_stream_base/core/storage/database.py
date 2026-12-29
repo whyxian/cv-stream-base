@@ -49,6 +49,15 @@ def _parse_json_dict(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def _parse_json_list(raw: Any) -> list[str]:
+    if isinstance(raw, str) and raw:
+        with contextlib.suppress(json.JSONDecodeError):
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed if item]
+    return []
+
+
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     keys = row.keys()
     return {k: row[k] for k in keys}
@@ -126,13 +135,14 @@ class AppDatabase:
                 CREATE TABLE IF NOT EXISTS biz_logs (
                     id TEXT PRIMARY KEY, ts TEXT NOT NULL, date_str TEXT NOT NULL, level TEXT NOT NULL,
                     stream_id TEXT, stream_name TEXT, message TEXT NOT NULL, message_key TEXT,
-                    message_params TEXT, error_code TEXT, hint TEXT, repeat_count INTEGER NOT NULL DEFAULT 1
+                    message_params TEXT, error_code TEXT, hint TEXT, repeat_count INTEGER NOT NULL DEFAULT 1,
+                    rule_id TEXT, rule_name TEXT, rule_scope TEXT, related_stream_ids TEXT
                 )
                 """
             )
-            # 2.1) 兼容升级旧版 SQLite 数据库：若缺失国际化结构化字段则自动补列，零数据迁移成本
+            # 2.1) 兼容升级旧版 SQLite 数据库：若缺失国际化或规则来源字段则自动补列，零数据迁移成本
             existing_cols = {row["name"] for row in cur.execute("PRAGMA table_info(biz_logs)").fetchall()}
-            for col in ("message_key", "message_params"):
+            for col in ("message_key", "message_params", "rule_id", "rule_name", "rule_scope", "related_stream_ids"):
                 if col not in existing_cols:
                     cur.execute(f"ALTER TABLE biz_logs ADD COLUMN {col} TEXT")
 
@@ -291,12 +301,16 @@ class AppDatabase:
     def insert_biz_log(self, entry: BizLogEntry, date_str: str) -> None:
         with self._lock:
             params_json = json.dumps(entry.message_params, ensure_ascii=False) if entry.message_params else None
+            related_json = (
+                json.dumps(entry.related_stream_ids, ensure_ascii=False) if entry.related_stream_ids else None
+            )
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO biz_logs (
                     id, ts, date_str, level, stream_id, stream_name,
-                    message, message_key, message_params, error_code, hint, repeat_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    message, message_key, message_params, error_code, hint, repeat_count,
+                    rule_id, rule_name, rule_scope, related_stream_ids
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     entry.id,
@@ -311,6 +325,10 @@ class AppDatabase:
                     entry.error_code,
                     entry.hint,
                     entry.repeat_count,
+                    entry.rule_id,
+                    entry.rule_name,
+                    entry.rule_scope,
+                    related_json,
                 ),
             )
             self._conn.commit()
@@ -332,27 +350,32 @@ class AppDatabase:
         for expr, val in (
             ("date_str >= ?", start_date),
             ("date_str <= ?", end_date),
-            ("stream_id = ?", stream_id),
             ("level = ?", level.upper() if level else None),
             ("error_code = ?", error_code),
         ):
             if val:
                 clauses.append(expr)
                 params.append(val)
+        if stream_id:
+            esc_sid = stream_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append("(stream_id = ? OR COALESCE(related_stream_ids, '') LIKE ? ESCAPE '\\')")
+            params.extend([stream_id, f'%"{esc_sid}"%'])
         if keyword:
             escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             clauses.append(
                 "(message LIKE ? ESCAPE '\\' OR COALESCE(error_code, '') LIKE ? ESCAPE '\\' "
-                "OR COALESCE(stream_name, '') LIKE ? ESCAPE '\\')"
+                "OR COALESCE(stream_name, '') LIKE ? ESCAPE '\\' OR COALESCE(rule_name, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(rule_id, '') LIKE ? ESCAPE '\\')"
             )
             like = f"%{escaped}%"
-            params.extend([like, like, like])
+            params.extend([like, like, like, like, like])
 
         # 2) 先按时间倒序截断最新 limit 条，再在内存中反转为正序，既保证性能又符合日志从旧到新的阅读习惯
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
             "SELECT id, ts, level, stream_id, stream_name, message, "  # noqa: S608 - WHERE 子句仅拼接固定条件模板，条件值全参数化
-            "message_key, message_params, error_code, hint, repeat_count "
+            "message_key, message_params, error_code, hint, repeat_count, "
+            "rule_id, rule_name, rule_scope, related_stream_ids "
             f"FROM biz_logs {where} ORDER BY ts DESC LIMIT ?"
         )
         rows = self._get_read_conn().execute(sql, [*params, limit]).fetchall()
@@ -360,6 +383,7 @@ class AppDatabase:
         for row in reversed(rows):
             data = _row_to_dict(row)
             data["message_params"] = _parse_json_dict(data.get("message_params"))
+            data["related_stream_ids"] = _parse_json_list(data.get("related_stream_ids"))
             entries.append(BizLogEntry(**data))
         return entries
 

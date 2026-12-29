@@ -44,6 +44,7 @@ class StreamPipeline:
         ffmpeg_bin: str,
         log_hub: LogHub,
         rules: list[StreamRule] | None = None,
+        rule_names: Sequence[str] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
         rule_state_hub: RuleStateHub | None = None,
         db: AppDatabase | None = None,
@@ -55,6 +56,7 @@ class StreamPipeline:
         self.config, self.stream_id, self.name = config, config.stream_id, config.name
         self._inference_client = inference_client
         self._rules: list[StreamRule] = list(rules or [])
+        self._rule_names: list[str] = list(rule_names or [])
         self._rule_coordinator, self._rule_state_hub, self._db = rule_coordinator, rule_state_hub, db
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
@@ -241,10 +243,16 @@ class StreamPipeline:
         trace_id: str,
         *,
         image_path: str | None = None,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: str | None = None,
     ) -> None:
         v = alert.voice
         voice = v.to_dict(fallback_text=t(v.text_key, **v.text_params) if v.text_key else "") if v else None
         log_fn = {"ERROR": self._log.biz_error, "WARNING": self._log.biz_warning}.get(alert.level, self._log.biz_info)
+        resolved_rule = rule_id or (str(alert.detail.get("rule") or "").strip() or None)
+        resolved_name = rule_name or resolved_rule
+        resolved_scope = "single" if (rule_scope == "single" or (rule_scope is None and resolved_rule)) else None
         entry = log_fn(
             alert.message,
             message_key=alert.message_key,
@@ -253,6 +261,9 @@ class StreamPipeline:
             frame_id=frame_id,
             trace_id=trace_id,
             voice=voice,
+            rule_id=resolved_rule,
+            rule_name=resolved_name,
+            rule_scope=resolved_scope,
         )
         if alert.outcome is None and alert.level not in ("WARNING", "ERROR"):
             return
@@ -326,14 +337,18 @@ class StreamPipeline:
             wall_ts=packet.capture_ts,
             result=result,
         )
-        all_alerts: list[AlgoAlert] = list(result.alerts)
+        tagged_alerts: list[tuple[AlgoAlert, str | None, str | None, str | None]] = [
+            (a, None, None, None) for a in result.alerts
+        ]
         with self._rule_lock:
             if self._is_active(run_gen, stop_event):
                 for idx, rule in enumerate(self._rules):
                     if not self._is_active(run_gen, stop_event):
                         break
                     try:
-                        all_alerts.extend(rule.evaluate(snapshot))
+                        r_name = self._rule_names[idx] if idx < len(self._rule_names) else None
+                        emitted = rule.evaluate(snapshot)
+                        tagged_alerts.extend((a, r_name, r_name, "single") for a in emitted)
                         get_state = getattr(rule, "get_state_snapshot", None)
                         if self._rule_state_hub is not None and callable(get_state):
                             rs = get_state()
@@ -370,15 +385,25 @@ class StreamPipeline:
                 with contextlib.suppress(Exception):
                     self.publisher.push(packet.image)
 
-        if self._is_active(run_gen, stop_event) and all_alerts:
+        if self._is_active(run_gen, stop_event) and tagged_alerts:
             snapshot_path: str | None = None
-            if self._alert_snapshot_dir is not None and any(a.level in ("WARNING", "ERROR") for a in all_alerts):
+            if self._alert_snapshot_dir is not None and any(
+                a.level in ("WARNING", "ERROR") for a, _, _, _ in tagged_alerts
+            ):
                 snapshot_path = self._save_alert_snapshot(rendered_frame, packet.frame_id, trace_id)
-            for idx, alert in enumerate(all_alerts):
+            for idx, (alert, r_id, r_name, r_scope) in enumerate(tagged_alerts):
                 if not self._is_active(run_gen, stop_event):
                     break
                 try:
-                    self._dispatch_alert(alert, packet.frame_id, trace_id, image_path=snapshot_path)
+                    self._dispatch_alert(
+                        alert,
+                        packet.frame_id,
+                        trace_id,
+                        image_path=snapshot_path,
+                        rule_id=r_id,
+                        rule_name=r_name,
+                        rule_scope=r_scope,
+                    )
                 except Exception as exc:
                     self._log_phase_b_error(f"alert[{idx}]", packet.frame_id, trace_id, exc)
         return True

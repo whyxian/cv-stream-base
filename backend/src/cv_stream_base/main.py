@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import logging
 import os
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -61,16 +63,35 @@ def _env_flag_enabled(name: str, *, default: bool = True) -> bool:
     return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
+_MODULE_LOGGER = logging.getLogger(__name__)
+
+
 def _try_load_demo_bundle(enable_demos: bool | None) -> Any | None:
-    """按开关软加载独立 demos 包；删除 demos/ 目录或关闭开关时零报错返回 None。"""
+    """按开关软加载独立 demos 包；删除 demos/ 目录、关闭开关或加载异常时返回 None，不阻断主服务启动。"""
     enabled = _env_flag_enabled("CV_ENABLE_DEMOS", default=True) if enable_demos is None else enable_demos
     if not enabled:
         return None
     try:
         from cv_stream_base.demos import load_demo_bundle
+
+        return load_demo_bundle()
     except ImportError:
         return None
-    return load_demo_bundle()
+    except Exception:
+        _MODULE_LOGGER.exception("Failed to load demo bundle; continuing without demos")
+        return None
+
+
+def _run_guarded(step: Callable[[], Any], *, label: str, sys_log: Any | None = None) -> None:
+    """隔离停机/辅助步骤异常，避免前序失败阻断后续 flush/close/db.close 清理链。"""
+    try:
+        step()
+    except Exception as exc:
+        if sys_log is not None:
+            with contextlib.suppress(Exception):
+                sys_log.dev_error(f"{label} failed during lifecycle handling", exc=exc)
+        else:
+            _MODULE_LOGGER.exception("%s failed during lifecycle handling", label)
 
 
 def create_app(
@@ -105,12 +126,13 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
+        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> 可选 Demo 播种 -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
         db = AppDatabase(cfg.storage.db_path)
-        if demo_bundle is not None and demo_bundle.seed_on_startup is not None and auto_start_streams:
-            demo_bundle.seed_on_startup(db)
         log_hub = LogHub(cfg.logging, db=db, events_retention_days=cfg.storage.events_retention_days)
         sys_log = log_hub.get_logger("api_server")
+        if demo_bundle is not None and demo_bundle.seed_on_startup is not None and auto_start_streams:
+            seed_fn = demo_bundle.seed_on_startup
+            _run_guarded(lambda: seed_fn(db), label="Demo startup seeding", sys_log=sys_log)
 
         service_registry = InferenceServiceRegistry(
             driver_factories=inferences,
@@ -168,16 +190,20 @@ def create_app(
         try:
             yield
         finally:
-            # 3) 按逆序优雅停机：先停视频管线，再释放共享推理连接池，最后刷盘关闭日志与数据库
-            sys_log.biz_info(
-                message_key="log.biz.system_stopping",
-                message_params={"app_name": cfg.app_name},
-            )
-            manager.stop_all()
-            service_registry.close()
-            log_hub.flush()
-            log_hub.close()
-            db.close()
+            # 3) 按逆序优雅停机且每步独立异常隔离：保证 flush/close/db.close 必然执行
+            with contextlib.suppress(Exception):
+                sys_log.biz_info(
+                    message_key="log.biz.system_stopping",
+                    message_params={"app_name": cfg.app_name},
+                )
+            _run_guarded(manager.stop_all, label="PipelineManager.stop_all", sys_log=sys_log)
+            _run_guarded(service_registry.close, label="InferenceServiceRegistry.close", sys_log=sys_log)
+            with contextlib.suppress(Exception):
+                log_hub.flush()
+            with contextlib.suppress(Exception):
+                log_hub.close()
+            with contextlib.suppress(Exception):
+                db.close()
 
     app = FastAPI(
         title=cfg.app_name,

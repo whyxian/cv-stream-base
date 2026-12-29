@@ -270,12 +270,14 @@ class PipelineManager:
             raise ValueError(t("api.service.disabled", service_id=item.inference_service_id))
 
         rules = []
+        rule_names = []
         for b in item.rules:
             if not b.enabled:
                 continue
             rule_spec = self._single_rule_specs.get(b.rule)
             if rule_spec is not None:
                 rules.append(rule_spec.factory(b.params))
+                rule_names.append(b.rule)
         pipeline = StreamPipeline(
             item,
             inference_client=self._service_registry.get_proxy(item.inference_service_id),
@@ -283,6 +285,7 @@ class PipelineManager:
             ffmpeg_bin=self._settings.ffmpeg_bin,
             log_hub=self._log_hub,
             rules=rules,
+            rule_names=rule_names,
             rule_coordinator=self._rule_coordinator,
             rule_state_hub=self._rule_state_hub,
             db=self._db,

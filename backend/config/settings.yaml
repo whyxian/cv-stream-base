@@ -128,6 +128,14 @@ streams:
           window_size: 5
           min_hits_in_window: 3
           cooldown_sec: 10.0
+      - rule: "demo_roi_trajectory"
+        enabled: true
+        params:
+          history_frames: 15
+          min_inside_frames: 3
+          min_avg_score: 0.80
+          cooldown_sec: 12.0
+          voice_enabled: true
 
   - stream_id: "cam_02"
     station_id: "station_A"

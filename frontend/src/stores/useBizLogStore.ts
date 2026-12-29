@@ -205,7 +205,9 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
     set((state) => {
       const kept: BizLogEntry[] = [];
       for (const entry of state.entries) {
-        if (entry.stream_id === streamId) {
+        const matches =
+          entry.stream_id === streamId || Boolean(entry.related_stream_ids?.includes(streamId));
+        if (matches) {
           seenIds.delete(entry.id);
           recordClearedId(entry.id);
         } else {

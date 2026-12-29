@@ -6,7 +6,7 @@
 
 | 工位 (`station_id`) | 摄像头 / 规则 | 驱动 / 模式 | 展示与参考要点 |
 | :--- | :--- | :--- | :--- |
-| **`station_A`**（两班倒，含跨午夜） | `cam_01`（主视角） | `demo_safety_fence`（`json`） | `DISPLAY_MAP` 中英字典、`BBoxLayer` + `PolygonLayer` 围栏红/绿切色、`consecutive_alert` 防抖、语音播报、告警抓拍 |
+| **`station_A`**（两班倒，含跨午夜） | `cam_01`（主视角） | `demo_safety_fence`（`json`） | `DISPLAY_MAP` 中英字典、`BBoxLayer` + `PolygonLayer` 围栏红/绿切色、`consecutive_alert` 防抖、`demo_roi_trajectory` 多帧历史轨迹越线与置信度平滑、语音播报、告警抓拍 |
 | **`station_A`**（同工位 2 机位） | `cam_02`（侧视角） | `demo_surface_defect`（`image`） | 标注图直出（`rendered_image` + `has_defect`）、`defect_flag` 冷却告警、告警抓拍 |
 | ↳ **同工位多机位联合** | `co_alert_01`（`cam_01` + `cam_02`） | `multi_cam_co_alert`（`json + image`） | 同工位双视角时间窗协同判定；且两路流在「数据统计」自动聚合到同一个 `station_A` |
 | **`station_B`**（三班倒） | `cam_03`（SOP 装配） | `demo_sop_action`（`json`） | 真实检出信号驱动线性 SOP 状态机（`A→B→C→D→E`），周期性停滞触发超时 `non_compliant`，正常闭环记 `compliant` |

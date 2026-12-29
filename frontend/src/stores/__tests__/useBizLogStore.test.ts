@@ -173,6 +173,28 @@ describe("useBizLogStore", () => {
     setApiClientToken("");
   });
 
+  it("matches related_stream_ids in clear(streamId) for multi-camera rule logs", () => {
+    useBizLogStore.getState().connect("http://127.0.0.1:8000");
+    const es = MockEventSource.instances[0];
+    const jointLog = {
+      id: "joint-1",
+      ts: "2026-01-01T00:00:02Z",
+      stream_id: "cam2",
+      related_stream_ids: ["cam1", "cam2"],
+      rule_id: "station_a_dual_fsm",
+      rule_name: "A工位双视角",
+      rule_scope: "multi",
+      level: "WARNING",
+      message: "joint alert",
+    };
+
+    es.emit("biz_log", jointLog);
+    expect(useBizLogStore.getState().entries).toHaveLength(1);
+
+    useBizLogStore.getState().clear("cam1");
+    expect(useBizLogStore.getState().entries).toHaveLength(0);
+  });
+
   it("falls back to 30s slow keepalive after consecutive fast failures and supports manual reconnect", () => {
     useBizLogStore.getState().connect("http://127.0.0.1:8000");
     for (let i = 0; i < 4; i++) {

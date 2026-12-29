@@ -132,7 +132,7 @@ async def stream_biz_logs(
                     log_task = None
                     if entry.id in replayed_ids:
                         replayed_ids.discard(entry.id)
-                    elif not stream_id or entry.stream_id == stream_id:
+                    elif not stream_id or entry.matches_stream(stream_id):
                         yield f"id: {entry.id}\nevent: biz_log\ndata: {entry.model_dump_json()}\n\n"
 
                 if active_state_task is not None and active_state_task in done:

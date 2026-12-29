@@ -69,7 +69,8 @@ class DemoSafetyFenceDetector:
     def process(self, packet: FramePacket) -> AlgoResult:
         h, w = packet.height, packet.width
         phase = (packet.frame_id % 120) / 120.0 * 2.0 * math.pi
-        cx = int(w * (0.5 + 0.22 * math.cos(phase)))
+        # 横向幅度 0.36，使目标中心在归一化 0.14..0.86 间往返，真实穿过警戒区多边形
+        cx = int(w * (0.5 + 0.36 * math.cos(phase)))
         cy = int(h * (0.52 + 0.14 * math.sin(phase)))
         bw, bh = int(w * 0.16), int(h * 0.28)
         x1, y1 = max(8, cx - bw // 2), max(40, cy - bh // 2)
@@ -102,6 +103,7 @@ class DemoSafetyFenceDetector:
                 "label": det.label,
                 "state": state,
                 "score": det.score,
+                "frame_size": [w, h],
                 "polygons": [fence_poly],
                 "demo_badge": "DEMO · JSON + ROI",
             },

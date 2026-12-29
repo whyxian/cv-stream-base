@@ -20,6 +20,14 @@ class BizLogEntry(BaseModel):
     hint: str | None = None
     repeat_count: int = 1
     voice: dict[str, Any] | None = None
+    rule_id: str | None = None
+    rule_name: str | None = None
+    rule_scope: Literal["single", "multi"] | None = None
+    related_stream_ids: list[str] = Field(default_factory=list)
+
+    def matches_stream(self, stream_id: str) -> bool:
+        """判断该日志是否归属指定摄像头（包含跨摄像头联合规则关联的画面）。"""
+        return self.stream_id == stream_id or stream_id in self.related_stream_ids
 
 
 class Breadcrumb(BaseModel):

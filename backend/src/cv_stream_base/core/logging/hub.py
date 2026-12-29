@@ -439,6 +439,10 @@ class LogHub:
         source: SourceLocation | None = None,
         voice: dict[str, Any] | None = None,
         is_system_fault: bool = False,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: Literal["single", "multi"] | None = None,
+        related_stream_ids: list[str] | None = None,
     ) -> BizLogEntry | None:
         # 1) 双轨国际化：若提供 message_key 则按后端默认语言渲染兜底文案，同时保留结构化键供前端实时切语言
         code_str = str(code) if code is not None else None
@@ -446,11 +450,13 @@ class LogHub:
         clean_params = sanitize_value(message_params or {}) if message_params else {}
         rendered_msg = biz_msg or (t(message_key, **clean_params) if message_key else "")
         clean_biz_msg = str(sanitize_value(rendered_msg))
+        clean_related = [sid for sid in dict.fromkeys(related_stream_ids or ()) if sid]
 
         # 2) 先执行 L1 去重折叠：重复洪峰在序列化与入队 L2/L3 前直接短路，避免写队列被刷爆
         repeat_count = 1
         if self.config.biz.enabled and deduplicate and self.config.biz.dedup_window_sec > 0:
-            dedup_key = (stream_id, level, code_str, clean_biz_msg)
+            dedup_msg = f"{rule_id}:{clean_biz_msg}" if rule_id else clean_biz_msg
+            dedup_key = (stream_id, level, code_str, dedup_msg)
             now_mono = time.monotonic()
             with self._lock:
                 prev = self._dedup_state.get(dedup_key)
@@ -513,6 +519,10 @@ class LogHub:
                 hint=resolved_hint,
                 repeat_count=repeat_count,
                 voice=sanitize_value(voice) if voice else None,
+                rule_id=rule_id,
+                rule_name=rule_name,
+                rule_scope=rule_scope,
+                related_stream_ids=clean_related,
             )
             # 4) 写入 L1 内存环形缓冲、跨线程广播至所有 SSE 订阅者，并异步落盘/入库
             self._biz_buffer.append(entry)
@@ -888,7 +898,7 @@ class LogHub:
         with self._lock:
             items = list(self._biz_buffer)
         if stream_id:
-            items = [e for e in items if e.stream_id == stream_id]
+            items = [e for e in items if e.matches_stream(stream_id)]
         return items[-limit:]
 
     def subscribe_biz_logs(self, loop: asyncio.AbstractEventLoop, *, maxsize: int = 256) -> asyncio.Queue[BizLogEntry]:
@@ -939,13 +949,14 @@ class LogHub:
                     entry = BizLogEntry.model_validate_json(raw_line)
                 except Exception:  # noqa: S112 - 容忍单行损坏的 JSONL 记录并继续扫描后续日志
                     continue
-                if (stream_id and entry.stream_id != stream_id) or (lvl_upper and entry.level != lvl_upper):
+                if (stream_id and not entry.matches_stream(stream_id)) or (lvl_upper and entry.level != lvl_upper):
                     continue
                 if error_code and entry.error_code != error_code:
                     continue
                 if (
                     kw_lower
-                    and kw_lower not in f"{entry.message} {entry.error_code or ''} {entry.stream_name or ''}".lower()
+                    and kw_lower
+                    not in f"{entry.message} {entry.error_code or ''} {entry.stream_name or ''} {entry.rule_name or ''} {entry.rule_id or ''}".lower()
                 ):
                     continue
                 results.append(entry)
@@ -1091,6 +1102,10 @@ class ScopedLogger:
         frame_id: int | None = None,
         trace_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: Literal["single", "multi"] | None = None,
+        related_stream_ids: list[str] | None = None,
     ) -> BizLogEntry | None:
         return self._hub.emit_biz(
             level,
@@ -1109,6 +1124,10 @@ class ScopedLogger:
             trace_id=trace_id,
             source=_capture_caller_location(3),
             voice=voice,
+            rule_id=rule_id,
+            rule_name=rule_name,
+            rule_scope=rule_scope,
+            related_stream_ids=related_stream_ids,
         )
 
     def dev_debug(self, message: str, **context: Any) -> None:
@@ -1140,6 +1159,10 @@ class ScopedLogger:
         frame_id: int | None = None,
         trace_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: Literal["single", "multi"] | None = None,
+        related_stream_ids: list[str] | None = None,
     ) -> BizLogEntry | None:
         return self._emit_biz(
             "INFO",
@@ -1155,6 +1178,10 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             voice=voice,
+            rule_id=rule_id,
+            rule_name=rule_name,
+            rule_scope=rule_scope,
+            related_stream_ids=related_stream_ids,
         )
 
     def biz_warning(
@@ -1172,6 +1199,10 @@ class ScopedLogger:
         frame_id: int | None = None,
         trace_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: Literal["single", "multi"] | None = None,
+        related_stream_ids: list[str] | None = None,
     ) -> BizLogEntry | None:
         return self._emit_biz(
             "WARNING",
@@ -1187,6 +1218,10 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             voice=voice,
+            rule_id=rule_id,
+            rule_name=rule_name,
+            rule_scope=rule_scope,
+            related_stream_ids=related_stream_ids,
         )
 
     def biz_error(
@@ -1204,6 +1239,10 @@ class ScopedLogger:
         frame_id: int | None = None,
         trace_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        rule_id: str | None = None,
+        rule_name: str | None = None,
+        rule_scope: Literal["single", "multi"] | None = None,
+        related_stream_ids: list[str] | None = None,
     ) -> BizLogEntry | None:
         return self._emit_biz(
             "ERROR",
@@ -1219,4 +1258,8 @@ class ScopedLogger:
             frame_id=frame_id,
             trace_id=trace_id,
             voice=voice,
+            rule_id=rule_id,
+            rule_name=rule_name,
+            rule_scope=rule_scope,
+            related_stream_ids=related_stream_ids,
         )

@@ -211,6 +211,8 @@ class RuleCoordinator:
         entry = None
         if self._log is not None:
             stream_log = self._log.bind(stream_id=snapshot.stream_id)
+            r_name = rule_cfg.name or rule_cfg.rule
+            related = list(rule_cfg.stream_ids)
             if alert.level == "ERROR":
                 entry = stream_log.biz_error(
                     alert.message,
@@ -219,6 +221,10 @@ class RuleCoordinator:
                     context=detail,
                     frame_id=snapshot.frame_id,
                     voice=voice_dict,
+                    rule_id=rule_cfg.rule_id,
+                    rule_name=r_name,
+                    rule_scope="multi",
+                    related_stream_ids=related,
                 )
             elif alert.level == "WARNING":
                 entry = stream_log.biz_warning(
@@ -228,6 +234,10 @@ class RuleCoordinator:
                     context=detail,
                     frame_id=snapshot.frame_id,
                     voice=voice_dict,
+                    rule_id=rule_cfg.rule_id,
+                    rule_name=r_name,
+                    rule_scope="multi",
+                    related_stream_ids=related,
                 )
             else:
                 entry = stream_log.biz_info(
@@ -237,6 +247,10 @@ class RuleCoordinator:
                     context=detail,
                     frame_id=snapshot.frame_id,
                     voice=voice_dict,
+                    rule_id=rule_cfg.rule_id,
+                    rule_name=r_name,
+                    rule_scope="multi",
+                    related_stream_ids=related,
                 )
 
         # 跨流联合告警或带 outcome 的统计事件优先通过 LogHub 异步队列归档至 SQLite events 表

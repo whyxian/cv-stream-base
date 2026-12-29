@@ -149,3 +149,109 @@ def test_multi_stream_rules_sqlite_persistence_and_hot_reload_api(make_client: C
     assert (
         bad_res.status_code == 400 and bad_res.json()["code"] == "BAD_REQUEST" and "不兼容" in bad_res.json()["message"]
     )
+
+
+def test_joint_rule_log_binds_rule_metadata_and_matches_all_streams(tmp_path: object) -> None:
+    from pathlib import Path
+
+    from cv_stream_base.config import BizLogConfig, LoggingConfig, MediaMtxConfig, StreamItemConfig
+    from cv_stream_base.core.pipeline.models import AlgoAlert
+    from cv_stream_base.core.pipeline.runner import StreamPipeline
+
+    assert isinstance(tmp_path, Path)
+    db = AppDatabase(tmp_path / "rule_logs.db")
+    hub = LogHub(
+        LoggingConfig(
+            root_dir=str(tmp_path / "logs"),
+            biz=BizLogConfig(write_sqlite=True, write_jsonl=True, dedup_window_sec=0.0),
+        ),
+        db=db,
+    )
+    try:
+        hub.register_stream("cam_01", name="1号工位-主视角")
+        hub.register_stream("cam_02", name="1号工位-侧视角")
+
+        # 1) 跨摄像头联合规则只发 1 条日志，同时绑定 rule_scope="multi" 与 related_stream_ids
+        coordinator = RuleCoordinator(multi_rule_specs=BUILTIN_MULTI_RULE_SPECS, log_hub=hub, db=db)
+        coordinator.configure(
+            [
+                MultiStreamRuleConfig(
+                    rule_id="co_pair",
+                    name="双视角联合复核",
+                    rule="multi_cam_co_alert",
+                    stream_ids=["cam_01", "cam_02"],
+                    enabled=True,
+                    params={"sync_window_sec": 3.0, "cooldown_sec": 0.0},
+                )
+            ]
+        )
+        coordinator.publish(
+            make_snapshot(
+                "cam_01",
+                "1号工位-主视角",
+                frame_id=1,
+                mono_ts=10.0,
+                wall_ts=1000.0,
+                result=AlgoResult(extra={"has_alert": True}),
+            )
+        )
+        alerts = coordinator.publish(
+            make_snapshot(
+                "cam_02",
+                "1号工位-侧视角",
+                frame_id=2,
+                mono_ts=10.5,
+                wall_ts=1000.5,
+                result=AlgoResult(extra={"has_alert": True}),
+            )
+        )
+        assert len(alerts) == 1
+
+        all_recent = hub.get_recent_biz_logs(limit=20)
+        joint_logs = [e for e in all_recent if e.rule_id == "co_pair"]
+        assert len(joint_logs) == 1
+        assert joint_logs[0].rule_scope == "multi"
+        assert joint_logs[0].rule_name == "双视角联合复核"
+        assert joint_logs[0].related_stream_ids == ["cam_01", "cam_02"]
+
+        assert any(e.id == joint_logs[0].id for e in hub.get_recent_biz_logs(stream_id="cam_01", limit=20))
+        assert any(e.id == joint_logs[0].id for e in hub.get_recent_biz_logs(stream_id="cam_02", limit=20))
+
+        # 2) 单流 StreamPipeline 自动绑定 rule_id / rule_name / rule_scope="single"
+        pipeline = StreamPipeline(
+            StreamItemConfig(
+                stream_id="cam_01",
+                name="1号工位-主视角",
+                rtsp_url="rtsp://127.0.0.1:8554/mock/synthetic_1",
+                publish_enabled=False,
+            ),
+            inference_client=None,  # type: ignore[arg-type]
+            mediamtx=MediaMtxConfig(),
+            ffmpeg_bin="ffmpeg",
+            log_hub=hub,
+            db=db,
+        )
+        pipeline._dispatch_alert(  # noqa: SLF001 - 直接验证单流规则日志打标链路
+            AlgoAlert(message="单流告警测试", level="WARNING", detail={"rule": "consecutive_alert"}),
+            frame_id=42,
+            trace_id="trace42",
+            rule_id="consecutive_alert",
+            rule_name="consecutive_alert",
+            rule_scope="single",
+        )
+        single_logs = [
+            e for e in hub.get_recent_biz_logs(stream_id="cam_01", limit=20) if e.rule_id == "consecutive_alert"
+        ]
+        assert len(single_logs) == 1
+        assert single_logs[0].rule_scope == "single"
+
+        hub.flush(timeout=3.0)
+        q1 = db.query_biz_logs(stream_id="cam_01", limit=50)
+        q2 = db.query_biz_logs(stream_id="cam_02", limit=50)
+        assert any(e.rule_id == "co_pair" and e.related_stream_ids == ["cam_01", "cam_02"] for e in q1)
+        assert any(e.rule_id == "co_pair" and e.related_stream_ids == ["cam_01", "cam_02"] for e in q2)
+        assert any(e.rule_id == "consecutive_alert" and e.rule_scope == "single" for e in q1)
+    finally:
+        hub.flush(timeout=3.0)
+        hub.close()
+        db.close()

@@ -189,6 +189,7 @@ export interface StreamsMeta {
   inference_services: InferenceServiceConfig[];
   single_rules: RuleMeta[];
   multi_rules: RuleMeta[];
+  active_multi_rules?: MultiStreamRuleConfig[];
   recommended_encoder: string;
   encoders: string[];
   aspect_modes: Array<"keep" | "stretch" | "letterbox" | "center_crop">;
@@ -221,6 +222,10 @@ export interface BizLogEntry {
   hint: string | null;
   repeat_count: number;
   voice?: VoicePayload | null;
+  rule_id?: string | null;
+  rule_name?: string | null;
+  rule_scope?: "single" | "multi" | null;
+  related_stream_ids?: string[];
 }
 
 /** 监控电视墙支持的分屏布局模式 */

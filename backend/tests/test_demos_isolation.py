@@ -221,6 +221,62 @@ def test_demo_station_dual_cam_fsm_via_coordinator() -> None:
     assert hub.list_snapshots()[0]["current_state"] == "D_HOLD"
 
 
+def test_demo_roi_trajectory_multi_frame_history_rule() -> None:
+    def _snap(fid: int, ts: float, cx_px: int, score: float = 0.92) -> FrameInferenceSnapshot:
+        return FrameInferenceSnapshot(
+            stream_id="cam_01",
+            stream_name="A工位-主视角",
+            frame_id=fid,
+            mono_ts=ts,
+            wall_ts=ts,
+            result=AlgoResult(
+                detections=[
+                    Detection(
+                        bbox=(cx_px - 20, 300, cx_px + 20, 420),
+                        label="person",
+                        state="normal_operation",
+                        score=score,
+                    )
+                ],
+                extra={"frame_size": [1000, 720]},
+            ),
+        )
+
+    # 1) 区外 -> 区内（高置信度）：确认触发 non_compliant 且包含轨迹统计字段
+    rule_enter = demos.DemoRoiTrajectoryRule(
+        {"history_frames": 10, "min_inside_frames": 3, "min_avg_score": 0.85, "cooldown_sec": 5.0}
+    )
+    alerts: list[object] = []
+    for i, cx in enumerate([80, 100, 120, 320, 360, 400]):
+        alerts.extend(rule_enter.evaluate(_snap(i, 10.0 + i * 0.2, cx, score=0.92)))
+    assert len(alerts) == 1
+    alert = alerts[0]
+    assert getattr(alert, "outcome", None) == "non_compliant"
+    detail = getattr(alert, "detail", {})
+    assert detail["direction"] == "enter"
+    assert detail["history_len"] == 6
+    assert detail["displacement"] > 0.2
+    assert detail["avg_score"] >= 0.85
+
+    # 2) 区内 -> 区外（反向离开）：不触发越线闯入告警
+    rule_leave = demos.DemoRoiTrajectoryRule(
+        {"history_frames": 10, "min_inside_frames": 3, "min_avg_score": 0.85, "cooldown_sec": 5.0}
+    )
+    leave_alerts: list[object] = []
+    for i, cx in enumerate([420, 380, 340, 120, 100, 80]):
+        leave_alerts.extend(rule_leave.evaluate(_snap(i, 20.0 + i * 0.2, cx, score=0.95)))
+    assert leave_alerts == []
+
+    # 3) 低置信度闪烁低于 min_avg_score：不触发告警
+    rule_low = demos.DemoRoiTrajectoryRule(
+        {"history_frames": 10, "min_inside_frames": 3, "min_avg_score": 0.85, "cooldown_sec": 5.0}
+    )
+    low_alerts: list[object] = []
+    for i, cx in enumerate([80, 100, 120, 320, 360, 400]):
+        low_alerts.extend(rule_low.evaluate(_snap(i, 30.0 + i * 0.2, cx, score=0.60)))
+    assert low_alerts == []
+
+
 def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
     def _make_settings(name: str) -> AppSettings:
         return AppSettings(
@@ -232,8 +288,10 @@ def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
     with TestClient(app_off) as client:
         data = client.get("/api/streams/meta").json()["data"]
         drivers = {item["name"] for item in data["inference_drivers"]}
+        single_rules = {item["name"] for item in data["single_rules"]}
         multi_rules = {item["name"] for item in data["multi_rules"]}
         assert not any(name.startswith("demo_") for name in drivers)
+        assert "demo_roi_trajectory" not in single_rules
         assert "demo_line_relay_fsm" not in multi_rules
         assert "demo_station_dual_cam_fsm" not in multi_rules
 
@@ -241,6 +299,7 @@ def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
     with TestClient(app_on) as client:
         data = client.get("/api/streams/meta").json()["data"]
         drivers = {item["name"] for item in data["inference_drivers"]}
+        single_rules = {item["name"] for item in data["single_rules"]}
         multi_map = {item["name"]: item for item in data["multi_rules"]}
         assert {
             "demo_safety_fence",
@@ -248,7 +307,101 @@ def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
             "demo_sop_action",
             "demo_qc_inspect",
         }.issubset(drivers)
+        assert "demo_roi_trajectory" in single_rules
         assert "demo_line_relay_fsm" in multi_map
         assert "demo_station_dual_cam_fsm" in multi_map
         assert multi_map["demo_line_relay_fsm"]["state_machine"] is not None
         assert multi_map["demo_station_dual_cam_fsm"]["state_machine"] is not None
+
+
+def test_lifespan_shutdown_runs_flush_and_db_close_on_stop_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cv_stream_base.core.logging import LogHub
+    from cv_stream_base.core.pipeline import PipelineManager
+    from cv_stream_base.inference import InferenceServiceRegistry
+
+    calls: list[str] = []
+    orig_flush = LogHub.flush
+    orig_log_close = LogHub.close
+    orig_db_close = AppDatabase.close
+
+    def _boom_stop_all(self: PipelineManager) -> None:
+        calls.append("stop_all")
+        raise RuntimeError("stop_all boom")
+
+    def _boom_registry_close(self: InferenceServiceRegistry) -> None:
+        calls.append("registry_close")
+        raise RuntimeError("registry close boom")
+
+    def _tracked_flush(self: LogHub, timeout: float = 5.0) -> bool:
+        calls.append("log_flush")
+        return orig_flush(self, timeout=timeout)
+
+    def _tracked_log_close(self: LogHub) -> None:
+        calls.append("log_close")
+        orig_log_close(self)
+
+    def _tracked_db_close(self: AppDatabase) -> None:
+        calls.append("db_close")
+        orig_db_close(self)
+
+    monkeypatch.setattr(PipelineManager, "stop_all", _boom_stop_all)
+    monkeypatch.setattr(InferenceServiceRegistry, "close", _boom_registry_close)
+    monkeypatch.setattr(LogHub, "flush", _tracked_flush)
+    monkeypatch.setattr(LogHub, "close", _tracked_log_close)
+    monkeypatch.setattr(AppDatabase, "close", _tracked_db_close)
+
+    settings = AppSettings(
+        storage=StorageConfig(db_path=str(tmp_path / "shutdown.db")),
+        logging=LoggingConfig(root_dir=str(tmp_path / "logs_shutdown")),
+    )
+    app = create_app(settings, auto_start_streams=False, enable_demos=False)
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+
+    assert calls == ["stop_all", "registry_close", "log_flush", "log_close", "db_close"]
+
+
+def test_lifespan_survives_demo_bundle_load_and_seed_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom_load() -> object:
+        raise RuntimeError("demo bundle load failed")
+
+    monkeypatch.setattr(demos, "load_demo_bundle", _boom_load)
+    app_load_err = create_app(
+        AppSettings(
+            storage=StorageConfig(db_path=str(tmp_path / "load_err.db")),
+            logging=LoggingConfig(root_dir=str(tmp_path / "logs_load_err")),
+        ),
+        auto_start_streams=False,
+        enable_demos=True,
+    )
+    with TestClient(app_load_err) as client:
+        assert client.get("/api/health").status_code == 200
+        drivers = {item["name"] for item in client.get("/api/streams/meta").json()["data"]["inference_drivers"]}
+        assert not any(name.startswith("demo_") for name in drivers)
+
+    seed_called = False
+
+    def _boom_seed(_db: AppDatabase) -> dict[str, int]:
+        nonlocal seed_called
+        seed_called = True
+        raise RuntimeError("demo seed failed")
+
+    monkeypatch.setattr(
+        demos,
+        "load_demo_bundle",
+        lambda: demos.DemoBundle(seed_on_startup=_boom_seed),
+    )
+    app_seed_err = create_app(
+        AppSettings(
+            storage=StorageConfig(db_path=str(tmp_path / "seed_err.db")),
+            logging=LoggingConfig(root_dir=str(tmp_path / "logs_seed_err")),
+            streams=[],
+        ),
+        auto_start_streams=True,
+        enable_demos=True,
+    )
+    with TestClient(app_seed_err) as client:
+        assert seed_called is True
+        assert client.get("/api/health").status_code == 200

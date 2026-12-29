@@ -16,8 +16,9 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "../i18n";
 import { downloadBizLogFile, fetchBizLogDates, fetchBizLogHistory } from "../sdk/api";
 import { useBizLogStore } from "../stores/useBizLogStore";
+import { useRuleStateStore } from "../stores/useRuleStateStore";
 import { useStreamStore } from "../stores/useStreamStore";
-import type { BizLogEntry, BizLogLevel } from "../types";
+import type { BizLogEntry, BizLogLevel, StreamsMeta } from "../types";
 import { Tooltip } from "./Tooltip";
 
 export interface BizLogPanelProps {
@@ -57,9 +58,22 @@ const FIELD_CLS =
 const fmtTime = (iso: string) =>
   iso.includes("T") ? iso.slice(iso.indexOf("T") + 1, iso.indexOf("T") + 9) : iso;
 
+const matchesLogStream = (entry: BizLogEntry, streamId: string) =>
+  entry.stream_id === streamId || Boolean(entry.related_stream_ids?.includes(streamId));
+
+const resolveRuleLabel = (entry: BizLogEntry, meta: StreamsMeta | null): string | null => {
+  if (!entry.rule_id && !entry.rule_name) return null;
+  if (entry.rule_scope === "single" && meta && entry.rule_id) {
+    const matched = meta.single_rules.find((r) => r.name === entry.rule_id);
+    if (matched?.label) return matched.label;
+  }
+  return entry.rule_name || entry.rule_id || null;
+};
+
 function LogEntryRow({
   entry,
   loc,
+  ruleLabel,
   showStream,
   fullTs,
   copied,
@@ -67,6 +81,7 @@ function LogEntryRow({
 }: {
   entry: BizLogEntry;
   loc: { message: string; hint?: string | null };
+  ruleLabel?: string | null;
   showStream?: boolean;
   fullTs?: boolean;
   copied?: boolean;
@@ -99,6 +114,19 @@ function LogEntryRow({
           {showStream && (entry.stream_name || entry.stream_id) && (
             <span className={clsx(MONO_TAG, "text-(--plt-silver)")}>
               {entry.stream_name || entry.stream_id}
+            </span>
+          )}
+          {ruleLabel && (
+            <span
+              className={clsx(
+                "rounded-xs border px-1.5 text-[10px]",
+                entry.rule_scope === "multi"
+                  ? "border-[#2b95d6]/50 bg-[#2b95d6]/15 text-[#7cc4f0]"
+                  : "border-(--plt-hairline) bg-(--plt-floor) text-(--plt-silver)",
+              )}
+            >
+              {entry.rule_scope === "multi" ? `${t("ui.logs.multi_rule_badge")} · ` : ""}
+              {ruleLabel}
             </span>
           )}
           {entry.error_code &&
@@ -312,6 +340,7 @@ export function BizLogPanel({
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
   const streams = useStreamStore((s) => s.streams);
   const entries = useBizLogStore((s) => s.entries);
+  const ruleMeta = useRuleStateStore((s) => s.meta);
   const sseStatus = useBizLogStore((s) => s.sseStatus);
   const reconnectSse = useBizLogStore((s) => s.reconnect);
   const clearLogs = useBizLogStore((s) => s.clear);
@@ -319,6 +348,7 @@ export function BizLogPanel({
   const [selectedStream, setSelectedStream] = useState("all");
   const [followFocus, setFollowFocus] = useState(defaultFollowFocus);
   const [levelFilter, setLevelFilter] = useState<BizLogLevel | "ALL">("ALL");
+  const [ruleFilter, setRuleFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [debouncedKw, setDebouncedKw] = useState("");
   const [paused, setPaused] = useState(false);
@@ -347,23 +377,51 @@ export function BizLogPanel({
           ? null
           : selectedStream;
   const localizedEntries = useMemo(
-    () => entries.map((entry) => ({ entry, loc: formatBizLog(entry) })),
-    [entries, formatBizLog],
+    () =>
+      entries.map((entry) => ({
+        entry,
+        loc: formatBizLog(entry),
+        ruleLabel: resolveRuleLabel(entry, ruleMeta),
+      })),
+    [entries, formatBizLog, ruleMeta],
   );
+
+  // 规则筛选下拉选项：合并当前流历史已产生日志的规则来源与元信息中的活跃跨流规则
+  const ruleOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const { entry, ruleLabel } of localizedEntries) {
+      if (effectiveStreamId && !matchesLogStream(entry, effectiveStreamId)) continue;
+      if (entry.rule_id && ruleLabel) {
+        const prefix = entry.rule_scope === "multi" ? `${t("ui.logs.multi_rule_badge")} · ` : "";
+        map.set(entry.rule_id, `${prefix}${ruleLabel}`);
+      }
+    }
+    if (ruleMeta?.active_multi_rules) {
+      for (const mr of ruleMeta.active_multi_rules) {
+        if (effectiveStreamId && !mr.stream_ids.includes(effectiveStreamId)) continue;
+        if (!map.has(mr.rule_id)) {
+          map.set(mr.rule_id, `${t("ui.logs.multi_rule_badge")} · ${mr.name || mr.rule}`);
+        }
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [localizedEntries, effectiveStreamId, ruleMeta, t]);
 
   const filteredEntries = useMemo(() => {
     const kw = debouncedKw.toLowerCase();
-    return localizedEntries.filter(({ entry, loc }) => {
-      if (effectiveStreamId && entry.stream_id !== effectiveStreamId) return false;
+    return localizedEntries.filter(({ entry, loc, ruleLabel }) => {
+      if (effectiveStreamId && !matchesLogStream(entry, effectiveStreamId)) return false;
       if (levelFilter !== "ALL" && entry.level !== levelFilter) return false;
+      if (ruleFilter === "__system__" && entry.rule_id) return false;
+      if (ruleFilter && ruleFilter !== "__system__" && entry.rule_id !== ruleFilter) return false;
       return (
         !kw ||
-        `${loc.message} ${loc.hint ?? ""} ${entry.message} ${entry.error_code ?? ""} ${entry.stream_name ?? ""}`
+        `${loc.message} ${loc.hint ?? ""} ${entry.message} ${entry.error_code ?? ""} ${entry.stream_name ?? ""} ${ruleLabel ?? ""} ${entry.rule_id ?? ""}`
           .toLowerCase()
           .includes(kw)
       );
     });
-  }, [localizedEntries, effectiveStreamId, levelFilter, debouncedKw]);
+  }, [localizedEntries, effectiveStreamId, levelFilter, ruleFilter, debouncedKw]);
 
   const lastId = filteredEntries[filteredEntries.length - 1]?.entry.id;
   useEffect(() => {
@@ -523,6 +581,22 @@ export function BizLogPanel({
             {lvl === "ALL" ? t("ui.logs.level_all") : t(LVL[lvl].key)}
           </button>
         ))}
+        {ruleOptions.length > 0 && (
+          <select
+            aria-label={t("ui.logs.rule_filter_label")}
+            value={ruleFilter}
+            onChange={(e) => setRuleFilter(e.target.value)}
+            className={clsx(FIELD_CLS, "max-w-[160px] px-1.5 py-0.5 text-[11px]")}
+          >
+            <option value="">{t("ui.logs.all_sources")}</option>
+            <option value="__system__">{t("ui.logs.system_only")}</option>
+            {ruleOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="relative ml-auto min-w-[110px] max-w-[180px] flex-1">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-(--plt-graphite)" />
           <input
@@ -546,11 +620,12 @@ export function BizLogPanel({
             {t("ui.logs.empty")}
           </div>
         ) : (
-          filteredEntries.map(({ entry, loc }) => (
+          filteredEntries.map(({ entry, loc, ruleLabel }) => (
             <LogEntryRow
               key={entry.id}
               entry={entry}
               loc={loc}
+              ruleLabel={ruleLabel}
               showStream={mode === "switchable"}
               copied={copiedId === entry.id}
               onCopy={handleCopy}

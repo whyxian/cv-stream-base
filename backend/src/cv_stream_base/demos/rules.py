@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import math
+from collections import deque
+from dataclasses import dataclass
 from typing import Any, Literal
 
+import cv2
+import numpy as np
 from pydantic import BaseModel, Field
 
 from cv_stream_base.core.i18n import i18n_field_extra
@@ -451,5 +456,208 @@ DEMO_MULTI_RULE_SPECS: dict[str, RuleSpec] = {
         factory=lambda params: DemoStationDualCamFsmRule(params),
         supported_modes=("json", "image"),
         state_machine=DEMO_STATION_DUAL_CAM_STATE_MACHINE,
+    ),
+}
+
+
+# =====================================================================
+# 3. 单流多帧历史轨迹分析参考（越线方向 + 多帧平均置信度平滑 + 位移计算）
+# =====================================================================
+
+_DEFAULT_ROI_NORM: tuple[tuple[float, float], ...] = (
+    (0.22, 0.28),
+    (0.78, 0.28),
+    (0.84, 0.86),
+    (0.16, 0.86),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _TrackFrameRecord:
+    """单帧轻量轨迹快照：严禁存储 packet.image 或 rendered_image，避免多帧历史缓存导致 OOM。"""
+
+    frame_id: int
+    mono_ts: float
+    cx: float
+    cy: float
+    in_roi: bool
+    score: float
+
+
+class DemoRoiTrajectoryParams(BaseModel):
+    """多帧历史轨迹越线与置信度平滑 Demo 参数。"""
+
+    history_frames: int = Field(
+        default=15,
+        ge=4,
+        le=120,
+        json_schema_extra=i18n_field_extra(
+            "api.rule.demo_roi_traj_history_title",
+            "api.rule.demo_roi_traj_history_desc",
+        ),
+    )
+    min_inside_frames: int = Field(
+        default=3,
+        ge=1,
+        le=30,
+        json_schema_extra=i18n_field_extra(
+            "api.rule.demo_roi_traj_inside_title",
+            "api.rule.demo_roi_traj_inside_desc",
+        ),
+    )
+    min_avg_score: float = Field(
+        default=0.80,
+        ge=0.0,
+        le=1.0,
+        json_schema_extra=i18n_field_extra(
+            "api.rule.demo_roi_traj_score_title",
+            "api.rule.demo_roi_traj_score_desc",
+        ),
+    )
+    cooldown_sec: float = Field(
+        default=12.0,
+        ge=0.0,
+        le=3600.0,
+        json_schema_extra=i18n_field_extra(
+            "api.rule.cooldown_title",
+            "api.rule.cooldown_desc",
+        ),
+    )
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra(
+            "api.rule.voice_enabled_title",
+            "api.rule.voice_enabled_desc",
+        ),
+    )
+
+
+def _extract_roi_polygon(extra: dict[str, Any]) -> np.ndarray:
+    raw_polys = extra.get("polygons")
+    if isinstance(raw_polys, list) and raw_polys and isinstance(raw_polys[0], dict):
+        pts = raw_polys[0].get("points")
+        if isinstance(pts, list) and len(pts) >= 3:
+            coords = [(float(p[0]), float(p[1])) for p in pts if isinstance(p, (list, tuple)) and len(p) == 2]
+            if len(coords) >= 3:
+                return np.array(coords, dtype=np.float32)
+    return np.array(_DEFAULT_ROI_NORM, dtype=np.float32)
+
+
+def _norm_center(bbox: tuple[int, int, int, int], extra: dict[str, Any]) -> tuple[float, float]:
+    x1, y1, x2, y2 = bbox
+    raw_cx = (x1 + x2) / 2.0
+    raw_cy = (y1 + y2) / 2.0
+    if max(abs(x1), abs(y1), abs(x2), abs(y2)) <= 1.0:
+        return raw_cx, raw_cy
+    size = extra.get("frame_size")
+    if isinstance(size, (list, tuple)) and len(size) == 2 and float(size[0]) > 0 and float(size[1]) > 0:
+        return raw_cx / float(size[0]), raw_cy / float(size[1])
+    return raw_cx / 1280.0, raw_cy / 720.0
+
+
+class DemoRoiTrajectoryRule:
+    """
+    单流多帧历史轨迹分析参考实现（StreamRule）：
+    缓存最近 N 帧的轻量结构化记录（归一化中心、ROI 归属、置信度），联合判断：
+      1) 历史前半段存在至少 min_inside_frames 帧位于警戒区外；
+      2) 最近连续 min_inside_frames 帧均已进入警戒区内（区外 -> 区内越线闯入，而非区内 -> 区外离开）；
+      3) 最近进入帧的平均置信度达到 min_avg_score（抗单帧低置信度误检闪烁）。
+    """
+
+    def __init__(self, params: dict[str, Any] | None = None) -> None:
+        cfg = DemoRoiTrajectoryParams.model_validate(params or {})
+        self._history_len = cfg.history_frames
+        self._min_inside = min(cfg.min_inside_frames, max(1, cfg.history_frames // 2))
+        self._min_avg_score = cfg.min_avg_score
+        self._cooldown_sec = cfg.cooldown_sec
+        self._voice_enabled = cfg.voice_enabled
+        self._history: deque[_TrackFrameRecord] = deque(maxlen=self._history_len)
+        self._last_trigger_mono = -1e18
+
+    def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
+        detections = snapshot.result.detections
+        if not detections:
+            return []
+        target = max(detections, key=lambda d: d.score)
+        cx, cy = _norm_center(target.bbox, snapshot.result.extra)
+        roi = _extract_roi_polygon(snapshot.result.extra)
+        in_roi = cv2.pointPolygonTest(roi, (float(cx), float(cy)), False) >= 0
+
+        self._history.append(
+            _TrackFrameRecord(
+                frame_id=snapshot.frame_id,
+                mono_ts=snapshot.mono_ts,
+                cx=cx,
+                cy=cy,
+                in_roi=in_roi,
+                score=float(target.score),
+            )
+        )
+        need = self._min_inside
+        if len(self._history) < need * 2:
+            return []
+
+        hist = list(self._history)
+        recent = hist[-need:]
+        earlier = hist[:-need]
+        if not all(rec.in_roi for rec in recent):
+            return []
+        outside_count = sum(1 for rec in earlier if not rec.in_roi)
+        if outside_count < need:
+            return []
+
+        avg_score = sum(rec.score for rec in recent) / len(recent)
+        if avg_score < self._min_avg_score:
+            return []
+        if (snapshot.mono_ts - self._last_trigger_mono) < self._cooldown_sec:
+            return []
+
+        self._last_trigger_mono = snapshot.mono_ts
+        first = hist[0]
+        displacement = math.hypot(recent[-1].cx - first.cx, recent[-1].cy - first.cy)
+        voice = _build_voice(
+            self._voice_enabled,
+            "log.voice.demo_roi_trajectory_intrusion",
+            {"stream": snapshot.stream_name or snapshot.stream_id},
+            f"{snapshot.stream_id}:roi_trajectory:enter",
+            max(3.0, self._cooldown_sec),
+        )
+        return [
+            AlgoAlert(
+                message_key="log.biz.demo_roi_trajectory_intrusion",
+                message_params={
+                    "frames": len(hist),
+                    "confidence": f"{avg_score:.0%}",
+                    "displacement": f"{displacement:.2f}",
+                },
+                level="WARNING",
+                detail={
+                    "rule": "demo_roi_trajectory",
+                    "direction": "enter",
+                    "history_len": len(hist),
+                    "outside_frames": outside_count,
+                    "inside_frames": len(recent),
+                    "avg_score": round(avg_score, 4),
+                    "displacement": round(displacement, 4),
+                },
+                voice=voice,
+                outcome="non_compliant",
+            )
+        ]
+
+    def reset(self) -> None:
+        self._history.clear()
+        self._last_trigger_mono = -1e18
+
+
+DEMO_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
+    "demo_roi_trajectory": RuleSpec(
+        name="demo_roi_trajectory",
+        scope="single",
+        label_key="api.rule.demo_roi_trajectory_label",
+        description_key="api.rule.demo_roi_trajectory_desc",
+        params_model=DemoRoiTrajectoryParams,
+        factory=lambda params: DemoRoiTrajectoryRule(params),
+        supported_modes=("json",),
     ),
 }
