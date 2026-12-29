@@ -61,10 +61,10 @@ services:
       - ./backend/logs:/app/logs
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 60s
 
   # 3. 前端 Web 服务（Nginx 托管，局域网任意浏览器直连；同时支持 Electron 桌面客户端连接）
   frontend:
