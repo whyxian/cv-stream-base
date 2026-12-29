@@ -68,7 +68,7 @@
 | | `GET /api/streams/rules/states` | `verify_api_token` | 返回当前所有活跃单流与跨摄像头状态机快照 |
 | | `GET` / `PUT /api/streams/rules/multi` | `verify_api_token` | 跨摄像头联动规则查询与原子热更新 |
 | **统计与班次** | `GET` / `PUT /api/stats/shifts` | `verify_api_token` | 查询或全量替换每工位班次配置（含 `_default` 全天兜底与重叠校验） |
-| | `GET /api/stats/summary` | `verify_api_token` | 按日期、工位、班次聚合 KPI（合规/不合规/合规率）、趋势序列与工位汇总 |
+| | `GET /api/stats/summary` | `verify_api_token` | 按日期、工位、班次聚合 KPI（合规/不合规/合规率）、趋势序列与工位汇总（`available_shifts` 随 `station_id` 联动过滤） |
 | | `GET /api/stats/events` | `verify_api_token` | 分页下钻查询合规/不合规事件明细（支持 `outcome` 筛选与 `has_snapshot` 标识） |
 | | `GET /api/stats/events/{event_id}/snapshot` | `verify_api_token` | 读取对应告警事件的抓拍取证图片（防路径穿越） |
 | | `GET /api/stats/export.csv` | `verify_api_token` | 导出筛选结果为带 UTF-8 BOM 的 CSV（含公式注入转义） |
@@ -85,7 +85,7 @@
 
 | `event:` 名称 | 触发时机 | 载荷与前端处理规则 |
 |---|---|---|
-| `biz_log` | 建连 `replay` 补发 + 实时新日志 | `BizLogEntry` JSON。**`replay` 阶段强制剥离 `voice`**，前端 `useBizLogStore` 按 `entry.id` 去重并转交 `useVoiceStore` 播报 |
+| `biz_log` | 建连 `replay` 补发 + 实时新日志 | `BizLogEntry` JSON（含可选 `rule_id` / `rule_name` / `rule_scope` / `related_stream_ids`；跨流联合告警仅推 1 条，按 `stream_id` 或 `related_stream_ids` 多画面可见）。**`replay` 阶段强制剥离 `voice`**，前端 `useBizLogStore` 按 `entry.id` 去重并转交 `useVoiceStore` 播报 |
 | `rule_state_snapshot` | 建连初始同步 + 停流/删流全量快照 | `{"items": RuleStateSnapshot[]}`。`RuleStateHub` 在锁内广播保序，前端 `useRuleStateStore.replaceAll()` 全量对齐 |
 | `rule_state` | 状态机单步流转（节点/状态/轮次变化） | 单个 `RuleStateSnapshot` JSON。前端 `useRuleStateStore.upsert()` 校验 `updated_at` 单调性防乱序回退 |
 

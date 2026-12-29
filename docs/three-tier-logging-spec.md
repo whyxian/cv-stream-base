@@ -118,10 +118,14 @@ logs/
   "message": "摄像头画面接收超时，2.0秒后进行第2次重连",
   "error_code": "E-RTSP-002",
   "hint": "摄像头可能出现网络抖动或死机，系统将自动尝试重连",
-  "repeat_count": 1
+  "repeat_count": 1,
+  "rule_id": "station_a_dual_fsm",
+  "rule_name": "A工位-双视角流程状态机",
+  "rule_scope": "multi",
+  "related_stream_ids": ["cam_01", "cam_02"]
 }
 ```
-> 注：在视频项目中 `entity_id` 可具象命名为 `stream_id`；在物联网项目中可命名为 `device_id`；在多租户/任务系统中可命名为 `task_id` 或 `channel_id`。
+> 注：在视频项目中 `entity_id` 可具象命名为 `stream_id`；在物联网项目中可命名为 `device_id`；在多租户/任务系统中可命名为 `task_id` 或 `channel_id`。`rule_id` / `rule_name` / `rule_scope`（`"single" | "multi"`）/ `related_stream_ids` 为可选规则归属字段：跨摄像头联合规则只发送 **1 条** SSE 与统计事件，但前端与后端按 `stream_id == target || target in related_stream_ids` 过滤，确保参与该联合规则的任意摄像头日志区域都能看到。
 
 #### （3）L1 必备的三大体验机制
 1. **防刷屏去重折叠（Deduplication）**：同一 `(entity_id, error_code, message)` 在去重窗口（默认 `10s`）内重复触发时，抑制推送与写盘并累加计数；窗口结束后下一次输出时附带 `repeat_count`（如 `×12`）。

@@ -74,7 +74,7 @@
 - **工位合规统计与每工位班次管理**
   - 后处理规则通过在 `AlgoAlert` 上标记 `outcome: "compliant" | "non_compliant" | None` 决定是否入库统计；摄像头通过 `station_id`（缺省回退 `stream_id`）轻量绑定工位，支持多路机位自动聚合到同一工位。
   - 支持每工位独立配置班次（`shift_configs` 表与 `_default` 全天兜底），支持跨午夜班次（凌晨时段归属班次开始日 `biz_date`）；事件入库瞬间冻结班次快照，修改班次不回溯篡改历史报表。
-  - 提供 `/api/stats/shifts`、`/api/stats/summary`、`/api/stats/events`、`/api/stats/events/{id}/snapshot` 与 `/api/stats/export.csv`（UTF-8 BOM + 防公式注入）；前端「数据统计」工作台采用**右侧挤压式事件明细面板**（无暗色遮罩，带平滑滑入与列表淡入上浮切换动画）。
+  - 提供 `/api/stats/shifts`、`/api/stats/summary`（`available_shifts` 按 `station_id` 联动过滤，无专属则回退 `_default`）、`/api/stats/events`、`/api/stats/events/{id}/snapshot` 与 `/api/stats/export.csv`（UTF-8 BOM + 防公式注入）；前端「数据统计」工作台支持工位切换自动纠偏无效班次，并采用**右侧挤压式事件明细面板**（无暗色遮罩，带平滑滑入与列表淡入上浮切换动画）。
   - 源码：[shifts.py](../backend/src/cv_stream_base/core/storage/shifts.py) · [routes_stats.py](../backend/src/cv_stream_base/api/routes_stats.py) · [StatsWorkspace.tsx](../frontend/src/components/stats/StatsWorkspace.tsx)
 - **四级降级跨端语音播报**
   - 语音事件由后端规则生成并经实时 SSE 下发（历史 `replay` 自动剥离，防止刷新页面重复播报）。
@@ -89,7 +89,7 @@
 
 - **真异步三层日志（`LogHub`）**
   - 拆分内存锁（`_lock`）与磁盘/DB 锁（`_io_lock`），后台落盘不阻塞拉流线程与 API 请求。
-  - **L1 业务日志**：面向现场人员，支持 SSE 实时推送、SQLite 索引（含 `idx_biz_logs_ts` 独立倒序索引）与按天切分文本/JSONL（单日 200MB 封顶）。
+  - **L1 业务日志**：面向现场人员，支持 SSE 实时推送、规则元数据绑定（`rule_id` / `rule_name` / `rule_scope` / `related_stream_ids`）、联合规则 1 条 SSE 多画面投影、前端规则徽章与按规则筛选下拉框、SQLite 索引（含 `idx_biz_logs_ts` 独立倒序索引）与按天切分文本/JSONL（单日 200MB 封顶）。
   - **L2 开发日志**：按模块与级别轮转并 gzip 压缩。
   - **L3 AI 诊断快照**：故障上下文与面包屑落盘 `incidents/`（配额最多保留 500 份）。
   - 业务告警事件（`record_event()`）走独立高优先级 `_event_queue` 并在写循环优先排空，避免普通开发日志打满队列时静默丢弃告警。
@@ -125,12 +125,12 @@
 
 - **独立可拔插全场景 Demo（`backend/src/cv_stream_base/demos/`）**
   - 通过 `CV_ENABLE_DEMOS` 开关与 `try/except ImportError` 软加载并经 `create_app()` 扩展接口无侵入注入；删掉整个 `demos/` 目录或设为 `false` 即可零残留移除。
-  - 4 路默认流完整覆盖：`json` + `PolygonLayer` 围栏防抖、`image` 标注图直出、线性 SOP 状态机、DAG 质检分流状态机、**单工位双视角告警 + 状态机并存**、**四路混合全串联跨工位状态机**、无状态自定义 `OverlayLayer`、外部 HTTP 参考服务与首次启动 14 天历史统计数据自动播种。
+  - 4 路默认流完整覆盖：`json` + `PolygonLayer` 围栏防抖、**`demo_roi_trajectory` 多帧历史轨迹越线与置信度平滑**、`image` 标注图直出、线性 SOP 状态机、DAG 质检分流状态机、**单工位双视角告警 + 状态机并存**、**四路混合全串联跨工位状态机**、无状态自定义 `OverlayLayer`、外部 HTTP 参考服务与首次启动 14 天历史统计数据自动播种。
   - 源码：[demos/README.md](../backend/src/cv_stream_base/demos/README.md)
 - **Docker Compose 一键编排**
   - 集成 MediaMTX + FastAPI 后端 + Nginx 前端 + 可选 `--profile mock` Mock RTSP（默认 4 路合成流填满 4 宫格），所有容器内置 `json-file` 日志轮转（20MB × 5）与健康检查。
   - 源码：[docker-compose.yml](../docker-compose.yml)
 - **纯本地离线质量门禁**
   - `make install-hooks`：启用 `.githooks/pre-commit`（按目录增量检查 + 大文件/私钥/明文 RTSP 凭据防误提交守卫）与 `.githooks/pre-push`（全栈 `make check`）。
-  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **141 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **26 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
+  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **145 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **27 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
   - `make format`：一键全栈自动格式化。
