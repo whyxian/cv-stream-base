@@ -522,6 +522,13 @@ class PipelineManager:
         svc = self._service_registry.get_service(cfg.inference_service_id)
         m = pipeline.get_metrics() if pipeline is not None else None
         ing = m["ingest"] if m else {}
+        active_rules_map: dict[str, bool] = {}
+        for r in cfg.rules:
+            if r.enabled:
+                # 同名规则重复挂载时，只要任一实例开启语音即视为该规则具备语音输出能力
+                active_rules_map[r.rule] = active_rules_map.get(r.rule, False) or bool(
+                    r.params.get("voice_enabled", True)
+                )
         return {
             "stream_id": pipeline.stream_id if pipeline else cfg.stream_id,
             "station_id": cfg.station_id,
@@ -531,6 +538,7 @@ class PipelineManager:
             "inference_service_id": cfg.inference_service_id,
             "inference_service_name": svc.name if svc else cfg.inference_service_id,
             "rules_count": sum(1 for r in cfg.rules if r.enabled),
+            "active_rules": [{"rule": k, "voice_enabled": v} for k, v in active_rules_map.items()],
             "state": ing.get("state", StreamState.STOPPED.value),
             "running": pipeline.is_running() if pipeline else False,
             "target_fps": cfg.target_fps,

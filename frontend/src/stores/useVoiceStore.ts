@@ -11,7 +11,7 @@ interface PersistedVoicePrefs {
   volume: number;
   rate: number;
   scope: VoiceScope;
-  mutedStreamIds: string[];
+  mutedRuleKeys: string[];
 }
 
 const DEFAULT_PREFS: PersistedVoicePrefs = {
@@ -19,11 +19,57 @@ const DEFAULT_PREFS: PersistedVoicePrefs = {
   volume: 0.9,
   rate: 1.05,
   scope: "all",
-  mutedStreamIds: [],
+  mutedRuleKeys: [],
 };
+
+/** 构造单流后处理规则的客户端语音静音键 */
+export function makeSingleRuleVoiceKey(streamId: string, rule: string): string {
+  return `single:${streamId}:${rule}`;
+}
+
+/** 构造跨摄像头联合后处理规则的客户端语音静音键（跨画面共享） */
+export function makeMultiRuleVoiceKey(ruleId: string): string {
+  return `multi:${ruleId}`;
+}
+
+/** 解析业务日志条目对应的语音静音键；无规则归属的系统日志返回 null */
+export function resolveEntryVoiceRuleKey(entry: BizLogEntry): string | null {
+  if (entry.rule_scope === "multi" && entry.rule_id) {
+    return makeMultiRuleVoiceKey(entry.rule_id);
+  }
+  if (entry.rule_id && entry.stream_id) {
+    return makeSingleRuleVoiceKey(entry.stream_id, entry.rule_id);
+  }
+  return null;
+}
+
+/** 收集日志条目关联的全部摄像头 ID（跨流规则合并 related_stream_ids 与触发路 stream_id） */
+export function resolveEntryStreamIds(entry: BizLogEntry): string[] {
+  const seen = new Set<string>();
+  if (Array.isArray(entry.related_stream_ids)) {
+    for (const sid of entry.related_stream_ids) {
+      if (typeof sid === "string" && sid) seen.add(sid);
+    }
+  }
+  if (entry.stream_id) seen.add(entry.stream_id);
+  return Array.from(seen);
+}
 
 const clampNum = (val: unknown, min: number, max: number, fallback: number): number =>
   typeof val === "number" && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+
+function normalizeScope(raw: unknown): VoiceScope {
+  if (raw === "visible" || raw === "focus") return raw;
+  return "all";
+}
+
+function sameStringList(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 function loadPrefs(): PersistedVoicePrefs {
   try {
@@ -34,9 +80,9 @@ function loadPrefs(): PersistedVoicePrefs {
       enabled: typeof p.enabled === "boolean" ? p.enabled : DEFAULT_PREFS.enabled,
       volume: clampNum(p.volume, 0, 1, DEFAULT_PREFS.volume),
       rate: clampNum(p.rate, 0.7, 1.5, DEFAULT_PREFS.rate),
-      scope: p.scope === "focus" ? "focus" : "all",
-      mutedStreamIds: Array.isArray(p.mutedStreamIds)
-        ? p.mutedStreamIds.filter((id): id is string => typeof id === "string")
+      scope: normalizeScope(p.scope),
+      mutedRuleKeys: Array.isArray(p.mutedRuleKeys)
+        ? p.mutedRuleKeys.filter((k): k is string => typeof k === "string" && k.length > 0)
         : [],
     };
   } catch {
@@ -52,7 +98,22 @@ function savePrefs(prefs: PersistedVoicePrefs): void {
   }
 }
 
+function isEntryInScope(
+  scope: VoiceScope,
+  entryStreamIds: string[],
+  visibleStreamIds: string[],
+): boolean {
+  if (scope === "all" || entryStreamIds.length === 0) return true;
+  if (scope === "visible") {
+    return entryStreamIds.some((id) => visibleStreamIds.includes(id));
+  }
+  const activeId = useStreamStore.getState().activeStreamId;
+  return Boolean(activeId) && entryStreamIds.includes(activeId ?? "");
+}
+
 interface VoiceStoreState extends PersistedVoicePrefs {
+  /** 当前监控页面实际展示上墙的摄像头 ID 列表（仅内存态，不持久化） */
+  visibleStreamIds: string[];
   activeProviderId: VoiceProviderId;
   speakingText: string | null;
   setEnabled: (enabled: boolean) => void;
@@ -60,7 +121,9 @@ interface VoiceStoreState extends PersistedVoicePrefs {
   setVolume: (volume: number) => void;
   setRate: (rate: number) => void;
   setScope: (scope: VoiceScope) => void;
-  toggleStreamMuted: (streamId: string) => void;
+  setVisibleStreamIds: (streamIds: string[]) => void;
+  toggleRuleMuted: (ruleKey: string) => void;
+  setRulesMuted: (ruleKeys: string[], muted: boolean) => void;
   stopAll: () => void;
   testSpeak: () => void;
   handleIncomingLog: (entry: BizLogEntry) => void;
@@ -80,16 +143,22 @@ function getAnnouncer(): VoiceAnnouncer {
   return announcerRef;
 }
 
+/** 仅供单元测试调用，用于注入或重置底层语音调度器 */
+export function _setVoiceAnnouncerForTest(announcer: VoiceAnnouncer | null): void {
+  announcerRef = announcer;
+}
+
 export const useVoiceStore = create<VoiceStoreState>((set, get) => {
   const updatePrefs = (patch: Partial<PersistedVoicePrefs>) => {
-    const { enabled, volume, rate, scope, mutedStreamIds } = get();
-    const next = { enabled, volume, rate, scope, mutedStreamIds, ...patch };
+    const { enabled, volume, rate, scope, mutedRuleKeys } = get();
+    const next = { enabled, volume, rate, scope, mutedRuleKeys, ...patch };
     savePrefs(next);
     set(patch);
   };
 
   return {
     ...loadPrefs(),
+    visibleStreamIds: [],
     activeProviderId: getAnnouncer().detectPreferredProviderId(),
     speakingText: null,
 
@@ -102,15 +171,41 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
     setRate: (rate) => updatePrefs({ rate: clampNum(rate, 0.7, 1.5, DEFAULT_PREFS.rate) }),
     setScope: (scope) => updatePrefs({ scope }),
 
-    toggleStreamMuted: (streamId) => {
-      const { mutedStreamIds } = get();
-      const exists = mutedStreamIds.includes(streamId);
-      if (!exists) getAnnouncer().stopStream(streamId);
+    setVisibleStreamIds: (streamIds) => {
+      const unique = Array.from(new Set(streamIds.filter((id) => typeof id === "string" && id)));
+      if (sameStringList(get().visibleStreamIds, unique)) return;
+      set({ visibleStreamIds: unique });
+    },
+
+    toggleRuleMuted: (ruleKey) => {
+      if (!ruleKey) return;
+      const { mutedRuleKeys } = get();
+      const exists = mutedRuleKeys.includes(ruleKey);
+      if (!exists) getAnnouncer().stopRuleKey(ruleKey);
       updatePrefs({
-        mutedStreamIds: exists
-          ? mutedStreamIds.filter((id) => id !== streamId)
-          : [...mutedStreamIds, streamId],
+        mutedRuleKeys: exists
+          ? mutedRuleKeys.filter((k) => k !== ruleKey)
+          : [...mutedRuleKeys, ruleKey],
       });
+    },
+
+    setRulesMuted: (ruleKeys, muted) => {
+      const targets = Array.from(new Set(ruleKeys.filter(Boolean)));
+      if (targets.length === 0) return;
+      const { mutedRuleKeys } = get();
+      const targetSet = new Set(targets);
+      if (muted) {
+        for (const key of targets) {
+          if (!mutedRuleKeys.includes(key)) getAnnouncer().stopRuleKey(key);
+        }
+        const next = Array.from(new Set([...mutedRuleKeys, ...targets]));
+        if (sameStringList(mutedRuleKeys, next)) return;
+        updatePrefs({ mutedRuleKeys: next });
+        return;
+      }
+      const next = mutedRuleKeys.filter((k) => !targetSet.has(k));
+      if (sameStringList(mutedRuleKeys, next)) return;
+      updatePrefs({ mutedRuleKeys: next });
     },
 
     stopAll: () => getAnnouncer().stopAll(),
@@ -127,15 +222,14 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
     handleIncomingLog: (entry) => {
       const voice = entry.voice;
       if (!voice) return;
-      const { enabled, volume, rate, scope, mutedStreamIds } = get();
+      const { enabled, volume, rate, scope, mutedRuleKeys, visibleStreamIds } = get();
       if (!enabled) return;
-      if (entry.stream_id && mutedStreamIds.includes(entry.stream_id)) return;
 
-      // 仅播报当前焦点画面时，忽略其他单路流告警（全局跨流告警 stream_id=null 仍播报）
-      if (scope === "focus" && entry.stream_id) {
-        const activeId = useStreamStore.getState().activeStreamId;
-        if (!activeId || entry.stream_id !== activeId) return;
-      }
+      const ruleKey = resolveEntryVoiceRuleKey(entry);
+      if (ruleKey && mutedRuleKeys.includes(ruleKey)) return;
+
+      const entryStreamIds = resolveEntryStreamIds(entry);
+      if (!isEntryInScope(scope, entryStreamIds, visibleStreamIds)) return;
 
       const locale = getCurrentLocale();
       const sentinel = "\0__VOICE_KEY_MISSING__";
@@ -159,6 +253,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
           dedupKey: voice.dedup_key ?? `${entry.stream_id ?? "global"}:${resolvedText}`,
           cooldownSec: voice.cooldown_sec ?? 5,
           streamId: entry.stream_id ?? null,
+          ruleKey,
         },
       );
     },

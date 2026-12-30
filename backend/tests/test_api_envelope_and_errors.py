@@ -73,3 +73,30 @@ def test_api_envelope_and_global_exception_handlers(make_client: Callable[..., T
     app.state.log_hub.flush()
     recent = app.state.log_hub.get_recent_biz_logs(limit=20)
     assert any(entry.error_code == ApiCode.INTERNAL_ERROR and trace_id in entry.message for entry in recent)
+
+
+def test_stream_summary_includes_active_rules_voice_flags(make_client: Callable[..., TestClient]) -> None:
+    """验证 /api/streams 返回 active_rules 明细，准确区分单流规则是否开启后端 voice_enabled。"""
+    client = make_client()
+    payload = {
+        "stream_id": "cam_voice_rules",
+        "name": "Voice Rules Cam",
+        "rtsp_url": "rtsp://127.0.0.1:8554/live/voice",
+        "enabled": False,
+        "inference_service_id": "svc_mock_json",
+        "rules": [
+            {"rule": "consecutive_alert", "enabled": True, "params": {"voice_enabled": False}},
+            {"rule": "action_sequence", "enabled": True, "params": {"voice_enabled": True}},
+            {"rule": "qc_branch_flow", "enabled": False, "params": {"voice_enabled": True}},
+        ],
+    }
+    res = client.post("/api/streams", json=payload)
+    assert res.status_code == 200
+
+    items = client.get("/api/streams").json()["data"]["items"]
+    target = next(item for item in items if item["stream_id"] == "cam_voice_rules")
+    assert target["rules_count"] == 2
+    assert target["active_rules"] == [
+        {"rule": "consecutive_alert", "voice_enabled": False},
+        {"rule": "action_sequence", "voice_enabled": True},
+    ]

@@ -1,6 +1,6 @@
 export type VoicePriority = "low" | "normal" | "high" | "urgent";
 
-export type VoiceScope = "all" | "focus";
+export type VoiceScope = "all" | "visible" | "focus";
 
 export type VoiceProviderId = "audio-url" | "web-speech" | "electron-native" | "beep-fallback";
 

@@ -32,6 +32,7 @@ import { fetchStreamsMeta, verifyAuth } from "./sdk/api";
 import { useBizLogStore } from "./stores/useBizLogStore";
 import { useRuleStateStore } from "./stores/useRuleStateStore";
 import { useStreamStore } from "./stores/useStreamStore";
+import { useVoiceStore } from "./stores/useVoiceStore";
 import type { StreamsMeta } from "./types";
 
 type AppNavView = "monitor" | "stats" | "services" | "cameras" | "rules";
@@ -280,6 +281,18 @@ export function App() {
       return next.some((id, i) => id !== prev[i]) ? next : prev;
     });
   }, [streams]);
+
+  // 切到非监控视图或工位卡片模式时同步上墙流 ID（电视墙模式下由 StreamWall 自身维护）
+  useEffect(() => {
+    if (activeView !== "monitor") {
+      useVoiceStore.getState().setVisibleStreamIds([]);
+      return;
+    }
+    if (demoMode === "workstation-cards") {
+      const ids = cardStreams.filter((id): id is string => Boolean(id));
+      useVoiceStore.getState().setVisibleStreamIds(ids);
+    }
+  }, [activeView, demoMode, cardStreams]);
 
   const handleManualRefresh = async () => {
     if (refreshState === "busy") return;

@@ -11,6 +11,12 @@ export interface PlayUrls {
   rtsp?: string;
 }
 
+/** 单路视频流已启用的单流后处理规则摘要（用于前端按规则控制语音静音） */
+export interface ActiveRuleSummary {
+  rule: string;
+  voice_enabled: boolean;
+}
+
 /** 单路视频流运行态摘要（由 /api/streams 轮询返回，用于列表、电视墙与指标展示） */
 export interface StreamSummary {
   stream_id: string;
@@ -21,6 +27,7 @@ export interface StreamSummary {
   inference_service_id: string;
   inference_service_name?: string;
   rules_count?: number;
+  active_rules?: ActiveRuleSummary[];
   state: StreamState;
   running: boolean;
   target_fps: number;

@@ -83,7 +83,7 @@ export function VoiceControlButton() {
       </Tooltip>
 
       {open && (
-        <div className="plt-pop-in absolute right-0 top-full z-40 mt-2 w-72 rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] p-3.5 text-xs shadow-[0_4px_12px_rgba(0,0,0,0.55)]">
+        <div className="plt-pop-in absolute right-0 top-full z-40 mt-2 w-80 rounded-xs border border-[#aaaaaa]/40 bg-[#1e2124] p-3.5 text-xs shadow-[0_4px_12px_rgba(0,0,0,0.55)]">
           <div className="mb-3 flex items-center justify-between border-b border-[#aaaaaa]/20 pb-2">
             <span className="font-semibold text-white">{t("ui.voice.title")}</span>
             <span className="plt-mono rounded-xs border border-[#aaaaaa]/30 bg-[#141619] px-1.5 py-0.5 text-[10px] text-[#aaaaaa]">
@@ -110,12 +110,13 @@ export function VoiceControlButton() {
                 equalWidth
                 value={scope}
                 onChange={setScope}
-                measureKey={`${t("ui.voice.scope_all")}|${t("ui.voice.scope_focus")}`}
+                measureKey={`${t("ui.voice.scope_all")}|${t("ui.voice.scope_visible")}|${t("ui.voice.scope_focus")}`}
                 buttonClassName="py-1 text-[11px]"
                 activeTextClassName="text-[#1e2124]"
                 inactiveTextClassName="text-[#aaaaaa] hover:text-white"
                 items={[
                   { id: "all", label: t("ui.voice.scope_all") },
+                  { id: "visible", label: t("ui.voice.scope_visible") },
                   { id: "focus", label: t("ui.voice.scope_focus") },
                 ]}
               />

@@ -3,6 +3,7 @@ import { Grid2x2, Grid3x3, LayoutPanelLeft, Square } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "../i18n";
 import { useStreamStore } from "../stores/useStreamStore";
+import { useVoiceStore } from "../stores/useVoiceStore";
 import type { WallLayout } from "../types";
 import { SegmentedTabs } from "./SegmentedTabs";
 import { StreamPlayer } from "./StreamPlayer";
@@ -257,6 +258,17 @@ export function StreamWall({
     }
     return streams[idx]?.stream_id ?? null;
   });
+
+  // 1.2) 同步当前实际上墙可见的流 ID 至语音 store，支撑「仅上墙画面」播报范围过滤
+  const displayedStreamIdsKey = (
+    maximizedSlot !== null ? [visibleSlots[maximizedSlot] ?? null] : visibleSlots
+  )
+    .filter((id): id is string => Boolean(id))
+    .join("\0");
+  useEffect(() => {
+    const ids = displayedStreamIdsKey ? displayedStreamIdsKey.split("\0") : [];
+    useVoiceStore.getState().setVisibleStreamIds(ids);
+  }, [displayedStreamIdsKey]);
 
   // 2) FLIP 四步平滑动画（First -> Last -> Invert -> Play）：
   //    切布局、1+5 切焦点或双击放大/还原时，仅通过 CSS transform 过渡位移和缩放，

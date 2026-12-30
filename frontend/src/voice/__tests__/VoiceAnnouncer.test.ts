@@ -402,10 +402,14 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
       expect(err).toBeInstanceOf(Error);
       expect(synthMock.cancel).toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, "speechSynthesis", {
-        value: originalSynth,
-        configurable: true,
-      });
+      if (originalSynth === undefined) {
+        delete (window as { speechSynthesis?: unknown }).speechSynthesis;
+      } else {
+        Object.defineProperty(window, "speechSynthesis", {
+          value: originalSynth,
+          configurable: true,
+        });
+      }
       vi.stubGlobal("SpeechSynthesisUtterance", originalUtterance);
     }
   });
@@ -448,5 +452,58 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
     } finally {
       vi.stubGlobal("AudioContext", originalAudioCtx);
     }
+  });
+
+  it("stopRuleKey interrupts active clip and removes queued items matching ruleKey only", async () => {
+    const spoken: string[] = [];
+    const announcer = new VoiceAnnouncer((state) => {
+      if (state.speakingText) spoken.push(state.speakingText);
+    });
+
+    announcer.enqueue(
+      "multi-1",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/1.mp3",
+      },
+      { cooldownSec: 0, ruleKey: "multi:m1" },
+    );
+    announcer.enqueue(
+      "multi-2",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/2.mp3",
+      },
+      { cooldownSec: 0, ruleKey: "multi:m1" },
+    );
+    announcer.enqueue(
+      "single-keep",
+      {
+        locale: "zh-CN",
+        rate: 1,
+        volume: 1,
+        priority: "normal",
+        audioUrl: "https://example.com/3.mp3",
+      },
+      { cooldownSec: 0, ruleKey: "single:cam_01:r1" },
+    );
+
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(1));
+    expect(MockAudio.instances[0].src).toBe("https://example.com/1.mp3");
+
+    announcer.stopRuleKey("multi:m1");
+    await vi.waitFor(() => expect(MockAudio.instances).toHaveLength(2));
+
+    // multi-2 应被从队列剔除，直接播报 single-keep
+    expect(MockAudio.instances).toHaveLength(2);
+    expect(MockAudio.instances[1].src).toBe("https://example.com/3.mp3");
+    MockAudio.instances[1].onended?.();
+    await vi.waitFor(() => expect(spoken).toEqual(["multi-1", "single-keep"]));
   });
 });

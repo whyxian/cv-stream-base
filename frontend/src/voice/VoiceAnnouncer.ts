@@ -11,6 +11,7 @@ interface QueueItem {
   opts: VoiceSpeakOptions;
   interrupt: boolean;
   streamId: string | null;
+  ruleKey: string | null;
 }
 
 const PRIORITY_WEIGHT: Record<VoicePriority, number> = {
@@ -40,6 +41,7 @@ export class VoiceAnnouncer {
   private activeProvider: VoiceProvider | null = null;
   private activePriority: VoicePriority = "low";
   private activeStreamId: string | null = null;
+  private activeRuleKey: string | null = null;
   private onStateChange?: (state: {
     speakingText: string | null;
     providerId: VoiceProviderId | null;
@@ -73,6 +75,7 @@ export class VoiceAnnouncer {
       dedupKey?: string | null;
       cooldownSec?: number;
       streamId?: string | null;
+      ruleKey?: string | null;
     },
   ): void {
     const cleaned = text.trim();
@@ -100,6 +103,7 @@ export class VoiceAnnouncer {
       opts,
       interrupt: shouldInterrupt,
       streamId: meta?.streamId ?? null,
+      ruleKey: meta?.ruleKey ?? null,
     };
 
     // 2) 高优先级打断插队到队首；非打断条目按优先级插入（同优先级保持 FIFO）
@@ -158,12 +162,24 @@ export class VoiceAnnouncer {
     }
   }
 
+  stopRuleKey(ruleKey: string): void {
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (this.queue[i].ruleKey === ruleKey) {
+        this.queue.splice(i, 1);
+      }
+    }
+    if (this.speaking && this.activeRuleKey === ruleKey) {
+      this.activeProvider?.stop();
+    }
+  }
+
   stopAll(): void {
     this.drainGen += 1;
     this.queue.length = 0;
     this.activeProvider?.stop();
     this.activeProvider = null;
     this.activeStreamId = null;
+    this.activeRuleKey = null;
     this.speaking = false;
     this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
   }
@@ -179,6 +195,7 @@ export class VoiceAnnouncer {
         if (!next) continue;
         this.activePriority = next.opts.priority;
         this.activeStreamId = next.streamId;
+        this.activeRuleKey = next.ruleKey;
         await this.speakWithFallback(next, myGen);
       }
     } finally {
@@ -186,6 +203,7 @@ export class VoiceAnnouncer {
         this.speaking = false;
         this.activeProvider = null;
         this.activeStreamId = null;
+        this.activeRuleKey = null;
         this.onStateChange?.({ speakingText: null, providerId: this.detectPreferredProviderId() });
       }
     }
