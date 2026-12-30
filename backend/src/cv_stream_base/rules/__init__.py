@@ -19,6 +19,7 @@ from cv_stream_base.rules.models import (
     FrameInferenceSnapshot,
     MultiStreamRuleConfig,
     RuleBindingConfig,
+    RuleContext,
     RuleSpec,
 )
 from cv_stream_base.rules.state_machine import (
@@ -105,6 +106,7 @@ __all__ = [
     "QcBranchFlowParams",
     "QcBranchFlowRule",
     "RuleBindingConfig",
+    "RuleContext",
     "RuleCoordinator",
     "RuleSpec",
     "RuleStateEvent",

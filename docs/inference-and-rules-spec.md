@@ -265,7 +265,24 @@ renderer = FrameRenderer(layers=[RoiFenceLayer(), BBoxLayer(), HudLayer()])
 
 ---
 
-## 6. 新增组件验收清单
+## 6. 多帧 / 多视角批量推理与异步二次复核（2.0 扩展原语）
+
+为支持「单路攒 N 帧时序推理」「多摄像头同期画面联合推理」「轻量小模型初筛 -> 规则触发 -> 重型二阶段模型/VLM 异步复核」，基座在高速单帧主干道旁提供了 3 个正交扩展点（老规则与单帧驱动零侵入）：
+
+1. **`BatchInferenceClient.process_batch(packets)` & `registry.infer(service_id, packets)`**（[base.py](../backend/src/cv_stream_base/inference/base.py)、[registry.py](../backend/src/cv_stream_base/inference/registry.py)）
+   - 算法客户端可选实现 `process_batch(packets: Sequence[FramePacket]) -> AlgoResult`；未实现时自动回退为调用最后一帧 `process(packets[-1])`。
+   - 统一通过 `InferenceServiceRegistry.infer()` 调用，自动享有共享连接池、熔断器、热切换、在途引用计数与 `DISPLAY_MAP` 翻译。
+2. **`FrameInferenceSnapshot.frame` 只读帧引用与零浪费守卫**（[models.py](../backend/src/cv_stream_base/rules/models.py)、[coordinator.py](../backend/src/cv_stream_base/rules/coordinator.py)）
+   - 单流规则直接零拷贝读取 `snapshot.frame`；
+   - 跨流规则须显式声明类属性 `requires_frame = True`，`RuleCoordinator` 才会为其保留各路最新 `frame`（普通跨流规则自动剥离 `frame=None` 避免常驻内存膨胀）。
+3. **`RuleContext` & `AsyncInferenceDispatcher`**（[dispatcher.py](../backend/src/cv_stream_base/inference/dispatcher.py)）
+   - 规则实现 `bind_context(ctx: RuleContext)` 后即可调用 `ctx.submit_inference(service_id=..., packets=..., on_result=..., dedup_key=...)` 非阻塞派发后台复核；
+   - 提交前自动复制 `packet.image` 隔离线程缓冲，内置 `max_pending` 背压丢弃、`dedup_key` 在途去重与异常隔离，绝不阻塞 `StreamPipeline` 主推流线程。
+   - 完整参考示例见 [demos/drivers.py](../backend/src/cv_stream_base/demos/drivers.py)（`demo_multiframe_verify`）与 [demos/rules.py](../backend/src/cv_stream_base/demos/rules.py)（`demo_temporal_cascade` / `demo_multiview_verify`）。
+
+---
+
+## 7. 新增组件验收清单
 
 1. **双语词条同步**：所有 `label_key`、`description_key`、`title_key` 及告警 `message_key` / `text_key` 同步写入 `zh-CN.json` 与 `en-US.json`（三段式 `<layer>.<domain>.<id>` 命名）。
 2. **静态与门禁校验**：执行 `make check-backend`，确保 `ruff`、`pyright` 以及 `test_i18n.py` 等全量测试通过。

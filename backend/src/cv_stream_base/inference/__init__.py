@@ -5,10 +5,16 @@ from pydantic import BaseModel, Field, field_validator
 from cv_stream_base.config import validate_http_url
 from cv_stream_base.core.i18n import i18n_field_extra
 from cv_stream_base.inference.base import (
+    BatchInferenceClient,
     DisplaySpec,
     InferenceClient,
     InferenceFactory,
     InferenceSpec,
+    invoke_client_batch,
+)
+from cv_stream_base.inference.dispatcher import (
+    AsyncInferenceDispatcher,
+    SecondaryInferenceRequest,
 )
 from cv_stream_base.inference.http_client import HttpInferenceClient
 from cv_stream_base.inference.mock_client import (
@@ -128,6 +134,8 @@ __all__ = [
     "BUILTIN_INFERENCE_CLIENTS",
     "BUILTIN_INFERENCE_SPECS",
     "MOCK_JSON_DISPLAY_MAP",
+    "AsyncInferenceDispatcher",
+    "BatchInferenceClient",
     "DisplaySpec",
     "HttpInferenceClient",
     "HttpInferenceParams",
@@ -140,5 +148,7 @@ __all__ = [
     "MockImageParams",
     "MockJsonDetector",
     "MockJsonParams",
+    "SecondaryInferenceRequest",
     "apply_display_map",
+    "invoke_client_batch",
 ]

@@ -342,7 +342,7 @@ log.biz_error(
 
 ```bash
 make check          # 一键运行全部检查（后端 + 前端 + 基础设施）
-make check-backend  # ruff check + ruff format --check + pyright + pytest (149项)
+make check-backend  # ruff check + ruff format --check + pyright + pytest (153项)
 make check-frontend # biome check + tsc --noEmit + vitest run (35项) + vite build
 make check-infra    # docker compose config + .githooks 语法检查
 make format         # 一键格式化前后端代码

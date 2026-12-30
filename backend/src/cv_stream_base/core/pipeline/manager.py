@@ -20,7 +20,7 @@ from cv_stream_base.core.publish import detect_best_h264_encoder
 
 if TYPE_CHECKING:
     from cv_stream_base.core.storage import AppDatabase
-    from cv_stream_base.inference import InferenceServiceRegistry, InferenceSpec
+    from cv_stream_base.inference import AsyncInferenceDispatcher, InferenceServiceRegistry, InferenceSpec
     from cv_stream_base.rules import RuleCoordinator, RuleSpec, RuleStateHub
 
 InferenceFactory = Callable[[dict[str, Any]], AlgorithmAdapter]
@@ -70,6 +70,7 @@ class PipelineManager:
         multi_rule_specs: dict[str, RuleSpec] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
         rule_state_hub: RuleStateHub | None = None,
+        inference_dispatcher: AsyncInferenceDispatcher | None = None,
         extra_overlay_layers: Sequence[OverlayLayer] | None = None,
     ) -> None:
         self._settings, self._log_hub, self._service_registry = settings, log_hub, service_registry
@@ -78,6 +79,7 @@ class PipelineManager:
         self._single_rule_specs = dict(single_rule_specs or {})
         self._multi_rule_specs = dict(multi_rule_specs or {})
         self._rule_coordinator, self._rule_state_hub, self._db = rule_coordinator, rule_state_hub, db
+        self._inference_dispatcher = inference_dispatcher
         self._extra_overlay_layers = tuple(extra_overlay_layers or ())
         self._lock, self._op_lock = threading.RLock(), threading.RLock()
         self._configs: dict[str, StreamItemConfig] = {}
@@ -288,6 +290,7 @@ class PipelineManager:
             rule_names=rule_names,
             rule_coordinator=self._rule_coordinator,
             rule_state_hub=self._rule_state_hub,
+            inference_dispatcher=self._inference_dispatcher,
             db=self._db,
             heartbeat_interval_sec=self._settings.logging.biz.heartbeat_interval_sec,
             extra_overlay_layers=self._extra_overlay_layers,

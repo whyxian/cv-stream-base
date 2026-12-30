@@ -32,6 +32,7 @@ from cv_stream_base.core.storage import AppDatabase
 from cv_stream_base.inference import (
     BUILTIN_INFERENCE_CLIENTS,
     BUILTIN_INFERENCE_SPECS,
+    AsyncInferenceDispatcher,
     InferenceServiceRegistry,
     InferenceSpec,
 )
@@ -160,6 +161,7 @@ def create_app(
         log_hub: LogHub | None = None
         sys_log: Any | None = None
         service_registry: InferenceServiceRegistry | None = None
+        inference_dispatcher: AsyncInferenceDispatcher | None = None
         manager: PipelineManager | None = None
         try:
             # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> 可选 Demo 播种 -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
@@ -184,6 +186,7 @@ def create_app(
             service_registry.configure(stored_services)
 
             rule_state_hub = RuleStateHub()
+            inference_dispatcher = AsyncInferenceDispatcher(service_registry, log_hub=log_hub)
 
             def _resolve_station(stream_id: str) -> str:
                 if db is None:
@@ -198,6 +201,7 @@ def create_app(
                 log_hub=log_hub,
                 db=db,
                 rule_state_hub=rule_state_hub,
+                inference_dispatcher=inference_dispatcher,
                 station_resolver=_resolve_station,
             )
             db.seed_multi_rules_if_empty(default_multi_rules)
@@ -221,6 +225,7 @@ def create_app(
                 multi_rule_specs=multi_rule_specs,
                 rule_coordinator=coordinator,
                 rule_state_hub=rule_state_hub,
+                inference_dispatcher=inference_dispatcher,
                 extra_overlay_layers=merged_overlay_layers or None,
             )
 
@@ -228,6 +233,7 @@ def create_app(
             fastapi_app.state.db = db
             fastapi_app.state.log_hub = log_hub
             fastapi_app.state.service_registry = service_registry
+            fastapi_app.state.inference_dispatcher = inference_dispatcher
             fastapi_app.state.rule_coordinator = coordinator
             fastapi_app.state.rule_state_hub = rule_state_hub
             fastapi_app.state.pipeline_manager = manager
@@ -251,6 +257,12 @@ def create_app(
                     )
             if manager is not None:
                 _run_guarded(manager.stop_all, label="PipelineManager.stop_all", sys_log=sys_log)
+            if inference_dispatcher is not None:
+                _run_guarded(
+                    inference_dispatcher.close,
+                    label="AsyncInferenceDispatcher.close",
+                    sys_log=sys_log,
+                )
             if service_registry is not None:
                 _run_guarded(service_registry.close, label="InferenceServiceRegistry.close", sys_log=sys_log)
             if log_hub is not None:

@@ -10,8 +10,9 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from cv_stream_base.core.i18n import i18n_field_extra
-from cv_stream_base.core.pipeline.models import AlgoAlert, VoicePayload
-from cv_stream_base.rules.models import FrameInferenceSnapshot, RuleSpec
+from cv_stream_base.core.ingest.models import FramePacket
+from cv_stream_base.core.pipeline.models import AlgoAlert, AlgoResult, VoicePayload
+from cv_stream_base.rules.models import FrameInferenceSnapshot, RuleContext, RuleSpec
 from cv_stream_base.rules.state_machine import (
     RuleStateSnapshot,
     StateMachineSpec,
@@ -668,6 +669,213 @@ class DemoRoiTrajectoryRule:
         self._last_trigger_mono = -1e18
 
 
+class DemoMultiViewVerifyParams(BaseModel):
+    """跨摄像头多视角同步打包二次复核规则参数。"""
+
+    verify_service_id: str = Field(default="svc_demo_verify", min_length=1, max_length=64)
+    sync_window_sec: float = Field(default=3.0, gt=0.0, le=60.0)
+    cooldown_sec: float = Field(default=5.0, ge=0.0, le=3600.0)
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
+    )
+
+
+class DemoMultiViewVerifyRule:
+    """
+    演示「多摄像头同步帧凑齐 -> 异步送二阶段联合复核 -> 产出跨流告警」：
+    声明 `requires_frame = True`，RuleCoordinator 会自动为其保留各路最新原始帧引用。
+    """
+
+    requires_frame = True
+
+    def __init__(self, params: dict[str, Any] | None = None) -> None:
+        cfg = DemoMultiViewVerifyParams.model_validate(params or {})
+        self._verify_service_id = cfg.verify_service_id
+        self._sync_window_sec = cfg.sync_window_sec
+        self._cooldown_sec = cfg.cooldown_sec
+        self._voice_enabled = cfg.voice_enabled
+        self._ctx: RuleContext | None = None
+        self._last_submit_mono = -1e18
+
+    def bind_context(self, ctx: RuleContext) -> None:
+        self._ctx = ctx
+
+    def evaluate(
+        self,
+        snapshots: dict[str, FrameInferenceSnapshot],
+        *,
+        trigger_stream_id: str,
+        stream_ids: list[str],
+    ) -> list[AlgoAlert]:
+        if self._ctx is None:
+            return []
+        trigger_snap = snapshots.get(trigger_stream_id)
+        if trigger_snap is None or not trigger_snap.result.detections:
+            return []
+        if (trigger_snap.mono_ts - self._last_submit_mono) < self._cooldown_sec:
+            return []
+
+        ready_packets: list[FramePacket] = []
+        for sid in stream_ids:
+            snap = snapshots.get(sid)
+            if snap is None or snap.frame is None:
+                return []
+            if abs(trigger_snap.mono_ts - snap.mono_ts) > self._sync_window_sec:
+                return []
+            ready_packets.append(
+                FramePacket(
+                    stream_id=snap.stream_id,
+                    frame_id=snap.frame_id,
+                    image=snap.frame,
+                    capture_ts=snap.wall_ts,
+                    extra={"capture_mono_ts": snap.mono_ts},
+                )
+            )
+        if len(ready_packets) < 2:
+            return []
+
+        self._last_submit_mono = trigger_snap.mono_ts
+        verify_service_id = self._verify_service_id
+        voice_enabled = self._voice_enabled
+        cooldown = max(3.0, self._cooldown_sec)
+        dedup = f"demo_multiview:{','.join(sorted(stream_ids))}"
+
+        def _on_verified(res: AlgoResult) -> list[AlgoAlert] | None:
+            if not bool(res.extra.get("verified", False)):
+                return None
+            batch_size = int(res.extra.get("batch_size", len(ready_packets)))
+            voice = _build_voice(
+                voice_enabled,
+                "log.voice.demo_cascade_multiview_confirmed",
+                {"count": batch_size},
+                dedup,
+                cooldown,
+            )
+            return [
+                AlgoAlert(
+                    message_key="log.biz.demo_cascade_multiview_confirmed",
+                    message_params={"count": batch_size, "service": verify_service_id},
+                    level="WARNING",
+                    detail={
+                        "rule": "demo_multiview_verify",
+                        "verify_service_id": verify_service_id,
+                        "batch_size": batch_size,
+                        "stream_ids": list(res.extra.get("stream_ids", stream_ids)),
+                    },
+                    voice=voice,
+                    outcome="non_compliant",
+                )
+            ]
+
+        self._ctx.submit_inference(
+            service_id=verify_service_id,
+            packets=ready_packets,
+            on_result=_on_verified,
+            dedup_key=dedup,
+        )
+        return []
+
+    def reset(self) -> None:
+        self._last_submit_mono = -1e18
+
+
+class DemoTemporalCascadeParams(BaseModel):
+    """单流多帧时序打包异步复核规则参数。"""
+
+    verify_service_id: str = Field(default="svc_demo_verify", min_length=1, max_length=64)
+    window_frames: int = Field(default=3, ge=2, le=12)
+    cooldown_sec: float = Field(default=5.0, ge=0.0, le=3600.0)
+    voice_enabled: bool = Field(
+        default=True,
+        json_schema_extra=i18n_field_extra("api.rule.voice_enabled_title", "api.rule.voice_enabled_desc"),
+    )
+
+
+class DemoTemporalCascadeRule:
+    """
+    演示「一阶段轻量初筛命中 -> 攒齐最近 N 帧 -> 异步提交二阶段时序模型复核 -> 产出终判告警」。
+    """
+
+    def __init__(self, params: dict[str, Any] | None = None) -> None:
+        cfg = DemoTemporalCascadeParams.model_validate(params or {})
+        self._verify_service_id = cfg.verify_service_id
+        self._window_frames = cfg.window_frames
+        self._cooldown_sec = cfg.cooldown_sec
+        self._voice_enabled = cfg.voice_enabled
+        self._buffer: deque[FramePacket] = deque(maxlen=cfg.window_frames)
+        self._ctx: RuleContext | None = None
+        self._last_submit_mono = -1e18
+
+    def bind_context(self, ctx: RuleContext) -> None:
+        self._ctx = ctx
+
+    def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
+        if snapshot.frame is not None:
+            self._buffer.append(
+                FramePacket(
+                    stream_id=snapshot.stream_id,
+                    frame_id=snapshot.frame_id,
+                    image=snapshot.frame,
+                    capture_ts=snapshot.wall_ts,
+                    extra={"capture_mono_ts": snapshot.mono_ts},
+                )
+            )
+        if self._ctx is None or len(self._buffer) < self._window_frames:
+            return []
+        if not snapshot.result.detections:
+            return []
+        if (snapshot.mono_ts - self._last_submit_mono) < self._cooldown_sec:
+            return []
+
+        packets = list(self._buffer)
+        self._last_submit_mono = snapshot.mono_ts
+        verify_service_id = self._verify_service_id
+        stream_label = snapshot.stream_name or snapshot.stream_id
+        voice_enabled = self._voice_enabled
+        cooldown = max(3.0, self._cooldown_sec)
+        dedup = f"{snapshot.stream_id}:demo_temporal_cascade"
+
+        def _on_verified(res: AlgoResult) -> list[AlgoAlert] | None:
+            if not bool(res.extra.get("verified", False)):
+                return None
+            batch_size = int(res.extra.get("batch_size", len(packets)))
+            voice = _build_voice(
+                voice_enabled,
+                "log.voice.demo_cascade_temporal_confirmed",
+                {"stream": stream_label, "frames": batch_size},
+                dedup,
+                cooldown,
+            )
+            return [
+                AlgoAlert(
+                    message_key="log.biz.demo_cascade_temporal_confirmed",
+                    message_params={"frames": batch_size, "service": verify_service_id},
+                    level="WARNING",
+                    detail={
+                        "rule": "demo_temporal_cascade",
+                        "verify_service_id": verify_service_id,
+                        "batch_size": batch_size,
+                        "frame_ids": [p.frame_id for p in packets],
+                    },
+                    voice=voice,
+                    outcome="non_compliant",
+                )
+            ]
+
+        self._ctx.submit_inference(
+            service_id=verify_service_id,
+            packets=packets,
+            on_result=_on_verified,
+            dedup_key=dedup,
+        )
+        return []
+
+    def reset(self) -> None:
+        self._buffer.clear()
+        self._last_submit_mono = -1e18
+
+
 DEMO_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
     "demo_roi_trajectory": RuleSpec(
         name="demo_roi_trajectory",
@@ -678,4 +886,23 @@ DEMO_SINGLE_RULE_SPECS: dict[str, RuleSpec] = {
         factory=lambda params: DemoRoiTrajectoryRule(params),
         supported_modes=("json",),
     ),
+    "demo_temporal_cascade": RuleSpec(
+        name="demo_temporal_cascade",
+        scope="single",
+        label_key="api.rule.demo_temporal_cascade_label",
+        description_key="api.rule.demo_temporal_cascade_desc",
+        params_model=DemoTemporalCascadeParams,
+        factory=lambda params: DemoTemporalCascadeRule(params),
+        supported_modes=("json", "image"),
+    ),
 }
+
+DEMO_MULTI_RULE_SPECS["demo_multiview_verify"] = RuleSpec(
+    name="demo_multiview_verify",
+    scope="multi",
+    label_key="api.rule.demo_multiview_verify_label",
+    description_key="api.rule.demo_multiview_verify_desc",
+    params_model=DemoMultiViewVerifyParams,
+    factory=lambda params: DemoMultiViewVerifyRule(params),
+    supported_modes=("json", "image"),
+)

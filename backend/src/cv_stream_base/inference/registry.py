@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import threading
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -17,6 +17,7 @@ from cv_stream_base.inference.base import (
     InferenceClient,
     InferenceFactory,
     InferenceSpec,
+    invoke_client_batch,
 )
 
 
@@ -179,11 +180,10 @@ class ManagedInferenceProxy:
         return self._service_id
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        with self._registry.acquire_runtime(self._service_id) as (client, display_map):
-            if client is None:
-                raise RuntimeError(f"Inference service unavailable or disabled: {self._service_id}")
-            result = client.process(packet)
-            return apply_display_map(result, display_map)
+        return self._registry.infer(self._service_id, packet)
+
+    def process_batch(self, packets: Sequence[FramePacket]) -> AlgoResult:
+        return self._registry.infer(self._service_id, packets)
 
     def close(self) -> None:
         # 底层连接池由 InferenceServiceRegistry 统一生命周期管理，单路管线关闭时不关闭共享客户端
@@ -387,6 +387,17 @@ class InferenceServiceRegistry:
 
     def get_proxy(self, service_id: str) -> ManagedInferenceProxy:
         return ManagedInferenceProxy(self, service_id)
+
+    def infer(self, service_id: str, packets: FramePacket | Sequence[FramePacket]) -> AlgoResult:
+        """统一单帧/批量推理入口：共享连接池、熔断保护、在途引用计数与 DISPLAY_MAP 翻译。"""
+        with self.acquire_runtime(service_id) as (client, display_map):
+            if client is None:
+                raise RuntimeError(f"Inference service unavailable or disabled: {service_id}")
+            if isinstance(packets, FramePacket):
+                result = client.process(packets)
+            else:
+                result = invoke_client_batch(client, packets)
+            return apply_display_map(result, display_map)
 
     def list_services(self) -> list[dict[str, Any]]:
         """返回全部已登记推理服务配置及其输出模式（敏感请求头值已脱敏为 '***'）。"""

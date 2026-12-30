@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Sequence
 from typing import Any
 
 import cv2
@@ -353,6 +354,52 @@ class DemoQcInspectDetector:
         return None
 
 
+class DemoMultiFrameVerifyParams(BaseModel):
+    """二阶段多帧/多视角复核参考客户端参数（演示 BatchInferenceClient 契约）。"""
+
+    min_batch_size: int = Field(default=2, ge=1, le=16)
+    confirm_score: float = Field(default=0.92, ge=0.1, le=1.0)
+
+
+class DemoMultiFrameVerifyDetector:
+    """
+    演示二阶段复核算法客户端（同时支持单帧 `process()` 与多帧/多视角 `process_batch()`）：
+    真实项目中可替换为 VideoMAE / Qwen-VL / OCR 等重型二阶段模型。
+    """
+
+    def __init__(self, params: dict[str, Any] | None = None) -> None:
+        cfg = DemoMultiFrameVerifyParams.model_validate(params or {})
+        self._min_batch_size = cfg.min_batch_size
+        self._confirm_score = cfg.confirm_score
+
+    def process(self, packet: FramePacket) -> AlgoResult:
+        return self.process_batch([packet])
+
+    def process_batch(self, packets: Sequence[FramePacket]) -> AlgoResult:
+        if not packets:
+            raise ValueError("packets must not be empty")
+        stream_ids = list(dict.fromkeys(p.stream_id for p in packets))
+        verified = len(packets) >= self._min_batch_size
+        return AlgoResult(
+            detections=[
+                Detection(
+                    label="verified_anomaly" if verified else "unconfirmed",
+                    score=self._confirm_score if verified else 0.35,
+                    bbox=(10, 10, 120, 120),
+                )
+            ],
+            extra={
+                "verified": verified,
+                "batch_size": len(packets),
+                "stream_ids": stream_ids,
+                "frame_ids": [p.frame_id for p in packets],
+            },
+        )
+
+    def close(self) -> None:
+        return None
+
+
 DEMO_INFERENCE_SPECS: dict[str, InferenceSpec] = {
     "demo_safety_fence": InferenceSpec(
         name="demo_safety_fence",
@@ -388,5 +435,13 @@ DEMO_INFERENCE_SPECS: dict[str, InferenceSpec] = {
         factory=lambda params: DemoQcInspectDetector(params),
         output_mode="json",
         display_map=QC_INSPECT_DISPLAY_MAP,
+    ),
+    "demo_multiframe_verify": InferenceSpec(
+        name="demo_multiframe_verify",
+        label_key="api.inference.demo_multiframe_verify_label",
+        description_key="api.inference.demo_multiframe_verify_desc",
+        params_model=DemoMultiFrameVerifyParams,
+        factory=lambda params: DemoMultiFrameVerifyDetector(params),
+        output_mode="json",
     ),
 }

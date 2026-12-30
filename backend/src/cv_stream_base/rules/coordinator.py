@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -9,10 +10,12 @@ from cv_stream_base.core.i18n import t
 from cv_stream_base.core.logging import LogHub
 from cv_stream_base.core.pipeline.models import AlgoAlert
 from cv_stream_base.core.storage import AppDatabase
+from cv_stream_base.inference.dispatcher import AsyncInferenceDispatcher, SecondaryInferenceRequest
 from cv_stream_base.rules.base import MultiStreamRule
 from cv_stream_base.rules.models import (
     FrameInferenceSnapshot,
     MultiStreamRuleConfig,
+    RuleContext,
     RuleSpec,
 )
 from cv_stream_base.rules.state_machine import RuleStateHub, RuleStateSnapshot
@@ -40,6 +43,7 @@ class RuleCoordinator:
         log_hub: LogHub | None = None,
         db: AppDatabase | None = None,
         rule_state_hub: RuleStateHub | None = None,
+        inference_dispatcher: AsyncInferenceDispatcher | None = None,
         station_resolver: Callable[[str], str] | None = None,
     ) -> None:
         self._specs = dict(multi_rule_specs)
@@ -47,6 +51,7 @@ class RuleCoordinator:
         self._log = log_hub.get_logger("rule_coordinator") if log_hub else None
         self._db = db
         self._rule_state_hub = rule_state_hub
+        self._inference_dispatcher = inference_dispatcher
         self._station_resolver = station_resolver
         self._lock = threading.RLock()
         self._latest: dict[str, FrameInferenceSnapshot] = {}
@@ -114,11 +119,64 @@ class RuleCoordinator:
         validated_entries, validated_configs = self._build_validated(configs, locale=locale)
 
         # 2) 原子切换生效规则表（保留禁用态配置供前端管理展示，但运行期跳过执行）
+        self._bind_multi_rule_contexts(validated_entries)
         with self._lock:
             self._rules = validated_entries
         if self._rule_state_hub is not None:
             self._rule_state_hub.clear_scope("multi")
         return validated_configs
+
+    def _bind_multi_rule_contexts(self, entries: dict[str, _RegisteredMultiRule]) -> None:
+        """为声明了 `bind_context(ctx)` 的跨摄像头规则注入异步二次推理上下文。"""
+        dispatcher = self._inference_dispatcher
+        if dispatcher is None:
+            return
+        for reg in entries.values():
+            if reg.instance is None:
+                continue
+            bind_fn = getattr(reg.instance, "bind_context", None)
+            if not callable(bind_fn):
+                continue
+
+            def _make_submit(rule_cfg: MultiStreamRuleConfig) -> Any:
+                def _submit(
+                    service_id: str,
+                    packets: list[Any],
+                    on_result: Any,
+                    dedup_key: str | None,
+                ) -> bool:
+                    last_pkt = packets[-1]
+
+                    def _on_alerts(alerts: list[AlgoAlert]) -> None:
+                        with self._lock:
+                            snap = self._latest.get(last_pkt.stream_id)
+                        if snap is None:
+                            from cv_stream_base.core.pipeline.models import AlgoResult
+
+                            snap = FrameInferenceSnapshot(
+                                stream_id=last_pkt.stream_id,
+                                stream_name=last_pkt.stream_id,
+                                frame_id=last_pkt.frame_id,
+                                mono_ts=float(last_pkt.extra.get("capture_mono_ts", 0.0)),
+                                wall_ts=last_pkt.capture_ts,
+                                result=AlgoResult(),
+                            )
+                        for alert in alerts:
+                            self._dispatch_alert(rule_cfg, snap, alert)
+
+                    return dispatcher.submit(
+                        SecondaryInferenceRequest(
+                            service_id=service_id,
+                            packets=packets,
+                            on_result=on_result,
+                            on_alerts=_on_alerts,
+                            dedup_key=dedup_key or f"multi:{rule_cfg.rule_id}:{uuid.uuid4().hex[:6]}",
+                        )
+                    )
+
+                return _submit
+
+            bind_fn(RuleContext(_make_submit(reg.config)))
 
     def list_rules(self) -> list[dict[str, Any]]:
         """返回当前已生效的跨摄像头规则配置列表（供管理接口查询）。"""
@@ -137,19 +195,25 @@ class RuleCoordinator:
         with self._lock:
             if not self._rules:
                 return []
-            # 1) 剥离多 MB 的 rendered_image 避免常驻内存，并在锁内快照最新状态与匹配规则列表
-            if snapshot.result.rendered_image is not None:
-                stripped_result = replace(snapshot.result, rendered_image=None)
-                stored_snapshot = replace(snapshot, result=stripped_result)
-            else:
-                stored_snapshot = snapshot
-            self._latest[snapshot.stream_id] = stored_snapshot
-            latest_view = dict(self._latest)
+            # 1) 始终剥离多 MB 的 rendered_image；仅当存在声明 requires_frame=True 的活跃跨流规则时保留原始 frame
             matching_rules = [
                 reg
                 for reg in self._rules.values()
                 if reg.instance is not None and reg.config.enabled and snapshot.stream_id in reg.config.stream_ids
             ]
+            keep_frame = any(bool(getattr(reg.instance, "requires_frame", False)) for reg in matching_rules)
+            stripped_result = (
+                replace(snapshot.result, rendered_image=None)
+                if snapshot.result.rendered_image is not None
+                else snapshot.result
+            )
+            stored_snapshot = replace(
+                snapshot,
+                result=stripped_result,
+                frame=snapshot.frame if keep_frame else None,
+            )
+            self._latest[snapshot.stream_id] = stored_snapshot
+            latest_view = dict(self._latest)
 
         # 2) 在锁外逐条执行规则并隔离单条规则异常，同时用每条规则专属锁串行化其内部状态更新
         for reg in matching_rules:

@@ -19,7 +19,8 @@ from cv_stream_base.core.logging import ErrorCode, LogHub
 from cv_stream_base.core.pipeline.models import AlgoAlert, AlgorithmAdapter
 from cv_stream_base.core.pipeline.renderer import FrameRenderer, OverlayLayer
 from cv_stream_base.core.publish import VideoPublisher
-from cv_stream_base.rules.models import FrameInferenceSnapshot
+from cv_stream_base.inference.dispatcher import AsyncInferenceDispatcher, SecondaryInferenceRequest
+from cv_stream_base.rules.models import FrameInferenceSnapshot, RuleContext
 from cv_stream_base.rules.state_machine import RuleStateSnapshot
 
 if TYPE_CHECKING:
@@ -80,6 +81,7 @@ class StreamPipeline:
         rule_names: Sequence[str] | None = None,
         rule_coordinator: RuleCoordinator | None = None,
         rule_state_hub: RuleStateHub | None = None,
+        inference_dispatcher: AsyncInferenceDispatcher | None = None,
         db: AppDatabase | None = None,
         heartbeat_interval_sec: float = 30.0,
         extra_overlay_layers: Sequence[OverlayLayer] | None = None,
@@ -91,12 +93,14 @@ class StreamPipeline:
         self._rules: list[StreamRule] = list(rules or [])
         self._rule_names: list[str] = list(rule_names or [])
         self._rule_coordinator, self._rule_state_hub, self._db = rule_coordinator, rule_state_hub, db
+        self._inference_dispatcher = inference_dispatcher
         self._log_hub = log_hub
         self._log = log_hub.get_logger("pipeline", stream_id=self.stream_id)
         self._renderer = FrameRenderer(show_hud=True, extra_layers=extra_overlay_layers)
         self._heartbeat_interval = heartbeat_interval_sec
         self._alert_snapshot_dir = Path(alert_snapshot_dir) if alert_snapshot_dir else None
         self._alert_snapshot_max_files = max(1, int(alert_snapshot_max_files))
+        self._bind_rule_contexts()
 
         self.ingest = RtspStream(config.rtsp_url, stream_id=config.stream_id, name=config.name, log_hub=log_hub)
         ing = self.ingest
@@ -134,6 +138,58 @@ class StreamPipeline:
         )
         self._thread: threading.Thread | None = None
         self._started_at: float | None = None
+
+    def _bind_rule_contexts(self) -> None:
+        """为声明了 `bind_context(ctx)` 的单流规则注入异步二次推理上下文。"""
+        dispatcher = self._inference_dispatcher
+        if dispatcher is None:
+            return
+        for idx, rule in enumerate(self._rules):
+            bind_fn = getattr(rule, "bind_context", None)
+            if not callable(bind_fn):
+                continue
+            r_name = self._rule_names[idx] if idx < len(self._rule_names) else None
+
+            def _make_submit(rule_name: str | None) -> Any:
+                def _submit(
+                    service_id: str,
+                    packets: list[Any],
+                    on_result: Any,
+                    dedup_key: str | None,
+                ) -> bool:
+                    last_pkt = packets[-1]
+                    req_trace = uuid.uuid4().hex[:10]
+
+                    def _on_alerts(alerts: list[AlgoAlert]) -> None:
+                        snap_path: str | None = None
+                        if self._alert_snapshot_dir is not None and any(
+                            a.level in ("WARNING", "ERROR") for a in alerts
+                        ):
+                            snap_path = self._save_alert_snapshot(last_pkt.image, last_pkt.frame_id, req_trace)
+                        for alert in alerts:
+                            self._dispatch_alert(
+                                alert,
+                                last_pkt.frame_id,
+                                req_trace,
+                                image_path=snap_path,
+                                rule_id=rule_name,
+                                rule_name=rule_name,
+                                rule_scope="single",
+                            )
+
+                    return dispatcher.submit(
+                        SecondaryInferenceRequest(
+                            service_id=service_id,
+                            packets=packets,
+                            on_result=on_result,
+                            on_alerts=_on_alerts,
+                            dedup_key=dedup_key,
+                        )
+                    )
+
+                return _submit
+
+            bind_fn(RuleContext(_make_submit(r_name)))
 
     def start(self) -> None:
         with self._lifecycle_lock:
@@ -365,6 +421,7 @@ class StreamPipeline:
             mono_ts=capture_mono,
             wall_ts=packet.capture_ts,
             result=result,
+            frame=packet.image,
         )
         tagged_alerts: list[tuple[AlgoAlert, str | None, str | None, str | None]] = [
             (a, None, None, None) for a in result.alerts

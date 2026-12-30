@@ -231,6 +231,16 @@
   "api.overlay.helmet_missing": "未佩戴安全帽",
   "api.overlay.normal_operation": "正常作业",
 
+  "api.inference.demo_multiframe_verify_label": "【示例】二阶段多帧/多视角复核",
+  "api.inference.demo_multiframe_verify_desc": "同时实现 process 与 process_batch，演示单路多帧时序打包及多摄像头同步帧联合复核。",
+  "api.rule.demo_temporal_cascade_label": "【示例】多帧时序异步二次复核",
+  "api.rule.demo_temporal_cascade_desc": "一阶段初筛命中后打包最近 N 帧异步提交二阶段服务复核，不阻塞实时推流。",
+  "api.rule.demo_multiview_verify_label": "【示例】多视角同步联合二次复核",
+  "api.rule.demo_multiview_verify_desc": "收集参与摄像头同期画面并异步提交二阶段联合复核模型进行终判。",
+  "log.biz.demo_cascade_temporal_confirmed": "二阶段多帧复核确认异常（打包 {frames} 帧，服务：{service}）",
+  "log.biz.demo_cascade_multiview_confirmed": "二阶段多视角联合复核确认异常（{count} 路同期帧，服务：{service}）",
+  "log.voice.demo_cascade_temporal_confirmed": "{stream}，多帧复核确认异常（{frames}帧），请及时核查",
+  "log.voice.demo_cascade_multiview_confirmed": "多视角联合复核确认异常（{count}路画面），请及时核查",
   "api.error.internal_server_error": "服务器内部错误（追踪号：{trace_id}）",
   "api.error.validation_failed": "请求参数校验失败"
 }

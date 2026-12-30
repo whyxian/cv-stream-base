@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -40,6 +40,22 @@ class InferenceClient(Protocol):
     def process(self, packet: FramePacket) -> AlgoResult: ...
 
     def close(self) -> None: ...
+
+
+class BatchInferenceClient(InferenceClient, Protocol):
+    """可选扩展协议：支持多帧时序打包或多视角联合批量推理的客户端。"""
+
+    def process_batch(self, packets: Sequence[FramePacket]) -> AlgoResult: ...
+
+
+def invoke_client_batch(client: InferenceClient, packets: Sequence[FramePacket]) -> AlgoResult:
+    """统一批量调用入口：客户端实现 `process_batch` 时优先调用，否则回退为调用最后一帧 `process()`。"""
+    if not packets:
+        raise ValueError("packets must not be empty")
+    batch_fn = getattr(client, "process_batch", None)
+    if callable(batch_fn):
+        return batch_fn(packets)  # type: ignore[no-any-return]
+    return client.process(packets[-1])
 
 
 InferenceFactory = Callable[[dict[str, Any]], InferenceClient]

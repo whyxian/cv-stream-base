@@ -231,6 +231,16 @@
   "api.overlay.helmet_missing": "No Helmet",
   "api.overlay.normal_operation": "Normal",
 
+  "api.inference.demo_multiframe_verify_label": "[Demo] Stage-2 Multi-Frame/View Verifier",
+  "api.inference.demo_multiframe_verify_desc": "Implements both process and process_batch for temporal clips and synchronized multi-camera verification.",
+  "api.rule.demo_temporal_cascade_label": "[Demo] Temporal Cascade Async Verify",
+  "api.rule.demo_temporal_cascade_desc": "Buffers the latest N frames on stage-1 trigger and dispatches async stage-2 verification without blocking live streaming.",
+  "api.rule.demo_multiview_verify_label": "[Demo] Multi-View Sync Async Verify",
+  "api.rule.demo_multiview_verify_desc": "Gathers synchronized frames across participating cameras and dispatches async multi-view verification.",
+  "log.biz.demo_cascade_temporal_confirmed": "Stage-2 temporal verification confirmed anomaly ({frames} frames, service: {service})",
+  "log.biz.demo_cascade_multiview_confirmed": "Stage-2 multi-view verification confirmed anomaly ({count} views, service: {service})",
+  "log.voice.demo_cascade_temporal_confirmed": "{stream}, multi-frame verification confirmed anomaly ({frames} frames)",
+  "log.voice.demo_cascade_multiview_confirmed": "Multi-view verification confirmed anomaly across {count} cameras",
   "api.error.internal_server_error": "Internal server error (trace_id: {trace_id})",
   "api.error.validation_failed": "Request validation failed"
 }
