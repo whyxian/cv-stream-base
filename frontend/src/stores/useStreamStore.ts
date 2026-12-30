@@ -27,6 +27,48 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+function isSameStreamSummary(a: StreamSummary, b: StreamSummary): boolean {
+  if (
+    a.stream_id !== b.stream_id ||
+    a.station_id !== b.station_id ||
+    a.name !== b.name ||
+    a.state !== b.state ||
+    a.running !== b.running ||
+    a.inference_service_id !== b.inference_service_id ||
+    a.rules_count !== b.rules_count ||
+    a.out_fps !== b.out_fps ||
+    a.src_fps !== b.src_fps ||
+    a.avg_algo_ms !== b.avg_algo_ms ||
+    a.processed_frames !== b.processed_frames ||
+    a.play_urls.webrtc_whep !== b.play_urls.webrtc_whep
+  ) {
+    return false;
+  }
+  return JSON.stringify(a.active_rules ?? []) === JSON.stringify(b.active_rules ?? []);
+}
+
+function reconcileStreams(prev: StreamSummary[], next: StreamSummary[]): StreamSummary[] {
+  if (prev.length === next.length) {
+    const prevById = new Map(prev.map((item) => [item.stream_id, item]));
+    let anyChanged = false;
+    const merged = next.map((item, idx) => {
+      const old = prevById.get(item.stream_id);
+      if (old && isSameStreamSummary(old, item)) {
+        if (prev[idx]?.stream_id !== item.stream_id) anyChanged = true;
+        return old;
+      }
+      anyChanged = true;
+      return item;
+    });
+    return anyChanged ? merged : prev;
+  }
+  const prevById = new Map(prev.map((item) => [item.stream_id, item]));
+  return next.map((item) => {
+    const old = prevById.get(item.stream_id);
+    return old && isSameStreamSummary(old, item) ? old : item;
+  });
+}
+
 interface StreamStoreState {
   apiBaseUrl: string;
   apiToken: string;
@@ -38,7 +80,7 @@ interface StreamStoreState {
   setApiBaseUrl: (url: string) => void;
   setApiToken: (token: string) => void;
   setActiveStreamId: (streamId: string | null) => void;
-  refreshStreams: () => Promise<void>;
+  refreshStreams: (opts?: { silent?: boolean }) => Promise<void>;
   restart: (streamId: string) => Promise<void>;
   stop: (streamId: string) => Promise<void>;
 }
@@ -79,23 +121,35 @@ export const useStreamStore = create<StreamStoreState>((set, get) => ({
 
   setActiveStreamId: (streamId) => set({ activeStreamId: streamId }),
 
-  refreshStreams: async () => {
+  refreshStreams: async (opts) => {
+    const silent = Boolean(opts?.silent);
     const gen = ++refreshGen;
     activeRefreshController?.abort();
     const controller = new AbortController();
     activeRefreshController = controller;
-    set({ loading: true });
+    if (!silent) set({ loading: true });
     try {
       const items = await fetchStreams(get().apiBaseUrl, controller.signal);
       if (gen !== refreshGen) return;
       // 在 await 后读取最新 activeStreamId，避免并发切换焦点被旧请求覆盖
+      const prevStreams = get().streams;
+      const mergedStreams = reconcileStreams(prevStreams, items);
       const latestActive = get().activeStreamId;
       const nextActive =
-        latestActive && items.some((s) => s.stream_id === latestActive)
+        latestActive && mergedStreams.some((s) => s.stream_id === latestActive)
           ? latestActive
-          : (items[0]?.stream_id ?? null);
+          : (mergedStreams[0]?.stream_id ?? null);
+      if (
+        mergedStreams === prevStreams &&
+        nextActive === latestActive &&
+        get().error === null &&
+        get().initialized
+      ) {
+        if (!silent && get().loading) set({ loading: false });
+        return;
+      }
       set({
-        streams: items,
+        streams: mergedStreams,
         activeStreamId: nextActive,
         error: null,
         loading: false,

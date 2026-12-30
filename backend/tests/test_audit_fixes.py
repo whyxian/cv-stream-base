@@ -599,3 +599,67 @@ def test_extensibility_create_app_extra_specs_and_layers(tmp_path: Path) -> None
     assert "custom_ext_driver" not in BUILTIN_INFERENCE_SPECS
     assert "custom_ext_single" not in BUILTIN_SINGLE_RULE_SPECS
     assert "custom_ext_multi" not in BUILTIN_MULTI_RULE_SPECS
+
+
+def test_pipeline_manager_per_stream_lock_and_parallel_stop_all(tmp_path: Path) -> None:
+    """验证 PipelineManager 按流细粒度锁互不阻塞，且 stop_all() 并发停止多路管线。"""
+    import threading
+    import time
+
+    from cv_stream_base.config import AppSettings, LoggingConfig, StorageConfig
+    from cv_stream_base.core.logging import LogHub
+    from cv_stream_base.core.pipeline import PipelineManager
+    from cv_stream_base.inference import InferenceServiceRegistry
+
+    settings = AppSettings(
+        storage=StorageConfig(db_path=str(tmp_path / "pm.db")),
+        logging=LoggingConfig(root_dir=str(tmp_path / "logs")),
+    )
+    log_hub = LogHub(settings.logging)
+    registry = InferenceServiceRegistry(driver_factories={})
+    manager = PipelineManager(settings, log_hub, registry)
+
+    cam1_entered = threading.Event()
+    cam1_release = threading.Event()
+    cam2_stopped = threading.Event()
+
+    class _BlockingPipeline:
+        def __init__(self, stream_id: str) -> None:
+            self.stream_id = stream_id
+
+        def stop(self) -> None:
+            if self.stream_id == "cam_slow":
+                cam1_entered.set()
+                cam1_release.wait(timeout=2.0)
+            else:
+                cam2_stopped.set()
+
+    manager._pipelines["cam_slow"] = _BlockingPipeline("cam_slow")  # type: ignore[assignment]
+    manager._pipelines["cam_fast"] = _BlockingPipeline("cam_fast")  # type: ignore[assignment]
+
+    try:
+        t1 = threading.Thread(target=manager.stop_stream, args=("cam_slow",))
+        t1.start()
+        assert cam1_entered.wait(timeout=1.0)
+        # cam_slow 停流阻塞期间，cam_fast 停流不受全局锁影响应立即完成
+        assert manager.stop_stream("cam_fast") is True
+        assert cam2_stopped.is_set()
+        cam1_release.set()
+        t1.join(timeout=2.0)
+
+        # stop_all() 并发停止 4 路各睡 0.15s，总耗时应显著低于串行 0.6s
+        class _SleepPipeline:
+            def stop(self) -> None:
+                time.sleep(0.15)
+
+        for i in range(4):
+            manager._pipelines[f"p{i}"] = _SleepPipeline()  # type: ignore[assignment]
+        t0 = time.monotonic()
+        manager.stop_all()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.45
+        assert manager._pipelines == {}
+    finally:
+        cam1_release.set()
+        registry.close()
+        log_hub.close()

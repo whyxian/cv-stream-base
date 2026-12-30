@@ -11,6 +11,14 @@ interface ElectronTtsBridge {
 const AUDIO_URL_TIMEOUT_MS = 15_000;
 const ALLOWED_AUDIO_PROTOCOLS = new Set(["http:", "https:", "blob:", "data:"]);
 
+/** 浏览器/大屏自动播放策略拦截声音时抛出，用于向 UI 上报“点击解锁声音”横幅。 */
+export class VoiceAutoplayBlockedError extends Error {
+  constructor(message = "Audio autoplay blocked by browser policy") {
+    super(message);
+    this.name = "VoiceAutoplayBlockedError";
+  }
+}
+
 const getDesktopTtsBridge = (): ElectronTtsBridge | undefined =>
   (window as Window & { cvDesktop?: ElectronTtsBridge }).cvDesktop;
 const clamp = (val: number, min: number, max: number, fallback: number): number =>
@@ -97,7 +105,13 @@ export class AudioUrlProvider implements VoiceProvider {
       audio.onplaying = audio.oncanplay = clearLoad;
       audio.onended = () => finish(resolve);
       audio.onerror = () => finish(() => reject(new Error(`Failed to play audio_url: ${url}`)));
-      void audio.play().catch((err) => finish(() => reject(err)));
+      void audio.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          finish(() => reject(new VoiceAutoplayBlockedError(err.message)));
+          return;
+        }
+        finish(() => reject(err));
+      });
     });
   }
 
@@ -256,7 +270,10 @@ export class BeepFallbackProvider implements VoiceProvider {
       } finally {
         clearTimer(resumeTimer);
       }
-      if (myGen !== this.speakGen || (this.ctx.state as AudioContextState) !== "running") return;
+      if (myGen !== this.speakGen) return;
+      if ((this.ctx.state as AudioContextState) !== "running") {
+        throw new VoiceAutoplayBlockedError("AudioContext remained suspended after resume()");
+      }
     }
     if (myGen !== this.speakGen) return;
 

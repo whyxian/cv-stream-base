@@ -4,6 +4,7 @@ import contextlib
 import math
 import threading
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -82,8 +83,18 @@ class PipelineManager:
         self._inference_dispatcher = inference_dispatcher
         self._extra_overlay_layers = tuple(extra_overlay_layers or ())
         self._lock, self._op_lock = threading.RLock(), threading.RLock()
+        self._stream_locks: dict[str, threading.RLock] = {}
         self._configs: dict[str, StreamItemConfig] = {}
         self._pipelines: dict[str, StreamPipeline] = {}
+
+    def _get_stream_lock(self, stream_id: str) -> threading.RLock:
+        """按 stream_id 懒创建细粒度锁，避免单路停流卡顿阻塞其他摄像头的生命周期操作。"""
+        with self._lock:
+            lock = self._stream_locks.get(stream_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._stream_locks[stream_id] = lock
+            return lock
 
     def _pop_and_stop(self, stream_id: str, *, suppress: bool = False) -> bool:
         with self._lock:
@@ -310,13 +321,13 @@ class PipelineManager:
         return pipeline
 
     def add_and_start(self, item: StreamItemConfig) -> StreamPipeline:
-        with self._op_lock:
+        with self._get_stream_lock(item.stream_id):
             self._pop_and_stop(item.stream_id)
             return self._build_and_start_pipeline(item)
 
     def create_stream(self, item: StreamItemConfig, *, locale: str | None = None) -> dict[str, Any]:
         """原子校验 stream_id 唯一性并创建热启动单路摄像头，消除并发 TOCTOU 竞态。"""
-        with self._op_lock:
+        with self._get_stream_lock(item.stream_id):
             with self._lock:
                 if item.stream_id in self._configs:
                     raise StreamAlreadyExistsError(
@@ -326,7 +337,7 @@ class PipelineManager:
 
     def upsert_stream(self, item: StreamItemConfig, *, locale: str | None = None) -> dict[str, Any]:
         """新增或热更新单路摄像头全量配置（支持失败自动回滚与密码保留）。"""
-        with self._op_lock:
+        with self._get_stream_lock(item.stream_id):
             with self._lock:
                 old_cfg = self._configs.get(item.stream_id)
                 old_pipeline = self._pipelines.get(item.stream_id)
@@ -366,7 +377,7 @@ class PipelineManager:
             return self._serialize_summary(candidate.stream_id)
 
     def delete_stream(self, stream_id: str) -> bool:
-        with self._op_lock:
+        with self._get_stream_lock(stream_id):
             deleted_db = self._db.delete_stream(stream_id) if self._db is not None else False
             with self._lock:
                 cfg, pipeline = self._configs.pop(stream_id, None), self._pipelines.pop(stream_id, None)
@@ -385,11 +396,11 @@ class PipelineManager:
             return False
 
     def stop_stream(self, stream_id: str) -> bool:
-        with self._op_lock:
+        with self._get_stream_lock(stream_id):
             return self._pop_and_stop(stream_id)
 
     def restart_stream(self, stream_id: str) -> bool:
-        with self._op_lock:
+        with self._get_stream_lock(stream_id):
             with self._lock:
                 cfg = self._configs.get(stream_id)
             if cfg is None:
@@ -402,10 +413,17 @@ class PipelineManager:
     def stop_all(self) -> None:
         with self._op_lock:
             with self._lock:
-                pipelines, _ = list(self._pipelines.values()), self._pipelines.clear()
-            for pipeline in pipelines:
+                pipelines = list(self._pipelines.values())
+                self._pipelines.clear()
+            if not pipelines:
+                return
+
+            def _safe_stop(p: StreamPipeline) -> None:
                 with contextlib.suppress(Exception):
-                    pipeline.stop()
+                    p.stop()
+
+            with ThreadPoolExecutor(max_workers=min(16, len(pipelines)), thread_name_prefix="cv-stop") as pool:
+                list(pool.map(_safe_stop, pipelines))
 
     def get_pipeline(self, stream_id: str) -> StreamPipeline | None:
         with self._lock:

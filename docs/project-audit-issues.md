@@ -107,7 +107,7 @@
   - **生产影响**：动态调参失效、进程退出偶发异常、依赖缺失时状态误导运维。
   - **修复建议**：统一在 `_proc_lock` 下管理进程与 stderr 线程；在 `_push_loop()` 内响应参数变更并触发重建；缺失 `ffmpeg` 时明确置为错误态或抛异常。
 
-- [ ] **[P1] 2.4 全局 `PipelineManager._op_lock` 串行阻塞所有生命周期操作**
+- [x] **[P1] 2.4 全局 `PipelineManager._op_lock` 串行阻塞所有生命周期操作** *(已修复：单流启停/增删/重启改用 `_stream_locks[stream_id]` 细粒度锁，`stop_all()` 改用 `ThreadPoolExecutor` 并发停止)*
   - **位置**：[manager.py](../backend/src/cv_stream_base/core/pipeline/manager.py#L79)、[manager.py](../backend/src/cv_stream_base/core/pipeline/manager.py#L116-L140)、[manager.py](../backend/src/cv_stream_base/core/pipeline/manager.py#L287-L326)
   - **问题描述**：`_op_lock` 在执行 `pipeline.stop()`（单路最长 15s）期间全程持有，且 `stop_all()` 串行停止所有流。
   - **生产影响**：只要有一路摄像头因网络异常卡在停止阶段，全站其他所有摄像头的增删改查、重启操作全部阻塞等待；服务关闭耗时线性放大。
@@ -233,7 +233,7 @@
   - **生产影响**：若出现 XSS 可通过主进程代理探测内网任意端口，同时破坏部分前端交互体验。
   - **修复建议**：移除 `'unsafe-inline'` 并收窄 `connect-src`；WHEP IPC 严格校验目标必须匹配已配置的 MediaMTX 地址；在权限处理器中显式放行 `fullscreen` 与 `clipboard-sanitized-write`。
 
-- [ ] **[P1] 5.3 WebRTC/WHEP 网络脆弱性、重连风暴与多路显存爆炸** *(部分裁剪：内网直连暂缓 STUN/TURN 与 HLS 降级)*
+- [ ] **[P1] 5.3 WebRTC/WHEP 网络脆弱性、重连风暴与多路显存爆炸** *(部分修复/裁剪：`useWhepPlayer` 已补 ±30% Jitter 随机抖动退避与后台标签页暂停重连；内网直连暂缓 STUN/TURN 与 HLS 降级)*
   - **位置**：[whepClient.ts](../frontend/src/sdk/whepClient.ts#L50-L52)、[useWhepPlayer.ts](../frontend/src/sdk/useWhepPlayer.ts#L112-L120)、[StreamWall.tsx](../frontend/src/components/StreamWall.tsx#L341-L390)、[App.tsx](../frontend/src/App.tsx#L508-L524)
   - **问题描述**：写死 `iceServers: []` 且无 HLS 降级；重连退避无随机抖动（Jitter）、无最大重试上限、无 `visibilitychange` 后台暂停；双击放大单路时其余格子仅 `display: none`，底层 WebRTC 仍在持续硬解；`workstation-cards` 模式直接把全部摄像头无上限同时挂载。
   - **生产影响**：跨 VLAN/NAT/禁 UDP 内网直接黑屏；服务重启引发全屏同步重连风暴；12 路以上工位卡片模式极易打爆浏览器硬解槽位与显存导致标签页崩溃。
@@ -245,13 +245,13 @@
   - **生产影响**：后端短暂重启后，前端实时日志与语音播报永久断联，无人值守大屏无法自愈。
   - **修复建议**：改为带上限的长周期慢速保活重试（如每 30s 探测一次），并在 `BizLogPanel` 状态栏增加显式「重新连接」按钮。
 
-- [ ] **[P1] 5.5 语音播报在离线工控机与无人值守大屏易静默失效**
+- [ ] **[P1] 5.5 语音播报在离线工控机与无人值守大屏易静默失效** *(部分修复：`AudioUrlProvider` `NotAllowedError` 与 `BeepFallbackProvider` `AudioContext` 挂起均显式上报 `VoiceAutoplayBlockedError`，顶栏自动弹出琥珀色「解锁声音」横幅；后端统一 TTS 按 [voice-announcement.md](./voice-announcement.md) 规划暂缓)*
   - **位置**：[VoiceAnnouncer.ts](../frontend/src/voice/VoiceAnnouncer.ts#L55-L59)、[providers.ts](../frontend/src/voice/providers.ts#L114-L259)、[main.cjs](../frontend/electron/main.cjs#L145-L248)
   - **问题描述**：Web Speech 优先级高于 Electron 原生 TTS，在离线 Linux 工控机上 `getVoices()` 为空会先死等 15 秒超时才降级，且未优先过滤 `localService === true`；Windows 原生 TTS 每句冷启动一次 `powershell.exe`；后端 TTS（`audio_url`）仅为空壳占位；开机自启无人点击的大屏触发浏览器自动播放拦截时，`BeepFallbackProvider` 直接静默返回成功而不提示。
   - **生产影响**：关键安全告警在无人值守监控室完全无声且无任何 UI 告警提示。
   - **修复建议**：在 Electron 环境优先使用原生 TTS 或实现轻量后端 TTS 服务；检测 `AudioContext.state === "suspended"` 或 `NotAllowedError` 时在顶栏弹出醒目的「声音已被浏览器拦截，点击解锁」横幅。
 
-- [ ] **[P2] 5.6 React 全树 3 秒轮询重渲染、未虚拟化日志与巨型配置组件状态债**
+- [ ] **[P2] 5.6 React 全树 3 秒轮询重渲染、未虚拟化日志与巨型配置组件状态债** *(部分修复：3s 轮询已改 `silent: true` 并增加 `reconcileStreams()` 引用稳定化，`StreamPlayer` 已 `React.memo` 化并改单路细粒度 selector；日志虚拟滚动与 `StreamConfigWorkspace` 拆分暂缓)*
   - **位置**：[App.tsx](../frontend/src/App.tsx#L257-L259)、[StreamPlayer.tsx](../frontend/src/components/StreamPlayer.tsx#L63)、[BizLogPanel.tsx](../frontend/src/components/BizLogPanel.tsx#L347-L364)、[StreamConfigWorkspace.tsx](../frontend/src/components/StreamConfigWorkspace.tsx#L259)、[StreamConfigWorkspace.tsx](../frontend/src/components/StreamConfigWorkspace.tsx#L378-L404)
   - **问题描述**：每 3s `refreshStreams()` 替换完整 `streams` 数组，导致未 `memo` 且全量订阅 `s.streams` 的组件树每 3 秒全量重渲染；`BizLogPanel` 每来一条 SSE 对最多 500 条非虚拟化 DOM 全量重算重渲（卡片模式还乘以 N）；`RuleStateCompactBar` 订阅全量 `statesByKey` 并各自跑 1s 定时器；`StreamConfigWorkspace`（694 行，18 个 `useState`）多路串行保存非原子，且草稿缓存永不失效。
   - **生产影响**：多路高日志频率下页面 CPU 占用飙升、操作卡顿，多端协作改配置易互相覆盖。

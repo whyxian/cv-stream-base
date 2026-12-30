@@ -221,6 +221,9 @@ export function App() {
   const setStoreApiToken = useStreamStore((s) => s.setApiToken);
   const setActiveStreamId = useStreamStore((s) => s.setActiveStreamId);
   const refreshStreams = useStreamStore((s) => s.refreshStreams);
+  const voiceEnabled = useVoiceStore((s) => s.enabled);
+  const autoplayBlocked = useVoiceStore((s) => s.autoplayBlocked);
+  const unlockAudio = useVoiceStore((s) => s.unlockAudio);
   const connectBizLogs = useBizLogStore((s) => s.connect);
   const disconnectBizLogs = useBizLogStore((s) => s.disconnect);
 
@@ -260,7 +263,9 @@ export function App() {
     mountedRef.current = apiBaseUrl;
     connectBizLogs(apiBaseUrl);
     const tm = window.setInterval(() => {
-      if (!document.hidden && !useStreamStore.getState().loading) void refreshStreams();
+      if (!document.hidden && !useStreamStore.getState().loading) {
+        void refreshStreams({ silent: true });
+      }
     }, 3000);
     return () => {
       window.clearInterval(tm);
@@ -441,6 +446,22 @@ export function App() {
         <div className="border-b border-(--plt-error)/50 bg-(--plt-error)/15 px-5 py-1.5 text-xs text-[#ff857e]">
           <span className="plt-mono mr-2 font-semibold text-(--plt-error)">[CONNECTION_ERR]</span>
           {t("ui.app.connection_error", { base: apiBaseUrl || t("ui.app.same_origin_api"), error })}
+        </div>
+      )}
+
+      {voiceEnabled && autoplayBlocked && (
+        <div className="flex items-center justify-between gap-3 border-b border-[#d4a017]/50 bg-[#d4a017]/15 px-5 py-1.5 text-xs text-[#f3cf68]">
+          <span>
+            <span className="plt-mono mr-2 font-semibold text-[#d4a017]">[AUDIO_BLOCKED]</span>
+            {t("ui.voice.autoplay_blocked_banner")}
+          </span>
+          <button
+            type="button"
+            onClick={unlockAudio}
+            className="shrink-0 rounded-xs border border-[#d4a017]/60 bg-[#d4a017]/20 px-2.5 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-[#d4a017]/35"
+          >
+            {t("ui.voice.autoplay_unlock_btn")}
+          </button>
         </div>
       )}
 

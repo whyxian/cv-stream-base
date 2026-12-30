@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { computeRetryDelayMs } from "../useWhepPlayer";
 import { WhepSession } from "../whepClient";
 
 class MockRTCPeerConnection {
@@ -253,5 +254,13 @@ describe("WhepSession", () => {
     expect(onStream).toHaveBeenCalledWith(videoStream);
 
     session.close();
+  });
+
+  it("computeRetryDelayMs applies +-30% jitter and caps backoff at 15s base", () => {
+    expect(computeRetryDelayMs(1, () => 0)).toBe(700);
+    expect(computeRetryDelayMs(1, () => 0.5)).toBe(1000);
+    expect(computeRetryDelayMs(1, () => 1)).toBe(1300);
+    expect(computeRetryDelayMs(20, () => 0)).toBe(10_500);
+    expect(computeRetryDelayMs(20, () => 1)).toBe(19_500);
   });
 });

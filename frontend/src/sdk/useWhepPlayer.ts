@@ -11,6 +11,13 @@ export interface UseWhepPlayerResult {
   captureSnapshot: (filename?: string) => void;
 }
 
+/** 计算指数退避 + ±30% 随机抖动重连间隔（防止服务重启后多路画面同步重连风暴）。 */
+export function computeRetryDelayMs(attempt: number, rng: () => number = Math.random): number {
+  const base = Math.min(15_000, 1_000 * 1.6 ** Math.max(0, attempt - 1));
+  const jitter = 0.7 + rng() * 0.6;
+  return Math.max(500, Math.round(base * jitter));
+}
+
 /**
  * 无 UI 耦合的 WebRTC WHEP 播放 Hook，内置断线自动指数退避重连与画面截图能力。
  */
@@ -33,6 +40,7 @@ export function useWhepPlayer(
     void nonce;
     let cancelled = false;
     let attempt = 0;
+    let pendingReconnectOnVisible = false;
 
     // 1) 统一清理函数：取消挂起的重连定时器、关闭当前 WHEP 会话并清空 video.srcObject
     const cleanup = () => {
@@ -108,21 +116,35 @@ export function useWhepPlayer(
       }
     };
 
-    // 4) 指数退避重连调度：基础 1s、倍率 1.6x、上限 15s；通过 retryTimerRef 防止同一断线周期重复排期
+    // 4) 指数退避 + ±30% Jitter 重连调度；后台标签页不可见时暂停排期，切回前台立即重连
     const scheduleRetry = () => {
       if (cancelled || retryTimerRef.current !== null) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        pendingReconnectOnVisible = true;
+        return;
+      }
+      pendingReconnectOnVisible = false;
       attempt += 1;
-      const delayMs = Math.min(15000, 1000 * 1.6 ** (attempt - 1));
+      const delayMs = computeRetryDelayMs(attempt);
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null;
         void connect();
       }, delayMs);
     };
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden && pendingReconnectOnVisible && !cancelled) {
+        pendingReconnectOnVisible = false;
+        attempt = 0;
+        void connect();
+      }
+    };
+
     const handlePageHide = () => {
       sessionRef.current?.close();
     };
     window.addEventListener("pagehide", handlePageHide);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     void connect();
 
@@ -130,6 +152,7 @@ export function useWhepPlayer(
     return () => {
       cancelled = true;
       window.removeEventListener("pagehide", handlePageHide);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       cleanup();
     };
   }, [whepUrl, videoRef, nonce]);

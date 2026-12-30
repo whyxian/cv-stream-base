@@ -506,4 +506,33 @@ describe("AudioUrlProvider & VoiceAnnouncer", () => {
     MockAudio.instances[1].onended?.();
     await vi.waitFor(() => expect(spoken).toEqual(["multi-1", "single-keep"]));
   });
+
+  it("reports autoplayBlocked=true when BeepFallbackProvider AudioContext remains suspended", async () => {
+    const blockedFlags: Array<boolean | undefined> = [];
+    class SuspendedAudioContext {
+      state: AudioContextState = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(() => Promise.resolve());
+      createOscillator = vi.fn();
+      createGain = vi.fn();
+    }
+    const originalAudioCtx = window.AudioContext;
+    vi.stubGlobal("AudioContext", SuspendedAudioContext);
+
+    try {
+      const announcer = new VoiceAnnouncer((state) => {
+        blockedFlags.push(state.autoplayBlocked);
+      });
+      announcer.enqueue(
+        "blocked-alert",
+        { locale: "zh-CN", rate: 1, volume: 1, priority: "normal" },
+        { cooldownSec: 0 },
+      );
+      await vi.advanceTimersByTimeAsync(600);
+      await vi.waitFor(() => expect(blockedFlags).toContain(true));
+    } finally {
+      vi.stubGlobal("AudioContext", originalAudioCtx);
+    }
+  });
 });

@@ -40,6 +40,9 @@ export const zhCN = {
   "ui.voice.test_btn": "测试播报",
   "ui.voice.stop_btn": "停止",
   "ui.voice.test_phrase": "语音播报通道测试正常，视觉流监控运行中",
+  "ui.voice.autoplay_blocked_banner":
+    "浏览器已拦截声音自动播放，无人值守大屏请点击右侧按钮解锁告警语音",
+  "ui.voice.autoplay_unlock_btn": "解锁声音",
 
   // --- ui.nav: 左侧战术导航栏与工作区页头 ---
   "ui.nav.primary_nav": "主导航栏",

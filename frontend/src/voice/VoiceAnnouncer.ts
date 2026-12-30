@@ -2,6 +2,7 @@ import {
   AudioUrlProvider,
   BeepFallbackProvider,
   ElectronNativeTtsProvider,
+  VoiceAutoplayBlockedError,
   WebSpeechProvider,
 } from "./providers";
 import type { VoicePriority, VoiceProvider, VoiceProviderId, VoiceSpeakOptions } from "./types";
@@ -42,15 +43,18 @@ export class VoiceAnnouncer {
   private activePriority: VoicePriority = "low";
   private activeStreamId: string | null = null;
   private activeRuleKey: string | null = null;
+  private autoplayBlocked = false;
   private onStateChange?: (state: {
     speakingText: string | null;
     providerId: VoiceProviderId | null;
+    autoplayBlocked?: boolean;
   }) => void;
 
   constructor(
     onStateChange?: (state: {
       speakingText: string | null;
       providerId: VoiceProviderId | null;
+      autoplayBlocked?: boolean;
     }) => void,
   ) {
     this.onStateChange = onStateChange;
@@ -220,17 +224,37 @@ export class VoiceAnnouncer {
       }
     }
 
+    let sawAutoplayBlocked = false;
     for (const provider of candidates) {
       if (myGen !== this.drainGen) return;
       this.activeProvider = provider;
       this.onStateChange?.({ speakingText: item.text, providerId: provider.id });
       try {
         await provider.speak(item.text, item.opts);
+        if (myGen === this.drainGen && this.autoplayBlocked) {
+          this.autoplayBlocked = false;
+          this.onStateChange?.({
+            speakingText: item.text,
+            providerId: provider.id,
+            autoplayBlocked: false,
+          });
+        }
         return;
-      } catch {
+      } catch (err) {
         if (myGen !== this.drainGen) return;
+        if (err instanceof VoiceAutoplayBlockedError) {
+          sawAutoplayBlocked = true;
+        }
         // 当前驱动播放失败（如缺少系统语音包或被限制），自动尝试下一个降级驱动
       }
+    }
+    if (sawAutoplayBlocked && myGen === this.drainGen) {
+      this.autoplayBlocked = true;
+      this.onStateChange?.({
+        speakingText: null,
+        providerId: this.detectPreferredProviderId(),
+        autoplayBlocked: true,
+      });
     }
   }
 }

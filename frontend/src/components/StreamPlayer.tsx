@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { Camera, Maximize2, RefreshCw, RotateCcw, VideoOff } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { type PlayerStatus, useWhepPlayer } from "../sdk/useWhepPlayer";
 import { useStreamStore } from "../stores/useStreamStore";
@@ -46,7 +46,7 @@ const STATUS_BADGE: Record<PlayerStatus, { label: string; dot: string; text: str
  * 通用单路 WebRTC 播放器积木组件（Palantir Gotham 暗色战术风）。
  * 可独立使用、嵌入 StreamWall 多宫格视频墙，或与日志框组成 StreamLogCard。
  */
-export function StreamPlayer({
+export const StreamPlayer = memo(function StreamPlayer({
   streamId,
   showSelector = false,
   onSelectStream,
@@ -60,15 +60,20 @@ export function StreamPlayer({
   className,
 }: StreamPlayerProps) {
   const { t } = useI18n();
-  const streams = useStreamStore((s) => s.streams);
+  const allStreams = useStreamStore((s) => (showSelector ? s.streams : null));
+  const singleStream = useStreamStore((s) =>
+    !showSelector && streamId
+      ? (s.streams.find((item) => item.stream_id === streamId) ?? null)
+      : null,
+  );
   const restartBackendStream = useStreamStore((s) => s.restart);
   const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
 
-  // 1) 从全局流列表中解析当前 streamId 对应的运行态元数据，供拉流地址、FPS/耗时展示与后端重启使用
-  const stream = useMemo(
-    () => streams.find((item) => item.stream_id === streamId) ?? null,
-    [streams, streamId],
-  );
+  // 1) 非下拉选择器模式下仅订阅当前 streamId 对应的单路对象，配合 React.memo 隔离其他路 3s 轮询更新
+  const streams = allStreams ?? [];
+  const stream = showSelector
+    ? (streams.find((item) => item.stream_id === streamId) ?? null)
+    : singleStream;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -261,4 +266,4 @@ export function StreamPlayer({
       )}
     </div>
   );
-}
+});

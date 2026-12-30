@@ -42,6 +42,9 @@ export const enUS = {
   "ui.voice.test_btn": "Test Voice",
   "ui.voice.stop_btn": "Stop",
   "ui.voice.test_phrase": "Voice announcement channel ready. Visual stream monitoring active.",
+  "ui.voice.autoplay_blocked_banner":
+    "Browser blocked audio autoplay. Click to unlock voice alerts on unattended displays.",
+  "ui.voice.autoplay_unlock_btn": "Unlock Audio",
 
   // --- ui.nav: Left tactical navigation rail & workspace headers ---
   "ui.nav.primary_nav": "Primary Navigation",

@@ -116,6 +116,7 @@ interface VoiceStoreState extends PersistedVoicePrefs {
   visibleStreamIds: string[];
   activeProviderId: VoiceProviderId;
   speakingText: string | null;
+  autoplayBlocked: boolean;
   setEnabled: (enabled: boolean) => void;
   toggleEnabled: () => void;
   setVolume: (volume: number) => void;
@@ -124,6 +125,7 @@ interface VoiceStoreState extends PersistedVoicePrefs {
   setVisibleStreamIds: (streamIds: string[]) => void;
   toggleRuleMuted: (ruleKey: string) => void;
   setRulesMuted: (ruleKeys: string[], muted: boolean) => void;
+  unlockAudio: () => void;
   stopAll: () => void;
   testSpeak: () => void;
   handleIncomingLog: (entry: BizLogEntry) => void;
@@ -133,10 +135,11 @@ interface VoiceStoreState extends PersistedVoicePrefs {
 let announcerRef: VoiceAnnouncer | null = null;
 function getAnnouncer(): VoiceAnnouncer {
   if (!announcerRef) {
-    announcerRef = new VoiceAnnouncer(({ speakingText, providerId }) => {
+    announcerRef = new VoiceAnnouncer(({ speakingText, providerId, autoplayBlocked }) => {
       useVoiceStore.setState((s) => ({
         speakingText,
         activeProviderId: providerId ?? s.activeProviderId,
+        ...(typeof autoplayBlocked === "boolean" ? { autoplayBlocked } : {}),
       }));
     });
   }
@@ -161,6 +164,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
     visibleStreamIds: [],
     activeProviderId: getAnnouncer().detectPreferredProviderId(),
     speakingText: null,
+    autoplayBlocked: false,
 
     setEnabled: (enabled) => {
       if (!enabled) getAnnouncer().stopAll();
@@ -206,6 +210,16 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => {
       const next = mutedRuleKeys.filter((k) => !targetSet.has(k));
       if (sameStringList(mutedRuleKeys, next)) return;
       updatePrefs({ mutedRuleKeys: next });
+    },
+
+    unlockAudio: () => {
+      set({ autoplayBlocked: false });
+      const { volume, rate } = get();
+      getAnnouncer().enqueue(
+        t("ui.voice.test_phrase"),
+        { locale: getCurrentLocale(), rate, volume, priority: "high" },
+        { interrupt: true, cooldownSec: 0 },
+      );
     },
 
     stopAll: () => getAnnouncer().stopAll(),
