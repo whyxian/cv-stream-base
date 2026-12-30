@@ -41,7 +41,7 @@ services:
     container_name: cv-backend
     restart: unless-stopped
     logging: *default-logging
-    mem_limit: 2g
+    mem_limit: 3g
     depends_on:
       mediamtx:
         condition: service_healthy
@@ -99,7 +99,7 @@ services:
     container_name: cv-mock-rtsp
     profiles: ["mock"]
     logging: *default-logging
-    mem_limit: 512m
+    mem_limit: 1g
     depends_on:
       mediamtx:
         condition: service_healthy
@@ -107,8 +107,8 @@ services:
       - MEDIAMTX_RTSP_BASE=rtsp://mediamtx:8554
       - MOCK_VIDEO_DIR=/mock_videos
       - MOCK_SYNTHETIC_IF_EMPTY=true
-      - MOCK_SYNTHETIC_COUNT=4
-      - MOCK_FPS=25
+      - MOCK_SYNTHETIC_COUNT=9
+      - MOCK_FPS=12
     volumes:
       - ./mock_videos:/mock_videos:ro
     restart: unless-stopped

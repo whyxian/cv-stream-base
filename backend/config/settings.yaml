@@ -7,21 +7,17 @@ server:
   port: 8000
   # 可选接口鉴权令牌（默认留空表示不启用；生产/局域网暴露时建议设置强随机值，或通过环境变量 CV_API_TOKEN 注入）
   # api_token: ""
-  # 安全加固提示：生产环境请将 cors_origins 收窄为明确的前端来源白名单（如 ["https://cv.example.com"]），避免使用通配符 "*"
   cors_origins:
     - "*"
 
 mediamtx:
-  # 后端 FFmpeg 推流目标地址
   rtsp_publish_base: "rtsp://127.0.0.1:8554"
-  # 返回给前端 Electron 播放的外部可访问地址
   webrtc_public_base: "http://127.0.0.1:8889"
   hls_public_base: "http://127.0.0.1:8888"
   rtsp_public_base: "rtsp://127.0.0.1:8554"
 
 ffmpeg_bin: "ffmpeg"
 
-# 轻量 SQLite 存储（WAL 模式：保存动态摄像头配置、业务告警事件及可选 L1 日志双写）
 storage:
   db_path: "data/cv_stream.db"
   alert_snapshots_enabled: true
@@ -31,7 +27,6 @@ storage:
 logging:
   root_dir: "logs"
 
-  # 第一层：现场业务日志（中文人话 + 错误码 + 15天保存 + SSE实时推流 + 可选 SQLite 双写）
   biz:
     enabled: true
     retention_days: 15
@@ -39,9 +34,8 @@ logging:
     dedup_window_sec: 10.0
     memory_buffer_size: 200
     write_jsonl: true
-    write_sqlite: true           # 开启后同步双写 SQLite，支持跨多天联合检索与聚合统计
+    write_sqlite: true
 
-  # 第二层：开发者日志（三类文件全部可配置，默认开启）
   dev:
     enabled: true
     level: "INFO"
@@ -53,214 +47,312 @@ logging:
     enable_module_logs: true
     console_enabled: true
 
-  # 第三层：AI 诊断日志（JSONL 全量上下文 + 故障 Incident 快照包）
   ai:
     enabled: true
     retention_days: 7
     breadcrumb_limit: 20
     enable_incidents: true
     incident_min_level: "ERROR"
-    incident_cooldown_sec: 30.0   # 同一流+错误码在冷却时间内只落 1 份 Incident 快照，防异常风暴打满磁盘
+    incident_cooldown_sec: 30.0
 
 # 推理服务实例注册表（1 个服务 = 1 个确定端点与共享连接池，严格算力与故障隔离）
-# 以下 4 套 Demo 驱动均位于独立的 backend/src/cv_stream_base/demos/ 目录，支持一键关闭或整目录删除
+# 以下 5 套「新能源动力电池包智能产线」Demo 均位于 backend/src/cv_stream_base/demos/，可一键关闭或整目录删除
 inference_services:
-  - service_id: "svc_demo_safety_fence"
-    name: "Demo 1：安全围栏与安全帽（JSON + ROI）"
-    driver: "demo_safety_fence"
+  - service_id: "svc_pack_ppe_guard"
+    name: "高压区劳保与围栏监测（JSON + ROI）"
+    driver: "pack_ppe_guard"
     enabled: true
     params:
       alert_every_frames: 60
-      alert_burst_frames: 6
+      alert_burst_frames: 8
 
-  - service_id: "svc_demo_surface_defect"
-    name: "Demo 2：表面缺陷检测（标注图直出）"
-    driver: "demo_surface_defect"
+  - service_id: "svc_cell_laser_weld"
+    name: "电芯激光焊缝缺陷检测（image 标注图直出）"
+    driver: "cell_laser_weld"
     enabled: true
     params:
       defect_interval_frames: 60
 
-  - service_id: "svc_demo_sop_action"
-    name: "Demo 3：SOP 动作流信号（线性状态机）"
-    driver: "demo_sop_action"
+  - service_id: "svc_module_assembly_sop"
+    name: "模组紧固 SOP 动作流（线性 FSM）"
+    driver: "module_assembly_sop"
     enabled: true
     params:
-      frames_per_step: 24
+      frames_per_step: 20
       stall_every_cycles: 3
 
-  - service_id: "svc_demo_qc_inspect"
-    name: "Demo 4：质检分流工位（分支 DAG 状态机）"
-    driver: "demo_qc_inspect"
+  - service_id: "svc_eol_vision_gate"
+    name: "EOL 终检分流检测（分支 DAG FSM）"
+    driver: "eol_vision_gate"
     enabled: true
     params:
-      cycle_frames: 48
+      cycle_frames: 40
 
-# 视频流配置列表（4 路流完整覆盖单工位多机位联合、JSON+ROI、标注图、线性 FSM、DAG FSM）
+  - service_id: "svc_vlm_anomaly_verify"
+    name: "二阶段 VLM 多帧/多视角复核（BatchInference）"
+    driver: "vlm_anomaly_verify"
+    enabled: true
+    params:
+      min_batch_size: 2
+      confirm_score: 0.94
+
+# 9 路全域监控矩阵（填满 9 宫格，覆盖 7 大工位与全部 1.0 / 2.0 基座能力）
 streams:
   - stream_id: "cam_01"
-    station_id: "station_A"
-    name: "A工位-主视角（安全围栏）"
+    station_id: "PACK_S1_INFEED"
+    name: "S1上料-主视角（劳保与围栏）"
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_1"
     enabled: true
-    target_fps: 12.0
-    width: 1280
-    height: 720
+    target_fps: 10.0
+    width: 960
+    height: 540
     aspect_mode: "letterbox"
     transport: "tcp"
     read_timeout_sec: 5.0
-    reconnect:
-      max_retries: -1
-      base_delay_sec: 1.0
-      max_delay_sec: 30.0
-      backoff_factor: 2.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
     publish_enabled: true
-    publish_fps: 12.0
-    publish_width: 1280
-    publish_height: 720
-    publish_bitrate: "2M"
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
     publish_encoder: "auto"
-    inference_service_id: "svc_demo_safety_fence"
+    inference_service_id: "svc_pack_ppe_guard"
     rules:
       - rule: "consecutive_alert"
         enabled: true
-        params:
-          min_consecutive_frames: 3
-          window_size: 5
-          min_hits_in_window: 3
-          cooldown_sec: 10.0
-      - rule: "demo_roi_trajectory"
+        params: { min_consecutive: 3, window_size: 5, min_hits: 3, cooldown_sec: 6.0, voice_enabled: true }
+      - rule: "pack_zone_crossing"
         enabled: true
-        params:
-          history_frames: 15
-          min_inside_frames: 3
-          min_avg_score: 0.80
-          cooldown_sec: 12.0
-          voice_enabled: true
+        params: { history_frames: 10, confirm_inside_frames: 3, min_avg_score: 0.75, cooldown_sec: 8.0, voice_enabled: true }
 
   - stream_id: "cam_02"
-    station_id: "station_A"
-    name: "A工位-侧视角（表面缺陷）"
+    station_id: "PACK_S1_INFEED"
+    name: "S1上料-侧视角（激光焊缝标注图）"
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_2"
     enabled: true
-    target_fps: 12.0
-    width: 1280
-    height: 720
+    target_fps: 10.0
+    width: 960
+    height: 540
     aspect_mode: "letterbox"
     transport: "tcp"
     read_timeout_sec: 5.0
-    reconnect:
-      max_retries: -1
-      base_delay_sec: 1.0
-      max_delay_sec: 30.0
-      backoff_factor: 2.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
     publish_enabled: true
-    publish_fps: 12.0
-    publish_width: 1280
-    publish_height: 720
-    publish_bitrate: "2M"
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
     publish_encoder: "auto"
-    inference_service_id: "svc_demo_surface_defect"
+    inference_service_id: "svc_cell_laser_weld"
     rules:
       - rule: "defect_flag"
         enabled: true
-        params:
-          cooldown_sec: 8.0
+        params: { cooldown_sec: 6.0, voice_enabled: true }
 
   - stream_id: "cam_03"
-    station_id: "station_B"
-    name: "B工位-SOP装配流程"
+    station_id: "PACK_S2_TORQUE"
+    name: "S2模组紧固（5步 SOP 状态机）"
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_3"
     enabled: true
-    target_fps: 12.0
-    width: 1280
-    height: 720
+    target_fps: 10.0
+    width: 960
+    height: 540
     aspect_mode: "letterbox"
     transport: "tcp"
     read_timeout_sec: 5.0
-    reconnect:
-      max_retries: -1
-      base_delay_sec: 1.0
-      max_delay_sec: 30.0
-      backoff_factor: 2.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
     publish_enabled: true
-    publish_fps: 12.0
-    publish_width: 1280
-    publish_height: 720
-    publish_bitrate: "2M"
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
     publish_encoder: "auto"
-    inference_service_id: "svc_demo_sop_action"
+    inference_service_id: "svc_module_assembly_sop"
     rules:
       - rule: "action_sequence"
         enabled: true
-        params:
-          step_labels: "step_a,step_b,step_c,step_d,step_e"
-          step_timeout_sec: 8.0
-          demo_step_interval_sec: 0.0
+        params: { step_timeout_sec: 8.0, demo_step_interval_sec: 0.0, voice_enabled: true }
 
   - stream_id: "cam_04"
-    station_id: "station_C"
-    name: "C工位-质检分流复检"
+    station_id: "PACK_S3_EOL"
+    name: "S3终检分流（EOL 分支 DAG）"
     rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_4"
     enabled: true
-    target_fps: 12.0
-    width: 1280
-    height: 720
+    target_fps: 10.0
+    width: 960
+    height: 540
     aspect_mode: "letterbox"
     transport: "tcp"
     read_timeout_sec: 5.0
-    reconnect:
-      max_retries: -1
-      base_delay_sec: 1.0
-      max_delay_sec: 30.0
-      backoff_factor: 2.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
     publish_enabled: true
-    publish_fps: 12.0
-    publish_width: 1280
-    publish_height: 720
-    publish_bitrate: "2M"
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
     publish_encoder: "auto"
-    inference_service_id: "svc_demo_qc_inspect"
+    inference_service_id: "svc_eol_vision_gate"
     rules:
       - rule: "qc_branch_flow"
         enabled: true
-        params:
-          demo_step_interval_sec: 2.5
+        params: { demo_interval_sec: 2.5, voice_enabled: true }
 
-# 跨摄像头联合判定规则（1: 同工位双视角告警；2: 同工位双视角状态机；3: 四路全串联跨工位状态机）
+  - stream_id: "cam_05"
+    station_id: "PACK_S4_HV_BAY"
+    name: "S4高压作业区（3帧异步 VLM 复核）"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_5"
+    enabled: true
+    target_fps: 10.0
+    width: 960
+    height: 540
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
+    publish_enabled: true
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
+    publish_encoder: "auto"
+    inference_service_id: "svc_pack_ppe_guard"
+    rules:
+      - rule: "pack_temporal_vlm_verify"
+        enabled: true
+        params: { verify_service_id: "svc_vlm_anomaly_verify", window_frames: 3, cooldown_sec: 8.0, voice_enabled: true }
+
+  - stream_id: "cam_06"
+    station_id: "PACK_S5_STEREO"
+    name: "S5双目复核-左视角（多视角联合）"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_6"
+    enabled: true
+    target_fps: 10.0
+    width: 960
+    height: 540
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
+    publish_enabled: true
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
+    publish_encoder: "auto"
+    inference_service_id: "svc_pack_ppe_guard"
+    rules:
+      - rule: "consecutive_alert"
+        enabled: true
+        params: { min_consecutive: 3, window_size: 5, min_hits: 3, cooldown_sec: 10.0, voice_enabled: true }
+
+  - stream_id: "cam_07"
+    station_id: "PACK_S5_STEREO"
+    name: "S5双目复核-右视角（多视角联合）"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_7"
+    enabled: true
+    target_fps: 10.0
+    width: 960
+    height: 540
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
+    publish_enabled: true
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
+    publish_encoder: "auto"
+    inference_service_id: "svc_pack_ppe_guard"
+    rules:
+      - rule: "consecutive_alert"
+        enabled: true
+        params: { min_consecutive: 3, window_size: 5, min_hits: 3, cooldown_sec: 10.0, voice_enabled: true }
+
+  - stream_id: "cam_08"
+    station_id: "PACK_S6_AGV"
+    name: "S6物流通道（AGV 越线追踪）"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_8"
+    enabled: true
+    target_fps: 10.0
+    width: 960
+    height: 540
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
+    publish_enabled: true
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
+    publish_encoder: "auto"
+    inference_service_id: "svc_pack_ppe_guard"
+    rules:
+      - rule: "pack_zone_crossing"
+        enabled: true
+        params: { history_frames: 10, confirm_inside_frames: 3, min_avg_score: 0.75, cooldown_sec: 8.0, voice_enabled: true }
+
+  - stream_id: "cam_09"
+    station_id: "PACK_S7_OUTBOUND"
+    name: "S7总装收口（整线串联终点）"
+    rtsp_url: "rtsp://127.0.0.1:8554/mock/synthetic_9"
+    enabled: true
+    target_fps: 10.0
+    width: 960
+    height: 540
+    aspect_mode: "letterbox"
+    transport: "tcp"
+    read_timeout_sec: 5.0
+    reconnect: { max_retries: -1, base_delay_sec: 1.0, max_delay_sec: 30.0, backoff_factor: 2.0 }
+    publish_enabled: true
+    publish_fps: 10.0
+    publish_width: 960
+    publish_height: 540
+    publish_bitrate: "1200k"
+    publish_encoder: "auto"
+    inference_service_id: "svc_eol_vision_gate"
+    rules: []
+
+# 4 条跨摄像头联合规则（同步告警 + 双视角状态机 + 2.0 双目 VLM 异步复核 + 整线五路接力状态机）
 multi_stream_rules:
-  - rule_id: "co_alert_01"
-    name: "A工位-双视角协同复核"
+  - rule_id: "s1_co_alert"
+    name: "S1上料：双视角同步告警"
     rule: "multi_cam_co_alert"
-    stream_ids:
-      - "cam_01"
-      - "cam_02"
+    stream_ids: ["cam_01", "cam_02"]
     enabled: true
     params:
-      sync_window_sec: 4.0
-      cooldown_sec: 15.0
-
-  - rule_id: "station_a_dual_fsm"
-    name: "A工位-双视角流程状态机"
-    rule: "demo_station_dual_cam_fsm"
-    stream_ids:
-      - "cam_01"
-      - "cam_02"
-    enabled: true
-    params:
-      min_stage_sec: 1.5
-      stage_timeout_sec: 15.0
+      sync_window_sec: 2.0
+      cooldown_sec: 8.0
       voice_enabled: true
 
-  - rule_id: "line_relay_01"
-    name: "四路全串联接力状态机"
-    rule: "demo_line_relay_fsm"
-    stream_ids:
-      - "cam_01"
-      - "cam_02"
-      - "cam_03"
-      - "cam_04"
+  - rule_id: "s1_dual_fsm"
+    name: "S1上料：双视角质检状态机"
+    rule: "pack_station_dual_fsm"
+    stream_ids: ["cam_01", "cam_02"]
     enabled: true
     params:
-      min_stage_sec: 1.5
-      stage_timeout_sec: 20.0
+      min_stage_sec: 1.8
+      stage_timeout_sec: 12.0
+      voice_enabled: true
+
+  - rule_id: "s5_dual_vlm_verify"
+    name: "S5双目：同期帧联合 VLM 复核"
+    rule: "pack_dual_view_vlm_verify"
+    stream_ids: ["cam_06", "cam_07"]
+    enabled: true
+    params:
+      verify_service_id: "svc_vlm_anomaly_verify"
+      sync_window_sec: 3.0
+      cooldown_sec: 8.0
+      voice_enabled: true
+
+  - rule_id: "pack_line_relay"
+    name: "整线接力：S1主→S1焊缝→S2紧固→S3终检→S7出库"
+    rule: "pack_line_relay_fsm"
+    stream_ids: ["cam_01", "cam_02", "cam_03", "cam_04", "cam_09"]
+    enabled: true
+    params:
+      min_stage_sec: 1.8
+      stage_timeout_sec: 12.0
       voice_enabled: true

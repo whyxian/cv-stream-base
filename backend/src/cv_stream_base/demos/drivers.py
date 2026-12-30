@@ -14,100 +14,90 @@ from cv_stream_base.core.pipeline.models import AlgoResult, Detection
 from cv_stream_base.inference.base import DisplaySpec, InferenceSpec
 
 # =====================================================================
-# 1. JSON 检测框 + ROI 电子围栏 + 连续帧防抖（A工位-主视角）
+# 1. 高压区劳保与电子围栏监测（JSON + ROI + 连续帧防抖 / 越线轨迹 / VLM 初筛）
 # =====================================================================
 
-SAFETY_FENCE_DISPLAY_MAP: dict[str, DisplaySpec] = {
-    "person": DisplaySpec(labels={"zh-CN": "人员", "en-US": "Person"}),
+PACK_PPE_DISPLAY_MAP: dict[str, DisplaySpec] = {
+    "person": DisplaySpec(labels={"zh-CN": "作业员", "en-US": "Operator"}),
     "helmet_missing": DisplaySpec(
-        labels={"zh-CN": "未戴安全帽", "en-US": "Helmet Missing"},
+        labels={"zh-CN": "未戴绝缘帽", "en-US": "Insulated Helmet Missing"},
         color="#ff4136",
     ),
-    "fence_intrusion": DisplaySpec(
-        labels={"zh-CN": "闯入警戒区", "en-US": "Fence Intrusion"},
-        color="#ff851b",
+    "hv_zone_intrusion": DisplaySpec(
+        labels={"zh-CN": "闯入高压禁区", "en-US": "HV Zone Intrusion"},
+        color="#ff4136",
     ),
     "normal_operation": DisplaySpec(
-        labels={"zh-CN": "规范作业", "en-US": "Normal Operation"},
-        color="#3d8b68",
+        labels={"zh-CN": "规范作业", "en-US": "Compliant"},
+        color="#2ecc40",
     ),
 }
 
 
-class DemoSafetyFenceParams(BaseModel):
-    """安全围栏与安全帽示例驱动参数。"""
+class PackPpeGuardParams(BaseModel):
+    """新能源电池包高压区劳保与围栏监测参数。"""
 
     alert_every_frames: int = Field(
         default=60,
         ge=1,
         le=3600,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.demo_safety_alert_title",
-            "api.inference.demo_safety_alert_desc",
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.mock_json_alert_title", "api.inference.mock_json_alert_desc"),
     )
     alert_burst_frames: int = Field(
         default=6,
         ge=1,
         le=300,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.demo_safety_burst_title",
-            "api.inference.demo_safety_burst_desc",
-        ),
+        json_schema_extra=i18n_field_extra("api.inference.mock_json_burst_title", "api.inference.mock_json_burst_desc"),
     )
 
 
-class DemoSafetyFenceDetector:
+class PackPpeGuardDetector:
     """
-    Demo 1（json 模式 + PolygonLayer 电子围栏 + 连续帧防抖）：
-    周期性输出连续异常帧（未戴安全帽 / 闯入警戒区），并在 `extra["polygons"]` 下发归一化多边形。
+    动力电池包产线高压区安全监测驱动（JSON 检测框模式）：
+    周期性输出规范作业/违规检测框、归一化警戒区多边形与平滑移动轨迹，
+    可同时服务于单帧连续防抖、多帧越线轨迹（`pack_zone_crossing`）及二阶段 VLM 异步复核初筛。
     """
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
-        cfg = DemoSafetyFenceParams.model_validate(params or {})
-        self._alert_every = cfg.alert_every_frames
-        self._alert_burst = cfg.alert_burst_frames
+        self._cfg = PackPpeGuardParams.model_validate(params or {})
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        h, w = packet.height, packet.width
-        phase = (packet.frame_id % 120) / 120.0 * 2.0 * math.pi
-        # 横向幅度 0.36，使目标中心在归一化 0.14..0.86 间往返，真实穿过警戒区多边形
-        cx = int(w * (0.5 + 0.36 * math.cos(phase)))
-        cy = int(h * (0.52 + 0.14 * math.sin(phase)))
-        bw, bh = int(w * 0.16), int(h * 0.28)
-        x1, y1 = max(8, cx - bw // 2), max(40, cy - bh // 2)
-        x2, y2 = min(w - 8, x1 + bw), min(h - 8, y1 + bh)
+        h, w = packet.image.shape[:2]
+        fid = packet.frame_id
+        phase = fid % self._cfg.alert_every_frames
+        is_alert = phase < self._cfg.alert_burst_frames
 
-        offset = packet.frame_id % self._alert_every
-        cycle = packet.frame_id // self._alert_every
-        is_alert = packet.frame_id > 0 and offset < self._alert_burst
-        state = ("helmet_missing" if cycle % 2 == 0 else "fence_intrusion") if is_alert else "normal_operation"
+        # 归一化高压警戒区多边形
+        zone_poly = [(0.16, 0.22), (0.84, 0.22), (0.84, 0.86), (0.16, 0.86)]
+        # 周期性模拟目标从区外滑入区内的轨迹
+        t_ratio = min(1.0, phase / max(1, self._cfg.alert_burst_frames + 8)) if is_alert else 0.0
+        cx_ratio = 0.08 + 0.36 * t_ratio if is_alert else 0.35 + 0.14 * math.sin(fid / 12.0)
+        cy_ratio = 0.56 + 0.04 * math.cos(fid / 9.0)
 
-        det = Detection(
-            bbox=(x1, y1, x2, y2),
-            label="person",
-            state=state,
-            score=0.94 if is_alert else 0.91,
-            is_alert=is_alert,
+        box_w = max(48, int(w * 0.16))
+        box_h = max(72, int(h * 0.36))
+        x1 = max(4, min(w - box_w - 4, int(w * cx_ratio - box_w / 2)))
+        y1 = max(4, min(h - box_h - 4, int(h * cy_ratio - box_h / 2)))
+        x2, y2 = x1 + box_w, y1 + box_h
+
+        state = (
+            "hv_zone_intrusion"
+            if (is_alert and phase % 2 == 1)
+            else ("helmet_missing" if is_alert else "normal_operation")
         )
-        # 归一化作业警戒区多边形，供内置 PolygonLayer 自动渲染并在异常时红/绿切色
-        fence_poly: dict[str, Any] = {
-            "points": [[0.22, 0.28], [0.78, 0.28], [0.84, 0.86], [0.16, 0.86]],
-            "label": "作业警戒区" if not is_alert else "警戒区异常",
-            "alert": is_alert,
-            "fill_alpha": 0.16 if not is_alert else 0.24,
-            "thickness": 2,
-        }
+        score = 0.94 if is_alert else 0.89
         return AlgoResult(
-            detections=[det],
+            detections=[Detection(label="person", state=state, score=score, bbox=(x1, y1, x2, y2))],
             extra={
                 "has_alert": is_alert,
-                "label": det.label,
-                "state": state,
-                "score": det.score,
-                "frame_size": [w, h],
-                "polygons": [fence_poly],
-                "demo_badge": "DEMO · JSON + ROI",
+                "roi_polygons": [
+                    {
+                        "label": "HV-ZONE",
+                        "points": zone_poly,
+                        "color": "#ff4136" if is_alert else "#3d8b68",
+                    }
+                ],
+                "demo_badge": "PACK · HV GUARD",
             },
         )
 
@@ -116,170 +106,142 @@ class DemoSafetyFenceDetector:
 
 
 # =====================================================================
-# 2. 标注图直出（image 模式）+ 缺陷冷却告警（A工位-侧视角）
+# 2. 电芯激光焊缝缺陷检测（标注图直出 image 模式）
 # =====================================================================
 
 
-class DemoSurfaceDefectParams(BaseModel):
-    """表面缺陷标注图直出示例驱动参数。"""
+class CellLaserWeldParams(BaseModel):
+    """电芯激光焊缝视觉检测参数（image 模式）。"""
 
     defect_interval_frames: int = Field(
         default=60,
         ge=1,
         le=3600,
         json_schema_extra=i18n_field_extra(
-            "api.inference.demo_defect_interval_title",
-            "api.inference.demo_defect_interval_desc",
+            "api.inference.mock_image_defect_title", "api.inference.mock_image_defect_desc"
         ),
     )
 
 
-class DemoSurfaceDefectDetector:
+class CellLaserWeldDetector:
     """
-    Demo 2（image 标注图直出模式）：
-    直接拷贝原帧并在画布上绘制 ROI 质检区域与模拟缺陷红框，通过 `extra["has_defect"]` 传递给规则层。
+    模拟直接返回已渲染标注图（`image` 输出模式）的焊缝检测服务：
+    每周期触发一次焊缝虚焊/气孔缺陷高亮框并写入 `extra["has_defect"]`。
     """
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
-        cfg = DemoSurfaceDefectParams.model_validate(params or {})
-        self._defect_interval = cfg.defect_interval_frames
+        self._cfg = CellLaserWeldParams.model_validate(params or {})
 
     def process(self, packet: FramePacket) -> AlgoResult:
         canvas = packet.image.copy()
         h, w = canvas.shape[:2]
-        # 与 cam_01 相同步的缺陷窗口，便于演示同工位双机位协同告警
-        offset = packet.frame_id % self._defect_interval
-        has_defect = packet.frame_id > 0 and offset < 5
+        phase = packet.frame_id % self._cfg.defect_interval_frames
+        has_defect = phase < 8
 
-        roi = (int(w * 0.18), int(h * 0.2), int(w * 0.82), int(h * 0.82))
-        roi_color = (40, 50, 235) if has_defect else (60, 200, 120)
-        cv2.rectangle(canvas, (roi[0], roi[1]), (roi[2], roi[3]), roi_color, 2)
+        # 绘制焊缝检测基准框
+        rx1, ry1 = int(w * 0.14), int(h * 0.24)
+        rx2, ry2 = int(w * 0.86), int(h * 0.78)
+        base_color = (54, 65, 255) if has_defect else (104, 139, 61)
+        cv2.rectangle(canvas, (rx1, ry1), (rx2, ry2), base_color, 2)
+        cv2.putText(
+            canvas,
+            "LASER WELD: DEFECT" if has_defect else "LASER WELD: PASS",
+            (rx1, max(24, ry1 - 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.62,
+            base_color,
+            2,
+            cv2.LINE_AA,
+        )
 
-        extra: dict[str, Any] = {
-            "has_defect": has_defect,
-            "has_alert": has_defect,
-            "demo_badge": "DEMO · IMAGE",
-        }
+        defect_box: tuple[int, int, int, int] | None = None
         if has_defect:
-            dx1, dy1 = int(w * 0.40), int(h * 0.40)
-            dx2, dy2 = int(w * 0.60), int(h * 0.60)
-            cv2.rectangle(canvas, (dx1, dy1), (dx2, dy2), (30, 30, 240), 3)
+            dx1, dy1 = int(w * 0.42), int(h * 0.40)
+            dx2, dy2 = int(w * 0.62), int(h * 0.62)
+            defect_box = (dx1, dy1, dx2, dy2)
+            cv2.rectangle(canvas, (dx1, dy1), (dx2, dy2), (54, 65, 255), 3)
             cv2.putText(
                 canvas,
-                "DEFECT DETECTED",
-                (dx1, max(48, dy1 - 10)),
+                "POROSITY 0.96",
+                (dx1, max(20, dy1 - 8)),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (30, 30, 240),
+                0.55,
+                (54, 65, 255),
                 2,
                 cv2.LINE_AA,
             )
-            extra["defect_box"] = [dx1, dy1, dx2, dy2]
 
-        return AlgoResult(rendered_image=canvas, extra=extra)
+        return AlgoResult(
+            rendered_image=canvas,
+            extra={
+                "has_defect": has_defect,
+                "has_alert": has_defect,
+                "defect_box": defect_box,
+                "demo_badge": "WELD · IMG MODE",
+            },
+        )
 
     def close(self) -> None:
         return None
 
 
 # =====================================================================
-# 3. 真实检测信号驱动线性 SOP 状态机（B工位-SOP装配）
+# 3. 模组紧固 SOP 5 步动作流（线程安全按 stream_id 隔离，驱动线性 FSM）
 # =====================================================================
 
-SOP_ACTION_DISPLAY_MAP: dict[str, DisplaySpec] = {
-    "operator": DisplaySpec(labels={"zh-CN": "操作员", "en-US": "Operator"}),
-    "step_a": DisplaySpec(labels={"zh-CN": "步骤A·上料", "en-US": "Step A · Load"}, color="#3d8b68"),
-    "step_b": DisplaySpec(labels={"zh-CN": "步骤B·定位", "en-US": "Step B · Align"}, color="#2b95d6"),
-    "step_c": DisplaySpec(labels={"zh-CN": "步骤C·锁紧", "en-US": "Step C · Tighten"}, color="#2b95d6"),
-    "step_d": DisplaySpec(labels={"zh-CN": "步骤D·复核", "en-US": "Step D · Verify"}, color="#d9822b"),
-    "step_e": DisplaySpec(labels={"zh-CN": "步骤E·下料", "en-US": "Step E · Unload"}, color="#3d8b68"),
-    "stall": DisplaySpec(labels={"zh-CN": "操作停滞", "en-US": "Operation Stall"}, color="#ff4136"),
+MODULE_SOP_DISPLAY_MAP: dict[str, DisplaySpec] = {
+    "step_a": DisplaySpec(labels={"zh-CN": "上料定位", "en-US": "Seat Module"}, color="#3d8b68"),
+    "step_b": DisplaySpec(labels={"zh-CN": "端板预压", "en-US": "End-Plate Clamp"}, color="#3d8b68"),
+    "step_c": DisplaySpec(labels={"zh-CN": "螺栓初拧", "en-US": "Pre-Torque"}, color="#3d8b68"),
+    "step_d": DisplaySpec(labels={"zh-CN": "终拧复核", "en-US": "Final Torque"}, color="#3d8b68"),
+    "step_e": DisplaySpec(labels={"zh-CN": "下线扫码", "en-US": "Scan & Release"}, color="#3d8b68"),
 }
 
-_SOP_STEPS: tuple[str, ...] = ("step_a", "step_b", "step_c", "step_d", "step_e")
+_SOP_STEPS = ("step_a", "step_b", "step_c", "step_d", "step_e")
 
 
-class DemoSopActionParams(BaseModel):
-    """线性 SOP 动作信号示例驱动参数。"""
+class ModuleAssemblySopParams(BaseModel):
+    """模组紧固 SOP 动作流驱动参数。"""
 
-    frames_per_step: int = Field(
-        default=24,
-        ge=1,
-        le=600,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.demo_sop_frames_title",
-            "api.inference.demo_sop_frames_desc",
-        ),
-    )
-    stall_every_cycles: int = Field(
-        default=3,
-        ge=0,
-        le=50,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.demo_sop_stall_title",
-            "api.inference.demo_sop_stall_desc",
-        ),
-    )
+    frames_per_step: int = Field(default=24, ge=4, le=300)
+    stall_every_cycles: int = Field(default=3, ge=0, le=50)
 
 
-class DemoSopActionDetector:
-    """
-    Demo 3（真实检测信号驱动 ActionSequenceRule 线性 FSM）：
-    按 `frames_per_step` 帧循环输出 step_a → step_e 信号，无需规则层开启虚假定时器；
-    按 `stream_id` 隔离状态并加锁，避免多路共享同一推理服务实例时串台。
-    """
+class ModuleAssemblySopDetector:
+    """按 stream_id 线程安全维护独立周期状态，周期输出 step_a ~ step_e 动作标签。"""
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
-        cfg = DemoSopActionParams.model_validate(params or {})
-        self._frames_per_step = cfg.frames_per_step
-        self._stall_every_cycles = cfg.stall_every_cycles
-        self._stall_frames = cfg.frames_per_step * 5
+        self._cfg = ModuleAssemblySopParams.model_validate(params or {})
         self._lock = threading.Lock()
-        self._states: dict[str, dict[str, Any]] = {}
+        self._states: dict[str, tuple[int, int]] = {}  # stream_id -> (tick, cycle)
 
     def process(self, packet: FramePacket) -> AlgoResult:
         with self._lock:
-            st = self._states.setdefault(
-                packet.stream_id,
-                {"step_idx": 0, "frame_in_step": 0, "cycle": 1, "stalled": False},
+            tick, cycle = self._states.get(packet.stream_id, (0, 0))
+            step_idx = min(len(_SOP_STEPS) - 1, tick // self._cfg.frames_per_step)
+            is_stall = (
+                self._cfg.stall_every_cycles > 0
+                and (cycle + 1) % self._cfg.stall_every_cycles == 0
+                and step_idx == 2
+                and (tick % self._cfg.frames_per_step) >= self._cfg.frames_per_step // 2
             )
-            is_stall_cycle = self._stall_every_cycles > 0 and (st["cycle"] % self._stall_every_cycles == 0)
-            if is_stall_cycle and st["step_idx"] == 2 and st["frame_in_step"] >= self._frames_per_step:
-                st["stalled"] = True
-                if st["frame_in_step"] >= self._stall_frames:
-                    st["stalled"] = False
-                    st["frame_in_step"] = 0
-                    st["step_idx"] = 3
-            elif st["frame_in_step"] >= self._frames_per_step:
-                st["frame_in_step"] = 0
-                st["step_idx"] += 1
-                if st["step_idx"] >= len(_SOP_STEPS):
-                    st["step_idx"] = 0
-                    st["cycle"] += 1
-
-            step_idx = int(st["step_idx"])
-            stalled = bool(st["stalled"])
             step_label = _SOP_STEPS[step_idx]
-            state = "stall" if stalled else step_label
-            st["frame_in_step"] += 1
+            next_tick = tick if is_stall else tick + 1
+            if next_tick >= len(_SOP_STEPS) * self._cfg.frames_per_step:
+                next_tick = 0
+                cycle += 1
+            self._states[packet.stream_id] = (next_tick, cycle)
 
-        h, w = packet.height, packet.width
-        x1, y1 = int(w * (0.28 + 0.06 * step_idx)), int(h * 0.30)
-        x2, y2 = min(w - 16, x1 + int(w * 0.22)), int(h * 0.72)
-        det = Detection(
-            bbox=(x1, y1, x2, y2),
-            label="operator",
-            state=state,
-            score=0.92 if not stalled else 0.88,
-            is_alert=stalled,
-        )
+        h, w = packet.image.shape[:2]
         return AlgoResult(
-            detections=[det],
-            extra={
-                "has_alert": stalled,
-                "sop_step": step_label,
-                "demo_badge": "DEMO · SOP FSM",
-            },
+            detections=[
+                Detection(
+                    label=step_label,
+                    score=0.93,
+                    bbox=(int(w * 0.24), int(h * 0.22), int(w * 0.76), int(h * 0.78)),
+                )
+            ],
+            extra={"sop_step": step_label, "has_alert": is_stall, "demo_badge": "MOD · SOP FSM"},
         )
 
     def close(self) -> None:
@@ -287,88 +249,78 @@ class DemoSopActionDetector:
 
 
 # =====================================================================
-# 4. 质检分流与返工 DAG 状态机示例（C工位-质检分流）
+# 4. EOL 终检分流视觉检测（驱动分支 DAG 状态机）
 # =====================================================================
 
-QC_INSPECT_DISPLAY_MAP: dict[str, DisplaySpec] = {
-    "workpiece": DisplaySpec(labels={"zh-CN": "工件", "en-US": "Workpiece"}),
-    "qc_pass": DisplaySpec(labels={"zh-CN": "合格放行", "en-US": "QC Pass"}, color="#3d8b68"),
-    "qc_rework": DisplaySpec(labels={"zh-CN": "待返工", "en-US": "Rework Needed"}, color="#d9822b"),
-    "qc_reject": DisplaySpec(labels={"zh-CN": "不良剔除", "en-US": "Rejected"}, color="#ff4136"),
+EOL_GATE_DISPLAY_MAP: dict[str, DisplaySpec] = {
+    "eol_pass": DisplaySpec(labels={"zh-CN": "EOL 合格", "en-US": "EOL Pass"}, color="#2ecc40"),
+    "eol_rework": DisplaySpec(labels={"zh-CN": "待返工复检", "en-US": "Rework"}, color="#d4a017"),
+    "eol_reject": DisplaySpec(labels={"zh-CN": "不良剔除", "en-US": "Reject"}, color="#ff4136"),
 }
 
 
-class DemoQcInspectParams(BaseModel):
-    """质检分流示例驱动参数。"""
+class EolVisionGateParams(BaseModel):
+    """EOL 终检分流视觉驱动参数。"""
 
-    cycle_frames: int = Field(
-        default=48,
-        ge=6,
-        le=600,
-        json_schema_extra=i18n_field_extra(
-            "api.inference.demo_qc_cycle_title",
-            "api.inference.demo_qc_cycle_desc",
-        ),
-    )
+    cycle_frames: int = Field(default=48, ge=8, le=600)
 
 
-class DemoQcInspectDetector:
-    """
-    Demo 4（配合 QcBranchFlowRule 分支/回退 DAG 状态机）：
-    循环输出工件检测框与合格/返工/不良状态，配合前端实时 DAG 流程图展示质检分流。
-    """
+class EolVisionGateDetector:
+    """按 stream_id 隔离周期状态，输出合格/返工/剔除视觉信号供 EOL 分支 DAG 状态机消费。"""
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
-        cfg = DemoQcInspectParams.model_validate(params or {})
-        self._cycle_frames = cfg.cycle_frames
+        self._cfg = EolVisionGateParams.model_validate(params or {})
+        self._lock = threading.Lock()
+        self._counts: dict[str, int] = {}
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        h, w = packet.height, packet.width
-        bucket = (packet.frame_id // self._cycle_frames) % 3
-        if bucket == 0:
-            state, is_alert = "qc_pass", False
-        elif bucket == 1:
-            state, is_alert = "qc_rework", False
-        else:
-            state, is_alert = "qc_reject", True
+        with self._lock:
+            n = self._counts.get(packet.stream_id, 0)
+            self._counts[packet.stream_id] = n + 1
 
-        x1, y1 = int(w * 0.34), int(h * 0.28)
-        x2, y2 = int(w * 0.66), int(h * 0.72)
-        det = Detection(
-            bbox=(x1, y1, x2, y2),
-            label="workpiece",
-            state=state,
-            score=0.95 if not is_alert else 0.90,
-            is_alert=is_alert,
-        )
+        bucket = (n // self._cfg.cycle_frames) % 3
+        label = ("eol_pass", "eol_rework", "eol_reject")[bucket]
+        h, w = packet.image.shape[:2]
         return AlgoResult(
-            detections=[det],
-            extra={
-                "has_alert": is_alert,
-                "qc_state": state,
-                "demo_badge": "DEMO · QC DAG",
-            },
+            detections=[
+                Detection(
+                    label=label,
+                    score=0.95 if label == "eol_reject" else 0.91,
+                    bbox=(int(w * 0.22), int(h * 0.20), int(w * 0.78), int(h * 0.80)),
+                )
+            ],
+            extra={"qc_status": label, "has_alert": label == "eol_reject", "demo_badge": "EOL · QC DAG"},
         )
 
     def close(self) -> None:
         return None
 
 
-class DemoMultiFrameVerifyParams(BaseModel):
-    """二阶段多帧/多视角复核参考客户端参数（演示 BatchInferenceClient 契约）。"""
+# =====================================================================
+# 5. 二阶段多模态复核模型（2.0 BatchInferenceClient，支持多帧 & 多视角）
+# =====================================================================
+
+VLM_VERIFY_DISPLAY_MAP: dict[str, DisplaySpec] = {
+    "vlm_confirmed": DisplaySpec(labels={"zh-CN": "VLM 复核确认异常", "en-US": "VLM Confirmed"}, color="#ff4136"),
+    "vlm_cleared": DisplaySpec(labels={"zh-CN": "VLM 复核放行", "en-US": "VLM Cleared"}, color="#2ecc40"),
+}
+
+
+class VlmAnomalyVerifyParams(BaseModel):
+    """二阶段多帧/多视角复核模型参数（演示 BatchInferenceClient 契约）。"""
 
     min_batch_size: int = Field(default=2, ge=1, le=16)
-    confirm_score: float = Field(default=0.92, ge=0.1, le=1.0)
+    confirm_score: float = Field(default=0.94, ge=0.1, le=1.0)
 
 
-class DemoMultiFrameVerifyDetector:
+class VlmAnomalyVerifyDetector:
     """
-    演示二阶段复核算法客户端（同时支持单帧 `process()` 与多帧/多视角 `process_batch()`）：
-    真实项目中可替换为 VideoMAE / Qwen-VL / OCR 等重型二阶段模型。
+    二阶段 VLM/多模态复核客户端（同时实现 `process()` 与 `process_batch()`）：
+    生产环境下可直接替换为 Qwen-VL / VideoMAE / 细粒度分类 / OCR 等重型复核节点。
     """
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
-        cfg = DemoMultiFrameVerifyParams.model_validate(params or {})
+        cfg = VlmAnomalyVerifyParams.model_validate(params or {})
         self._min_batch_size = cfg.min_batch_size
         self._confirm_score = cfg.confirm_score
 
@@ -383,9 +335,9 @@ class DemoMultiFrameVerifyDetector:
         return AlgoResult(
             detections=[
                 Detection(
-                    label="verified_anomaly" if verified else "unconfirmed",
-                    score=self._confirm_score if verified else 0.35,
-                    bbox=(10, 10, 120, 120),
+                    label="vlm_confirmed" if verified else "vlm_cleared",
+                    score=self._confirm_score if verified else 0.32,
+                    bbox=(16, 16, 180, 140),
                 )
             ],
             extra={
@@ -401,47 +353,48 @@ class DemoMultiFrameVerifyDetector:
 
 
 DEMO_INFERENCE_SPECS: dict[str, InferenceSpec] = {
-    "demo_safety_fence": InferenceSpec(
-        name="demo_safety_fence",
-        label_key="api.inference.demo_safety_label",
-        description_key="api.inference.demo_safety_desc",
-        params_model=DemoSafetyFenceParams,
-        factory=lambda params: DemoSafetyFenceDetector(params),
+    "pack_ppe_guard": InferenceSpec(
+        name="pack_ppe_guard",
+        label_key="api.inference.pack_ppe_label",
+        description_key="api.inference.pack_ppe_desc",
+        params_model=PackPpeGuardParams,
+        factory=lambda params: PackPpeGuardDetector(params),
         output_mode="json",
-        display_map=SAFETY_FENCE_DISPLAY_MAP,
+        display_map=PACK_PPE_DISPLAY_MAP,
     ),
-    "demo_surface_defect": InferenceSpec(
-        name="demo_surface_defect",
-        label_key="api.inference.demo_defect_label",
-        description_key="api.inference.demo_defect_desc",
-        params_model=DemoSurfaceDefectParams,
-        factory=lambda params: DemoSurfaceDefectDetector(params),
+    "cell_laser_weld": InferenceSpec(
+        name="cell_laser_weld",
+        label_key="api.inference.cell_weld_label",
+        description_key="api.inference.cell_weld_desc",
+        params_model=CellLaserWeldParams,
+        factory=lambda params: CellLaserWeldDetector(params),
         output_mode="image",
     ),
-    "demo_sop_action": InferenceSpec(
-        name="demo_sop_action",
-        label_key="api.inference.demo_sop_label",
-        description_key="api.inference.demo_sop_desc",
-        params_model=DemoSopActionParams,
-        factory=lambda params: DemoSopActionDetector(params),
+    "module_assembly_sop": InferenceSpec(
+        name="module_assembly_sop",
+        label_key="api.inference.module_sop_label",
+        description_key="api.inference.module_sop_desc",
+        params_model=ModuleAssemblySopParams,
+        factory=lambda params: ModuleAssemblySopDetector(params),
         output_mode="json",
-        display_map=SOP_ACTION_DISPLAY_MAP,
+        display_map=MODULE_SOP_DISPLAY_MAP,
     ),
-    "demo_qc_inspect": InferenceSpec(
-        name="demo_qc_inspect",
-        label_key="api.inference.demo_qc_label",
-        description_key="api.inference.demo_qc_desc",
-        params_model=DemoQcInspectParams,
-        factory=lambda params: DemoQcInspectDetector(params),
+    "eol_vision_gate": InferenceSpec(
+        name="eol_vision_gate",
+        label_key="api.inference.eol_gate_label",
+        description_key="api.inference.eol_gate_desc",
+        params_model=EolVisionGateParams,
+        factory=lambda params: EolVisionGateDetector(params),
         output_mode="json",
-        display_map=QC_INSPECT_DISPLAY_MAP,
+        display_map=EOL_GATE_DISPLAY_MAP,
     ),
-    "demo_multiframe_verify": InferenceSpec(
-        name="demo_multiframe_verify",
-        label_key="api.inference.demo_multiframe_verify_label",
-        description_key="api.inference.demo_multiframe_verify_desc",
-        params_model=DemoMultiFrameVerifyParams,
-        factory=lambda params: DemoMultiFrameVerifyDetector(params),
+    "vlm_anomaly_verify": InferenceSpec(
+        name="vlm_anomaly_verify",
+        label_key="api.inference.vlm_verify_label",
+        description_key="api.inference.vlm_verify_desc",
+        params_model=VlmAnomalyVerifyParams,
+        factory=lambda params: VlmAnomalyVerifyDetector(params),
         output_mode="json",
+        display_map=VLM_VERIFY_DISPLAY_MAP,
     ),
 }

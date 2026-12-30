@@ -123,14 +123,14 @@
 
 ## 6. 一键部署、可删全场景 Demo 与纯本地离线门禁
 
-- **独立可拔插全场景 Demo（`backend/src/cv_stream_base/demos/`）**
+- **独立可拔插 9 路全场景 Demo（`backend/src/cv_stream_base/demos/`）**
   - 通过 `CV_ENABLE_DEMOS` 开关与 `try/except ImportError` 软加载并经 `create_app()` 扩展接口无侵入注入；删掉整个 `demos/` 目录或设为 `false` 即可零残留移除。
-  - 4 路默认流完整覆盖：`json` + `PolygonLayer` 围栏防抖、**`demo_roi_trajectory` 多帧历史轨迹越线与置信度平滑**、`image` 标注图直出、线性 SOP 状态机、DAG 质检分流状态机、**单工位双视角告警 + 状态机并存**、**四路混合全串联跨工位状态机**、无状态自定义 `OverlayLayer`、外部 HTTP 参考服务与首次启动 14 天历史统计数据自动播种。
+  - **新能源动力电池包智能产线 · 9 路全域监控**（填满 9 宫格，覆盖 7 大工位）：`json` + `PolygonLayer` 围栏防抖、多帧轨迹越线（`pack_zone_crossing`）、`image` 焊缝标注图直出（`cell_laser_weld`）、线性 5 步 SOP 状态机、EOL 分支 DAG 状态机、**2.0 单流 3 帧异步 VLM 复核**、**2.0 双目同期帧联合异步 VLM 复核**、同工位双视角告警与 FSM 并存、5 路混合整线接力 FSM、无状态水印图层、外部 HTTP 参考服务与 7 工位 14 天历史统计数据自动播种。
   - 源码：[demos/README.md](../backend/src/cv_stream_base/demos/README.md)
 - **Docker Compose 一键编排**
-  - 集成 MediaMTX + FastAPI 后端 + Nginx 前端 + 可选 `--profile mock` Mock RTSP（默认 4 路合成流填满 4 宫格），所有容器内置 `json-file` 日志轮转（20MB × 5）与健康检查。
+  - 集成 MediaMTX + FastAPI 后端 + Nginx 前端 + 可选 `--profile mock` Mock RTSP（默认 9 路合成流填满 9 宫格），所有容器内置 `json-file` 日志轮转（20MB × 5）与健康检查。
   - 源码：[docker-compose.yml](../docker-compose.yml)
 - **纯本地离线质量门禁**
   - `make install-hooks`：启用 `.githooks/pre-commit`（按目录增量检查 + 大文件/私钥/明文 RTSP 凭据防误提交守卫）与 `.githooks/pre-push`（全栈 `make check`）。
-  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **154 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **37 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
+  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **152 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **37 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
   - `make format`：一键全栈自动格式化。

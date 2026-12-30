@@ -24,8 +24,8 @@ from cv_stream_base.demos import (
     DEMO_INFERENCE_SPECS,
     DEMO_MULTI_RULE_SPECS,
     DEMO_SINGLE_RULE_SPECS,
-    DemoMultiFrameVerifyDetector,
-    DemoTemporalCascadeRule,
+    PackTemporalVlmVerifyRule,
+    VlmAnomalyVerifyDetector,
 )
 from cv_stream_base.inference import (
     AsyncInferenceDispatcher,
@@ -61,10 +61,10 @@ def test_registry_infer_and_proxy_process_batch_with_fallback() -> None:
     """验证 BatchInferenceClient.process_batch() 优先调用，普通单帧客户端自动回退最后一帧。"""
     registry = InferenceServiceRegistry(
         driver_factories={
-            "batch_verify": lambda params: DemoMultiFrameVerifyDetector(params),
+            "batch_verify": lambda params: VlmAnomalyVerifyDetector(params),
             "single_only": lambda params: _SingleOnlyClient(params),
         },
-        driver_specs={"batch_verify": DEMO_INFERENCE_SPECS["demo_multiframe_verify"]},
+        driver_specs={"batch_verify": DEMO_INFERENCE_SPECS["vlm_anomaly_verify"]},
     )
     registry.configure(
         [
@@ -211,23 +211,25 @@ def test_pipeline_temporal_cascade_rule_end_to_end(tmp_path: Path) -> None:
     registry = InferenceServiceRegistry(
         driver_factories={
             "stage1": lambda _p: _Stage1Detector(),
-            "demo_multiframe_verify": lambda p: DemoMultiFrameVerifyDetector(p),
+            "vlm_anomaly_verify": lambda p: VlmAnomalyVerifyDetector(p),
         },
-        driver_specs={"demo_multiframe_verify": DEMO_INFERENCE_SPECS["demo_multiframe_verify"]},
+        driver_specs={"vlm_anomaly_verify": DEMO_INFERENCE_SPECS["vlm_anomaly_verify"]},
     )
     registry.configure(
         [
             InferenceServiceConfig(service_id="svc_stage1", name="Stage 1", driver="stage1"),
             InferenceServiceConfig(
-                service_id="svc_demo_verify",
+                service_id="svc_vlm_anomaly_verify",
                 name="Stage 2 Verify",
-                driver="demo_multiframe_verify",
+                driver="vlm_anomaly_verify",
                 params={"min_batch_size": 3},
             ),
         ]
     )
     dispatcher = AsyncInferenceDispatcher(registry, max_workers=2, max_pending=8, log_hub=log_hub)
-    rule = DemoTemporalCascadeRule({"verify_service_id": "svc_demo_verify", "window_frames": 3, "cooldown_sec": 0.0})
+    rule = PackTemporalVlmVerifyRule(
+        {"verify_service_id": "svc_vlm_anomaly_verify", "window_frames": 3, "cooldown_sec": 0.0}
+    )
     pipeline = StreamPipeline(
         StreamItemConfig(
             stream_id="cam_cascade",
@@ -241,7 +243,7 @@ def test_pipeline_temporal_cascade_rule_end_to_end(tmp_path: Path) -> None:
         ffmpeg_bin="ffmpeg",
         log_hub=log_hub,
         rules=[rule],
-        rule_names=["demo_temporal_cascade"],
+        rule_names=["pack_temporal_vlm_verify"],
         inference_dispatcher=dispatcher,
         db=db,
     )
@@ -258,9 +260,9 @@ def test_pipeline_temporal_cascade_rule_end_to_end(tmp_path: Path) -> None:
 
         logs = log_hub.get_recent_biz_logs(stream_id="cam_cascade", limit=20)
         assert any(
-            e.rule_id == "demo_temporal_cascade"
+            e.rule_id == "pack_temporal_vlm_verify"
             and e.rule_scope == "single"
-            and e.message_key == "log.biz.demo_cascade_temporal_confirmed"
+            and e.message_key == "log.biz.pack_temporal_vlm_confirmed"
             and e.voice is not None
             for e in logs
         )
@@ -294,7 +296,9 @@ def test_coordinator_multiview_requires_frame_and_strips_when_unused(tmp_path: P
             return None
 
     registry = InferenceServiceRegistry(driver_factories={"rec_verify": lambda _p: _RecorderVerify()})
-    registry.configure([InferenceServiceConfig(service_id="svc_demo_verify", name="Verify", driver="rec_verify")])
+    registry.configure(
+        [InferenceServiceConfig(service_id="svc_vlm_anomaly_verify", name="Verify", driver="rec_verify")]
+    )
     dispatcher = AsyncInferenceDispatcher(registry, max_workers=2, max_pending=8, log_hub=log_hub)
     coordinator = RuleCoordinator(
         multi_rule_specs=DEMO_MULTI_RULE_SPECS,
@@ -302,7 +306,7 @@ def test_coordinator_multiview_requires_frame_and_strips_when_unused(tmp_path: P
         db=db,
         inference_dispatcher=dispatcher,
     )
-    assert "demo_temporal_cascade" in DEMO_SINGLE_RULE_SPECS
+    assert "pack_temporal_vlm_verify" in DEMO_SINGLE_RULE_SPECS
     try:
         # 1) 普通规则未声明 requires_frame -> 缓存时必须剥离 frame=None
         coordinator.configure(
@@ -310,7 +314,7 @@ def test_coordinator_multiview_requires_frame_and_strips_when_unused(tmp_path: P
                 MultiStreamRuleConfig(
                     rule_id="relay_no_frame",
                     name="Relay",
-                    rule="demo_line_relay_fsm",
+                    rule="pack_line_relay_fsm",
                     stream_ids=["cam_01", "cam_02"],
                     enabled=True,
                 )
@@ -335,10 +339,10 @@ def test_coordinator_multiview_requires_frame_and_strips_when_unused(tmp_path: P
                 MultiStreamRuleConfig(
                     rule_id="mv_verify",
                     name="Multi-View Verify",
-                    rule="demo_multiview_verify",
+                    rule="pack_dual_view_vlm_verify",
                     stream_ids=["cam_01", "cam_02"],
                     enabled=True,
-                    params={"verify_service_id": "svc_demo_verify", "sync_window_sec": 3.0, "cooldown_sec": 0.0},
+                    params={"verify_service_id": "svc_vlm_anomaly_verify", "sync_window_sec": 3.0, "cooldown_sec": 0.0},
                 )
             ]
         )
@@ -376,7 +380,7 @@ def test_coordinator_multiview_requires_frame_and_strips_when_unused(tmp_path: P
             e.rule_id == "mv_verify"
             and e.rule_scope == "multi"
             and e.related_stream_ids == ["cam_01", "cam_02"]
-            and e.message_key == "log.biz.demo_cascade_multiview_confirmed"
+            and e.message_key == "log.biz.pack_dual_vlm_confirmed"
             for e in logs
         )
     finally:
