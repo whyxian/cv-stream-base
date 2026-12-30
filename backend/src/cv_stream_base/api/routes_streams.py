@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from cv_stream_base.api.deps import get_locale, verify_api_token
-from cv_stream_base.api.responses import ApiCode, ApiError, api_ok
+from cv_stream_base.api.responses import ApiCode, ApiError
 from cv_stream_base.config import (
     InferenceServiceConfig,
     MultiStreamRuleConfig,
@@ -52,22 +52,46 @@ class InferenceServicesUpdateRequest(BaseModel):
     items: list[InferenceServiceConfig] = Field(..., max_length=200)
 
 
+class ItemsResponse(BaseModel):
+    items: list[dict[str, Any]]
+
+
+class StatusItemsResponse(BaseModel):
+    status: str
+    items: list[dict[str, Any]]
+
+
+class StreamItemResponse(BaseModel):
+    status: str
+    item: dict[str, Any]
+
+
+class StreamStatusResponse(BaseModel):
+    status: str
+    stream_id: str
+
+
+class StreamDetailResponse(BaseModel):
+    metrics: dict[str, Any]
+    play_urls: dict[str, Any]
+
+
 # 注意：/meta、/probe、/export、/import 等静态路由必须声明在 /{stream_id} 之前，避免被路径参数吞掉
 @router.get("/meta", dependencies=[Depends(verify_api_token)])
 def get_streams_meta(request: Request, locale: str = Depends(get_locale)) -> dict[str, Any]:
     """返回前端动态配置表单所需的元信息（推理客户端 Schema、单流/跨流规则 Schema、可用编码器等）。"""
     manager = request.app.state.pipeline_manager
-    return api_ok(manager.get_meta(locale=locale))
+    return manager.get_meta(locale=locale)
 
 
-@router.get("/services", dependencies=[Depends(verify_api_token)])
+@router.get("/services", response_model=ItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_inference_services(request: Request) -> dict[str, Any]:
     """返回全部已登记的推理服务实例列表（含输出模式 output_mode）。"""
     registry = request.app.state.service_registry
-    return api_ok({"items": registry.list_services()})
+    return {"items": registry.list_services()}
 
 
-@router.put("/services", dependencies=[Depends(verify_api_token)])
+@router.put("/services", response_model=StatusItemsResponse, dependencies=[Depends(verify_api_token)])
 def update_inference_services(
     payload: InferenceServicesUpdateRequest,
     request: Request,
@@ -88,10 +112,10 @@ def update_inference_services(
         message_key="log.biz.services_updated",
         message_params={"count": len(configured)},
     )
-    return api_ok({"status": "updated", "items": registry.list_services()})
+    return {"status": "updated", "items": registry.list_services()}
 
 
-@router.get("/rules/states", dependencies=[Depends(verify_api_token)])
+@router.get("/rules/states", response_model=ItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_rule_states(
     request: Request,
     stream_id: str | None = Query(default=None, description="Optional stream_id filter"),
@@ -99,18 +123,18 @@ def list_rule_states(
     """返回当前所有活跃后处理状态机的实时快照（单流与跨摄像头规则统一返回）。"""
     state_hub = getattr(request.app.state, "rule_state_hub", None)
     if state_hub is None:
-        return api_ok({"items": []})
-    return api_ok({"items": state_hub.list_snapshots(stream_id=stream_id)})
+        return {"items": []}
+    return {"items": state_hub.list_snapshots(stream_id=stream_id)}
 
 
-@router.get("/rules/multi", dependencies=[Depends(verify_api_token)])
+@router.get("/rules/multi", response_model=ItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_multi_stream_rules(request: Request) -> dict[str, Any]:
     """返回当前全局跨摄像头规则协调器中已配置的联合规则列表。"""
     coordinator = request.app.state.rule_coordinator
-    return api_ok({"items": coordinator.list_rules()})
+    return {"items": coordinator.list_rules()}
 
 
-@router.put("/rules/multi", dependencies=[Depends(verify_api_token)])
+@router.put("/rules/multi", response_model=StatusItemsResponse, dependencies=[Depends(verify_api_token)])
 def update_multi_stream_rules(
     payload: MultiRulesUpdateRequest,
     request: Request,
@@ -141,7 +165,7 @@ def update_multi_stream_rules(
         message_key="log.biz.multi_rules_updated",
         message_params={"count": len(validated)},
     )
-    return api_ok({"status": "updated", "items": coordinator.list_rules()})
+    return {"status": "updated", "items": coordinator.list_rules()}
 
 
 @router.post("/probe", dependencies=[Depends(verify_api_token)])
@@ -162,12 +186,12 @@ def probe_rtsp_stream(
         }
         if payload.stream_id is not None and "stream_id" in inspect.signature(manager.probe_rtsp).parameters:
             probe_kwargs["stream_id"] = payload.stream_id
-        return api_ok(manager.probe_rtsp(payload.rtsp_url, **probe_kwargs))
+        return manager.probe_rtsp(payload.rtsp_url, **probe_kwargs)
     finally:
         _probe_semaphore.release()
 
 
-@router.get("/export", dependencies=[Depends(verify_api_token)])
+@router.get("/export", response_model=ItemsResponse, dependencies=[Depends(verify_api_token)])
 def export_streams(
     request: Request,
     sanitize_password: bool = Query(default=True, description="Mask RTSP credentials in exported URLs"),
@@ -184,7 +208,7 @@ def export_streams(
                 deduplicate=False,
             )
     manager = request.app.state.pipeline_manager
-    return api_ok({"items": manager.export_streams(sanitize_password=sanitize_password)})
+    return {"items": manager.export_streams(sanitize_password=sanitize_password)}
 
 
 @router.post("/import", dependencies=[Depends(verify_api_token)])
@@ -192,18 +216,18 @@ def import_streams(payload: StreamImportRequest, request: Request) -> dict[str, 
     """批量导入多路摄像头配置并热生效。"""
     manager = request.app.state.pipeline_manager
     try:
-        return api_ok(manager.import_streams(payload.items, replace=payload.replace))
+        return manager.import_streams(payload.items, replace=payload.replace)
     except (ValueError, KeyError) as exc:
         raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
-@router.get("", dependencies=[Depends(verify_api_token)])
+@router.get("", response_model=ItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_streams(request: Request) -> dict[str, Any]:
     manager = request.app.state.pipeline_manager
-    return api_ok({"items": manager.list_streams()})
+    return {"items": manager.list_streams()}
 
 
-@router.post("", dependencies=[Depends(verify_api_token)])
+@router.post("", response_model=StreamItemResponse, dependencies=[Depends(verify_api_token)])
 def create_stream(
     payload: StreamItemConfig,
     request: Request,
@@ -213,14 +237,14 @@ def create_stream(
     manager = request.app.state.pipeline_manager
     try:
         item = manager.create_stream(payload, locale=locale)
-        return api_ok({"status": "created", "item": item})
+        return {"status": "created", "item": item}
     except StreamAlreadyExistsError as exc:
         raise ApiError(409, ApiCode.STREAM_ALREADY_EXISTS, str(exc)) from exc
     except (ValueError, KeyError) as exc:
         raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
-@router.get("/{stream_id}/config", dependencies=[Depends(verify_api_token)])
+@router.get("/{stream_id}/config", response_model=StreamItemConfig, dependencies=[Depends(verify_api_token)])
 def get_stream_config(
     stream_id: str,
     request: Request,
@@ -235,10 +259,10 @@ def get_stream_config(
             ApiCode.STREAM_NOT_FOUND,
             t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return api_ok(cfg.model_dump())
+    return cfg.model_dump()
 
 
-@router.put("/{stream_id}", dependencies=[Depends(verify_api_token)])
+@router.put("/{stream_id}", response_model=StreamItemResponse, dependencies=[Depends(verify_api_token)])
 def update_stream(
     stream_id: str,
     payload: StreamItemConfig,
@@ -260,12 +284,12 @@ def update_stream(
         ) from exc
     try:
         item = manager.upsert_stream(fixed, locale=locale)
-        return api_ok({"status": "updated", "item": item})
+        return {"status": "updated", "item": item}
     except (ValueError, KeyError) as exc:
         raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
 
 
-@router.delete("/{stream_id}", dependencies=[Depends(verify_api_token)])
+@router.delete("/{stream_id}", response_model=StreamStatusResponse, dependencies=[Depends(verify_api_token)])
 def delete_stream(
     stream_id: str,
     request: Request,
@@ -279,10 +303,10 @@ def delete_stream(
             ApiCode.STREAM_NOT_FOUND,
             t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return api_ok({"status": "deleted", "stream_id": stream_id})
+    return {"status": "deleted", "stream_id": stream_id}
 
 
-@router.get("/{stream_id}", dependencies=[Depends(verify_api_token)])
+@router.get("/{stream_id}", response_model=StreamDetailResponse, dependencies=[Depends(verify_api_token)])
 def get_stream_detail(
     stream_id: str,
     request: Request,
@@ -296,15 +320,13 @@ def get_stream_detail(
             ApiCode.STREAM_NOT_FOUND,
             t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return api_ok(
-        {
-            "metrics": pipeline.get_metrics(),
-            "play_urls": pipeline.get_play_urls(),
-        }
-    )
+    return {
+        "metrics": pipeline.get_metrics(),
+        "play_urls": pipeline.get_play_urls(),
+    }
 
 
-@router.post("/{stream_id}/restart", dependencies=[Depends(verify_api_token)])
+@router.post("/{stream_id}/restart", response_model=StreamStatusResponse, dependencies=[Depends(verify_api_token)])
 def restart_stream(
     stream_id: str,
     request: Request,
@@ -321,10 +343,10 @@ def restart_stream(
             ApiCode.STREAM_NOT_FOUND,
             t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return api_ok({"status": "restarted", "stream_id": stream_id})
+    return {"status": "restarted", "stream_id": stream_id}
 
 
-@router.post("/{stream_id}/stop", dependencies=[Depends(verify_api_token)])
+@router.post("/{stream_id}/stop", response_model=StreamStatusResponse, dependencies=[Depends(verify_api_token)])
 def stop_stream(
     stream_id: str,
     request: Request,
@@ -337,4 +359,4 @@ def stop_stream(
             ApiCode.STREAM_NOT_FOUND,
             t("api.stream.not_found", locale=locale, stream_id=stream_id),
         )
-    return api_ok({"status": "stopped", "stream_id": stream_id})
+    return {"status": "stopped", "stream_id": stream_id}

@@ -238,11 +238,12 @@ export interface BizLogEntry {
 /** 监控电视墙支持的分屏布局模式 */
 export type WallLayout = "1x1" | "2x2" | "3x3" | "1+5";
 
-/** 统一后端 REST API 响应信封 */
-export interface ApiEnvelope<T = unknown> {
+/** 统一 4xx/5xx 错误响应信封（2xx 成功响应直接返回裸 JSON 业务对象） */
+export interface ApiErrorEnvelope {
   code: string;
   message: string;
-  data: T;
+  trace_id?: string | null;
+  data?: unknown;
 }
 
 /** 单个班次时段定义（支持跨午夜班次如 20:00 -> 08:00） */

@@ -157,7 +157,7 @@ def test_health_503_restart_disabled_400_and_delete_cleanup(
     try:
         degraded = client.get("/api/health")
         assert degraded.status_code == 503
-        assert degraded.json()["data"]["status"] == "degraded"
+        assert degraded.json()["status"] == "degraded"
     finally:
         app.state.db.health_check = orig_health_check
 
@@ -592,7 +592,7 @@ def test_extensibility_create_app_extra_specs_and_layers(tmp_path: Path) -> None
         auto_start_streams=False,
     )
     with TestClient(app) as client:
-        meta = client.get("/api/streams/meta").json()["data"]
+        meta = client.get("/api/streams/meta").json()
         assert "custom_ext_driver" in [item["name"] for item in meta["inference_drivers"]]
         assert "custom_ext_single" in [item["name"] for item in meta["single_rules"]]
         assert "custom_ext_multi" in [item["name"] for item in meta["multi_rules"]]

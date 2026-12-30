@@ -24,9 +24,9 @@ describe("sdk/api", () => {
     vi.restoreAllMocks();
   });
 
-  it("verifyAuth sends X-API-Key override and unwraps ApiEnvelope", async () => {
+  it("verifyAuth sends X-API-Key override and parses bare JSON 2xx response", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ code: "OK", message: "ok", data: { ok: true } }), {
+      new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),
@@ -46,7 +46,7 @@ describe("sdk/api", () => {
     );
   });
 
-  it("parseError extracts ApiEnvelope code/message/traceId and falls back to HTTP status", async () => {
+  it("parseError extracts error envelope code/message/trace_id and X-Request-Id fallback", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValueOnce(
@@ -54,6 +54,7 @@ describe("sdk/api", () => {
           JSON.stringify({
             code: "AUTH_UNAUTHORIZED",
             message: "Invalid or missing API token",
+            trace_id: "rid-auth-01",
             data: null,
           }),
           { status: 401 },
@@ -64,6 +65,7 @@ describe("sdk/api", () => {
       name: "ApiError",
       code: "AUTH_UNAUTHORIZED",
       status: 401,
+      traceId: "rid-auth-01",
       message: "Invalid or missing API token",
     });
 
@@ -74,9 +76,10 @@ describe("sdk/api", () => {
           JSON.stringify({
             code: "E-SYS-001",
             message: "Internal server error (trace_id: abc123def456)",
+            trace_id: "abc123def456",
             data: { trace_id: "abc123def456" },
           }),
-          { status: 500 },
+          { status: 500, headers: { "X-Request-Id": "abc123def456" } },
         ),
       ),
     );
@@ -91,9 +94,17 @@ describe("sdk/api", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 })),
+      vi.fn().mockResolvedValueOnce(
+        new Response("Bad Gateway", {
+          status: 502,
+          headers: { "X-Request-Id": "gw-502-trace" },
+        }),
+      ),
     );
-    await expect(fetchStreams("http://127.0.0.1:8000")).rejects.toThrow("(HTTP 502)");
+    await expect(fetchStreams("http://127.0.0.1:8000")).rejects.toMatchObject({
+      status: 502,
+      traceId: "gw-502-trace",
+    });
   });
 
   it("probeRtsp scales request timeout based on payload.timeout_sec", async () => {
@@ -103,16 +114,12 @@ describe("sdk/api", () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            code: "OK",
-            message: "ok",
-            data: {
-              ok: true,
-              width: 1920,
-              height: 1080,
-              fps: 25,
-              codec: "h264",
-              transport: "tcp",
-            },
+            ok: true,
+            width: 1920,
+            height: 1080,
+            fps: 25,
+            codec: "h264",
+            transport: "tcp",
           }),
           { status: 200 },
         ),
@@ -158,7 +165,7 @@ describe("sdk/api", () => {
       },
     ];
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ code: "OK", message: "ok", data: { items } }), {
+      new Response(JSON.stringify({ items }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),

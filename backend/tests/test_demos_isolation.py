@@ -286,7 +286,7 @@ def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
 
     app_off = create_app(_make_settings("off"), auto_start_streams=False, enable_demos=False)
     with TestClient(app_off) as client:
-        data = client.get("/api/streams/meta").json()["data"]
+        data = client.get("/api/streams/meta").json()
         drivers = {item["name"] for item in data["inference_drivers"]}
         single_rules = {item["name"] for item in data["single_rules"]}
         multi_rules = {item["name"] for item in data["multi_rules"]}
@@ -297,7 +297,7 @@ def test_create_app_enable_demos_toggle(tmp_path: Path) -> None:
 
     app_on = create_app(_make_settings("on"), auto_start_streams=False, enable_demos=True)
     with TestClient(app_on) as client:
-        data = client.get("/api/streams/meta").json()["data"]
+        data = client.get("/api/streams/meta").json()
         drivers = {item["name"] for item in data["inference_drivers"]}
         single_rules = {item["name"] for item in data["single_rules"]}
         multi_map = {item["name"]: item for item in data["multi_rules"]}
@@ -378,7 +378,7 @@ def test_lifespan_survives_demo_bundle_load_and_seed_errors(tmp_path: Path, monk
     )
     with TestClient(app_load_err) as client:
         assert client.get("/api/health").status_code == 200
-        drivers = {item["name"] for item in client.get("/api/streams/meta").json()["data"]["inference_drivers"]}
+        drivers = {item["name"] for item in client.get("/api/streams/meta").json()["inference_drivers"]}
         assert not any(name.startswith("demo_") for name in drivers)
 
     seed_called = False

@@ -12,9 +12,17 @@ import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from cv_stream_base import __version__
-from cv_stream_base.api import api_ok, logs_router, register_exception_handlers, stats_router, streams_router
+from cv_stream_base.api import (
+    REQUEST_ID_HEADER,
+    logs_router,
+    register_exception_handlers,
+    register_request_id_middleware,
+    stats_router,
+    streams_router,
+)
 from cv_stream_base.api.deps import verify_api_token
 from cv_stream_base.config import AppSettings, InferenceServiceConfig, load_settings
 from cv_stream_base.core.i18n import set_default_locale
@@ -260,19 +268,33 @@ def create_app(
         lifespan=lifespan,
     )
     register_exception_handlers(app)
+    register_request_id_middleware(app)
     cast(Any, app).add_middleware(
         CORSMiddleware,
         allow_origins=cfg.server.cors_origins,
         allow_credentials="*" not in cfg.server.cors_origins,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[REQUEST_ID_HEADER],
     )
 
     app.include_router(streams_router)
     app.include_router(logs_router)
     app.include_router(stats_router)
 
-    @app.get("/api/health", tags=["system"])
+    class HealthResponse(BaseModel):
+        status: str
+        app: str
+        version: str
+        db_ok: bool
+        log_writer_alive: bool
+        streams_total: int
+        streams_running: int
+
+    class AuthVerifyResponse(BaseModel):
+        ok: bool
+
+    @app.get("/api/health", tags=["system"], response_model=HealthResponse)
     def health(request: Request) -> JSONResponse:
         db = getattr(request.app.state, "db", None)
         log_hub = getattr(request.app.state, "log_hub", None)
@@ -300,13 +322,18 @@ def create_app(
         }
         return JSONResponse(
             status_code=200 if healthy else 503,
-            content=api_ok(payload, message="ok" if healthy else "degraded"),
+            content=payload,
         )
 
-    @app.get("/api/auth/verify", tags=["system"], dependencies=[Depends(verify_api_token)])
-    def verify_auth() -> dict[str, Any]:
+    @app.get(
+        "/api/auth/verify",
+        tags=["system"],
+        response_model=AuthVerifyResponse,
+        dependencies=[Depends(verify_api_token)],
+    )
+    def verify_auth() -> dict[str, bool]:
         """校验 API Token 是否有效，供前端连接配置弹窗探测鉴权状态。"""
-        return api_ok({"ok": True})
+        return {"ok": True}
 
     @app.get(
         "/api/metrics", tags=["system"], response_class=PlainTextResponse, dependencies=[Depends(verify_api_token)]

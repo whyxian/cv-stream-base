@@ -1,6 +1,5 @@
 import { getCurrentLocale, t, tDynamic } from "../i18n";
 import type {
-  ApiEnvelope,
   BizLogEntry,
   BizLogLevel,
   InferenceServiceConfig,
@@ -99,17 +98,24 @@ export class ApiError extends Error {
   }
 }
 
-// 统一解析后端错误信封 { code, message, data }（兼容旧 detail 或非 JSON 网关错误）
+// 统一解析后端错误信封 { code, message, trace_id, data }（兼容 X-Request-Id 响应头与非 JSON 网关错误）
 async function parseError(res: Response, fallback: string): Promise<ApiError> {
+  const headerTraceId = res.headers.get("X-Request-Id") ?? undefined;
   try {
     const body = (await res.json()) as {
       code?: unknown;
       message?: unknown;
+      trace_id?: unknown;
       detail?: unknown;
       data?: { trace_id?: unknown } | null;
     };
     const code = typeof body.code === "string" && body.code ? body.code : `HTTP_${res.status}`;
-    const traceId = typeof body.data?.trace_id === "string" ? body.data.trace_id : undefined;
+    const traceId =
+      typeof body.trace_id === "string" && body.trace_id
+        ? body.trace_id
+        : typeof body.data?.trace_id === "string" && body.data.trace_id
+          ? body.data.trace_id
+          : headerTraceId;
     if (typeof body.message === "string" && body.message) {
       return new ApiError(body.message, code, res.status, traceId, body.data);
     }
@@ -122,7 +128,12 @@ async function parseError(res: Response, fallback: string): Promise<ApiError> {
   } catch {
     // 忽略非 JSON 错误体
   }
-  return new ApiError(`${fallback} (HTTP ${res.status})`, `HTTP_${res.status}`, res.status);
+  return new ApiError(
+    `${fallback} (HTTP ${res.status})`,
+    `HTTP_${res.status}`,
+    res.status,
+    headerTraceId,
+  );
 }
 
 interface RequestOptions {
@@ -169,21 +180,7 @@ async function requestJson<T>(
   opts?: RequestOptions,
 ): Promise<T> {
   const res = await requestResponse(baseUrl, path, fallbackError, opts);
-  const envelope = (await res.json()) as ApiEnvelope<T>;
-  if (typeof envelope?.code === "string" && envelope.code !== "OK") {
-    const traceId =
-      envelope.data && typeof envelope.data === "object" && "trace_id" in envelope.data
-        ? String((envelope.data as { trace_id?: unknown }).trace_id ?? "")
-        : undefined;
-    throw new ApiError(
-      envelope.message || fallbackError,
-      envelope.code,
-      res.status,
-      traceId || undefined,
-      envelope.data,
-    );
-  }
-  return envelope.data;
+  return (await res.json()) as T;
 }
 
 async function requestItems<T>(

@@ -103,9 +103,9 @@ def test_multi_stream_rules_sqlite_persistence_and_hot_reload_api(make_client: C
     r1 = client.get("/api/streams/rules/multi")
     assert (
         r1.status_code == 200
-        and r1.json()["code"] == "OK"
-        and len(r1.json()["data"]["items"]) == 1
-        and r1.json()["data"]["items"][0]["rule_id"] == "co_init"
+        and "code" not in r1.json()
+        and len(r1.json()["items"]) == 1
+        and r1.json()["items"][0]["rule_id"] == "co_init"
     )
 
     r2 = client.put(
@@ -131,7 +131,7 @@ def test_multi_stream_rules_sqlite_persistence_and_hot_reload_api(make_client: C
             ]
         },
     )
-    assert r2.status_code == 200 and r2.json()["code"] == "OK" and len(r2.json()["data"]["items"]) == 2
+    assert r2.status_code == 200 and len(r2.json()["items"]) == 2
     assert len(client.app.state.db.list_multi_rules()) == 2  # type: ignore[union-attr]
 
     bad_res = client.post(

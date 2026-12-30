@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
 
 from cv_stream_base.api.deps import verify_api_token, verify_api_token_sse
-from cv_stream_base.api.responses import ApiCode, ApiError, api_ok
+from cv_stream_base.api.responses import ApiCode, ApiError
 from cv_stream_base.core.logging import LogHub
 
 if TYPE_CHECKING:
@@ -176,7 +177,20 @@ async def stream_biz_logs(
     return response
 
 
-@router.get("/recent", dependencies=[Depends(verify_api_token)])
+class LogItemsResponse(BaseModel):
+    items: list[dict[str, Any]]
+
+
+class LogDatesResponse(BaseModel):
+    dates: list[str]
+
+
+class LogHistoryResponse(BaseModel):
+    date: str
+    items: list[dict[str, Any]]
+
+
+@router.get("/recent", response_model=LogItemsResponse, dependencies=[Depends(verify_api_token)])
 def get_recent_biz_logs(
     request: Request,
     stream_id: str | None = Query(default=None),
@@ -184,16 +198,16 @@ def get_recent_biz_logs(
 ) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
     entries = log_hub.get_recent_biz_logs(stream_id=stream_id, limit=limit)
-    return api_ok({"items": [_dump_without_voice(e) for e in entries]})
+    return {"items": [_dump_without_voice(e) for e in entries]}
 
 
-@router.get("/dates", dependencies=[Depends(verify_api_token)])
+@router.get("/dates", response_model=LogDatesResponse, dependencies=[Depends(verify_api_token)])
 def list_biz_log_dates(request: Request) -> dict[str, Any]:
     log_hub: LogHub = request.app.state.log_hub
-    return api_ok({"dates": log_hub.list_biz_log_dates()})
+    return {"dates": log_hub.list_biz_log_dates()}
 
 
-@router.get("/history", dependencies=[Depends(verify_api_token)])
+@router.get("/history", response_model=LogHistoryResponse, dependencies=[Depends(verify_api_token)])
 def query_biz_log_history(
     request: Request,
     date: str = Query(..., description="Query date in YYYY-MM-DD format"),
@@ -213,10 +227,10 @@ def query_biz_log_history(
         )
     except ValueError as exc:
         raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
-    return api_ok({"date": date, "items": [_dump_without_voice(e) for e in entries]})
+    return {"date": date, "items": [_dump_without_voice(e) for e in entries]}
 
 
-@router.get("/events", dependencies=[Depends(verify_api_token)])
+@router.get("/events", response_model=LogItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_biz_events(
     request: Request,
     stream_id: str | None = Query(default=None),
@@ -232,10 +246,10 @@ def list_biz_events(
         task_id=task_id,
         limit=limit,
     )
-    return api_ok({"items": items})
+    return {"items": items}
 
 
-@router.get("/search", dependencies=[Depends(verify_api_token)])
+@router.get("/search", response_model=LogItemsResponse, dependencies=[Depends(verify_api_token)])
 def search_biz_logs(
     request: Request,
     start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Start date (YYYY-MM-DD)"),
@@ -257,7 +271,7 @@ def search_biz_logs(
         keyword=keyword,
         limit=limit,
     )
-    return api_ok({"items": [_dump_without_voice(e) for e in entries]})
+    return {"items": [_dump_without_voice(e) for e in entries]}
 
 
 @router.get("/download", dependencies=[Depends(verify_api_token)])

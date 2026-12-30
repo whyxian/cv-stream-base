@@ -109,7 +109,7 @@ def test_loghub_resilience_lifecycle_and_record_event(
     with TestClient(app) as client:
         res = client.get("/api/logs/biz/events", params={"stream_id": "cam_01", "task_id": "task_42"})
         assert res.status_code == 200
-        items = res.json()["data"]["items"]
+        items = res.json()["items"]
         assert len(items) == 1 and items[0]["summary"] == "人员进入危险区" and items[0]["detail"] == {"zone": "A1"}
 
     small_q: queue.Queue[tuple[str, object] | None] = queue.Queue(maxsize=1)

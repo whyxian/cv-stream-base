@@ -98,8 +98,8 @@ def test_dual_track_biz_log_persists_message_key_and_params(
 def test_api_accept_language_localizes_meta_and_errors(make_client: Callable[..., TestClient]) -> None:
     """验证 FastAPI 接口依据 Accept-Language 动态返回对应语言的适配器 Schema 与错误提示。"""
     client = make_client(locale="zh-CN")
-    zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()["data"]
-    en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()["data"]
+    zh_meta = client.get("/api/streams/meta", headers={"Accept-Language": "zh-CN"}).json()
+    en_meta = client.get("/api/streams/meta", headers={"Accept-Language": "en-US"}).json()
 
     zh_mock = next(i for i in zh_meta["inference_drivers"] if i["name"] == "mock_json")
     en_mock = next(i for i in en_meta["inference_drivers"] if i["name"] == "mock_json")

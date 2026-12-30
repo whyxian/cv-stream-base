@@ -18,6 +18,9 @@
      2. **`WebSpeechProvider`**（浏览器 / Electron 标准 Web Speech API）
      3. **`ElectronNativeTtsProvider`**（Electron 主进程 IPC 调用系统原生语音：macOS `say` / Windows `System.Speech` / Linux `espeak-ng`）
      4. **`BeepFallbackProvider`**（Web Audio API 蜂鸣兜底，保证无语音包环境仍有声音提示）
+4. **规则级静音与三档播报范围**
+   - 播放器角标小喇叭按**后处理规则实例**独立静音（单流 `single:<stream_id>:<rule>` / 跨流 `multi:<rule_id>` 跨参与画面共享联动），图标呈三态（全开 / 部分静音 / 全部静音或全局关闭）。
+   - 顶栏全局语音设置支持 3 档播报范围：**全站全部**（`all`）/ **仅上墙画面**（`visible`）/ **仅当前焦点**（`focus`）；跨流联合规则按 `related_stream_ids` 匹配范围。
 
 ---
 

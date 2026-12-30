@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from cv_stream_base.api.deps import verify_api_token
-from cv_stream_base.api.responses import ApiCode, ApiError, api_ok
+from cv_stream_base.api.responses import ApiCode, ApiError
 from cv_stream_base.core.storage import StationShiftsConfig
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -21,6 +21,10 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 class ShiftConfigsUpdateRequest(BaseModel):
     items: list[StationShiftsConfig] = Field(min_length=1, max_length=200)
+
+
+class StatsItemsResponse(BaseModel):
+    items: list[dict[str, Any]]
 
 
 def _validate_date(value: str, param_name: str) -> str:
@@ -53,14 +57,14 @@ def _csv_safe(value: Any) -> str:
     return text
 
 
-@router.get("/shifts", dependencies=[Depends(verify_api_token)])
+@router.get("/shifts", response_model=StatsItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_shift_configs(request: Request) -> dict[str, Any]:
     """返回全局默认班次与各工位专属班次配置列表。"""
     db = request.app.state.db
-    return api_ok({"items": [cfg.model_dump() for cfg in db.list_shift_configs()]})
+    return {"items": [cfg.model_dump() for cfg in db.list_shift_configs()]}
 
 
-@router.put("/shifts", dependencies=[Depends(verify_api_token)])
+@router.put("/shifts", response_model=StatsItemsResponse, dependencies=[Depends(verify_api_token)])
 def update_shift_configs(payload: ShiftConfigsUpdateRequest, request: Request) -> dict[str, Any]:
     """全量保存默认班次与工位专属班次（新事件立即按新班次打标，历史事件冻结不变）。"""
     db = request.app.state.db
@@ -68,7 +72,7 @@ def update_shift_configs(payload: ShiftConfigsUpdateRequest, request: Request) -
         saved = db.replace_shift_configs(payload.items)
     except ValueError as exc:
         raise ApiError(400, ApiCode.BAD_REQUEST, str(exc)) from exc
-    return api_ok({"items": [cfg.model_dump() for cfg in saved]})
+    return {"items": [cfg.model_dump() for cfg in saved]}
 
 
 @router.get("/summary", dependencies=[Depends(verify_api_token)])
@@ -88,10 +92,10 @@ def get_stats_summary(
         station_id=station_id.strip() if station_id else None,
         shift_id=shift_id.strip() if shift_id else None,
     )
-    return api_ok({"start_date": s, "end_date": e, **data})
+    return {"start_date": s, "end_date": e, **data}
 
 
-@router.get("/events", dependencies=[Depends(verify_api_token)])
+@router.get("/events", response_model=StatsItemsResponse, dependencies=[Depends(verify_api_token)])
 def list_stats_events(
     request: Request,
     start_date: str | None = Query(default=None),
@@ -112,7 +116,7 @@ def list_stats_events(
         outcome=outcome,
         limit=limit,
     )
-    return api_ok({"items": items})
+    return {"items": items}
 
 
 @router.get("/events/{event_id}/snapshot", dependencies=[Depends(verify_api_token)])

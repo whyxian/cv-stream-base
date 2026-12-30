@@ -45,8 +45,8 @@ def test_inference_services_api_persistence_and_reference_guards(make_client: Ca
     """验证推理服务 SQLite 持久化、新增 A1/A2 独立节点、删除引用拦截与模式变更冲突拦截。"""
     client = make_client(db_name="svc.db")
     res = client.get("/api/streams/services")
-    assert res.status_code == 200 and res.json()["code"] == "OK"
-    assert {"svc_mock_json", "svc_mock_image"}.issubset({s["service_id"] for s in res.json()["data"]["items"]})
+    assert res.status_code == 200 and "code" not in res.json()
+    assert {"svc_mock_json", "svc_mock_image"}.issubset({s["service_id"] for s in res.json()["items"]})
 
     svc_a1 = _svc_item("svc_action_a1", "动作识别节点 A1", "http_json", "http://192.168.1.10:9001/infer")
     svc_a2 = _svc_item("svc_action_a2", "动作识别节点 A2", "http_json", "http://192.168.1.11:9001/infer")

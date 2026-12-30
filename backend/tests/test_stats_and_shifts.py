@@ -158,7 +158,7 @@ def test_stats_api_shifts_summary_events_and_csv_export(make_client: Callable[..
     # 1) GET/PUT 班次配置
     get_res = client.get("/api/stats/shifts")
     assert get_res.status_code == 200
-    assert get_res.json()["data"]["items"][0]["station_id"] == DEFAULT_STATION_KEY
+    assert get_res.json()["items"][0]["station_id"] == DEFAULT_STATION_KEY
 
     put_res = client.put(
         "/api/stats/shifts",
@@ -203,20 +203,20 @@ def test_stats_api_shifts_summary_events_and_csv_export(make_client: Callable[..
     # 3) 汇总、下钻与工位-班次联动筛选
     summary_res = client.get("/api/stats/summary?start_date=2026-12-27&end_date=2026-12-27&station_id=st_01")
     assert summary_res.status_code == 200
-    data = summary_res.json()["data"]
+    data = summary_res.json()
     assert data["kpi"] == {"compliant": 1, "non_compliant": 1, "total": 2, "compliance_rate": 50.0}
     assert len(data["stations"]) == 1 and data["stations"][0]["station_id"] == "st_01"
     assert {s["shift_id"] for s in data["available_shifts"]} == {"day", "night"}
 
     default_station_res = client.get("/api/stats/summary?start_date=2026-12-27&end_date=2026-12-27&station_id=st_other")
-    assert {s["shift_id"] for s in default_station_res.json()["data"]["available_shifts"]} == {"all_day"}
+    assert {s["shift_id"] for s in default_station_res.json()["available_shifts"]} == {"all_day"}
 
     all_stations_res = client.get("/api/stats/summary?start_date=2026-12-27&end_date=2026-12-27")
-    assert {s["shift_id"] for s in all_stations_res.json()["data"]["available_shifts"]} == {"all_day", "day", "night"}
+    assert {s["shift_id"] for s in all_stations_res.json()["available_shifts"]} == {"all_day", "day", "night"}
 
     events_res = client.get("/api/stats/events?start_date=2026-12-27&end_date=2026-12-27&outcome=non_compliant")
     assert events_res.status_code == 200
-    ev_items = events_res.json()["data"]["items"]
+    ev_items = events_res.json()["items"]
     assert len(ev_items) == 1
     assert "image_path" not in ev_items[0]
 

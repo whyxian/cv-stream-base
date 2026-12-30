@@ -211,7 +211,7 @@
   - **生产影响**：正常业务操作触发 500 错误、已删摄像头幽灵状态残留、批量导入失败难以回滚。
   - **修复建议**：捕获 `ValueError` 映射为 400/409；删除流时无条件清理相关规则状态并校验引用完整性；为批量导入提供事务预检与失败回滚。
 
-- [ ] **[P2] 4.7 API 契约规范化与扩展性细节债** *(部分修复：通用 `503` 已映射 `SERVICE_UNAVAILABLE`，`RuleStateSnapshot.fingerprint()` 已改用递归 JSON 序列化，`create_app()` 已补齐自定义驱动/单流/跨流规则与叠加图层注入钩子；全站分页与 `response_model` 暂缓)*
+- [ ] **[P2] 4.7 API 契约规范化与扩展性细节债** *(部分修复：已切换为 2xx 裸 JSON + 4xx/5xx 统一错误信封 + `X-Request-Id` 全链路中间件，并为核心端点补齐 `response_model`；通用 `503` 已映射 `SERVICE_UNAVAILABLE`，`RuleStateSnapshot.fingerprint()` 已改用递归 JSON 序列化，`create_app()` 已补齐自定义驱动/单流/跨流规则与叠加图层注入钩子；全站分页与 `/docs` 开关暂缓)*
   - **位置**：[responses.py](../backend/src/cv_stream_base/api/responses.py#L39-L44)、[responses.py](../backend/src/cv_stream_base/api/responses.py#L101)、[routes_logs.py](../backend/src/cv_stream_base/api/routes_logs.py#L179-L260)、[state_machine.py](../backend/src/cv_stream_base/rules/state_machine.py#L145)
   - **问题描述**：全站列表/日志接口均无分页；`ApiResponse[T]` 未作为 `response_model` 导致 `/openapi.json` 响应结构全空；创建流返回 200 而非 201；所有 503 统一映射成 `SSE_SUBSCRIBER_LIMIT`；`/docs` 无关闭开关；`create_app` 缺少自定义规则注入钩子；`RuleStateSnapshot.fingerprint()` 遇到嵌套 list/dict 会抛 `TypeError`。
   - **生产影响**：大数据量查询内存/响应膨胀、SDK 自动生成不可用、外部自定义规则扩展受阻。

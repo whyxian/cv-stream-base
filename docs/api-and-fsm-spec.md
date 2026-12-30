@@ -4,20 +4,18 @@
 
 ---
 
-## 1. 统一响应信封与全局异常处理（`api/responses.py`）
+## 1. 2xx 裸 JSON、统一错误信封与 `X-Request-Id`（`api/responses.py`）
 
-### 1.1 标准 JSON 信封格式
+### 1.1 标准 HTTP 响应契约
 
-所有 JSON 接口统一返回 `{ "code": string, "message": string, "data": T | null }`，同时保留真实 HTTP 状态码：
+所有 REST 接口采用现代 HTTP 分工：**状态码表达成败，响应头传递 `X-Request-Id`，2xx 直接返回裸 JSON 业务对象，仅 4xx/5xx 返回统一错误信封**：
 
-- **成功响应（HTTP `200`）**：
+- **成功响应（HTTP `2xx`）**：直接返回业务对象（如 `{"items": [...]}`、`{"ok": true}`），配合 FastAPI `response_model` 生成完整 OpenAPI schema。
+- **失败响应（HTTP `4xx / 5xx`）**：保留真实 HTTP 状态码，返回 `{ "code": string, "message": string, "trace_id": string | null, "data": any }`：
   ```json
-  { "code": "OK", "message": "ok", "data": { ... } }
+  { "code": "STREAM_NOT_FOUND", "message": "未找到视频流：cam_01", "trace_id": "a1b2c3d4e5f6", "data": null }
   ```
-- **失败响应（HTTP `4xx / 5xx`）**：
-  ```json
-  { "code": "STREAM_NOT_FOUND", "message": "未找到视频流：cam_01", "data": null }
-  ```
+- **全链路追踪头 `X-Request-Id`**：中间件自动透传安全的客户端 `X-Request-Id`（`[A-Za-z0-9._-]{1,64}`）或生成 12 位 ID 并写入响应头；CORS 已通过 `expose_headers` 暴露该响应头，错误信封的 `trace_id` 与 500 故障日志复用同一 ID。
 
 ### 1.2 语义错误码表（`ApiCode`）
 
