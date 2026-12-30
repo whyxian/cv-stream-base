@@ -664,6 +664,7 @@ class AppDatabase:
         shift_id: str | None = None,
         outcome: str | None = None,
         limit: int = 200,
+        include_snapshot_check: bool = True,
     ) -> list[dict[str, Any]]:
         where, params = self._build_stats_filter(
             start_date=start_date,
@@ -681,7 +682,11 @@ class AppDatabase:
         for row in rows:
             item = _row_to_dict(row)
             item["detail"] = _parse_json_dict(item.pop("detail_json", None))
-            item["has_snapshot"] = bool(item.get("image_path") and Path(str(item["image_path"])).exists())
+            raw_path = item.pop("image_path", None)
+            if include_snapshot_check:
+                item["has_snapshot"] = bool(raw_path and Path(str(raw_path)).exists())
+            else:
+                item["has_snapshot"] = bool(raw_path)
             items.append(item)
         return items
 

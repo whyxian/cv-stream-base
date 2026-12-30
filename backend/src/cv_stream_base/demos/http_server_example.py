@@ -37,9 +37,9 @@ def _decode_frame(raw: bytes) -> np.ndarray | None:
 
 
 @app.post("/infer/json")
-async def infer_json(file: UploadFile = File(...)) -> dict[str, Any]:
+async def infer_json(image: UploadFile = File(...)) -> dict[str, Any]:
     """示例 JSON 模式推理接口：返回结构化 detections 与 extra 字段。"""
-    raw = await file.read()
+    raw = await image.read()
     img = _decode_frame(raw)
     if img is None:
         return {"detections": [], "extra": {"error": "invalid_image"}}
@@ -67,9 +67,9 @@ async def infer_json(file: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/infer/image")
-async def infer_image(file: UploadFile = File(...)) -> Response:
+async def infer_image(image: UploadFile = File(...)) -> Response:
     """示例图像直出模式推理接口：返回绘制后的 JPEG 与 X-CV-* 协议头。"""
-    raw = await file.read()
+    raw = await image.read()
     img = _decode_frame(raw)
     if img is None:
         return Response(status_code=400, content=b"invalid image")

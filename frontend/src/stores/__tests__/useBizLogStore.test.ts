@@ -219,4 +219,11 @@ describe("useBizLogStore", () => {
     useBizLogStore.getState().reconnect();
     expect(MockEventSource.instances).toHaveLength(7);
   });
+
+  it("reconnects cleanly in same-origin mode when apiBaseUrl is empty string", () => {
+    useBizLogStore.getState().connect("");
+    expect(MockEventSource.instances).toHaveLength(1);
+    useBizLogStore.getState().reconnect();
+    expect(MockEventSource.instances).toHaveLength(2);
+  });
 });

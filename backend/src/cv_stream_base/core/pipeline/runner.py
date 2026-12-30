@@ -29,6 +29,39 @@ if TYPE_CHECKING:
     from cv_stream_base.rules.state_machine import RuleStateHub
 
 
+_SNAPSHOT_PRUNE_LOCK = threading.Lock()
+_SNAPSHOT_LAST_PRUNE: dict[Path, float] = {}
+_SNAPSHOT_WRITES_SINCE_PRUNE: dict[Path, int] = {}
+_SNAPSHOT_PRUNE_INTERVAL_SEC = 30.0
+
+
+def _prune_snapshot_dir(snapshot_dir: Path, max_files: int) -> None:
+    """带进程级锁与节流的抓拍目录清理，避免多路并发删除竞态与高频扫盘风暴。"""
+    now = time.monotonic()
+    with _SNAPSHOT_PRUNE_LOCK:
+        writes = _SNAPSHOT_WRITES_SINCE_PRUNE.get(snapshot_dir, 0) + 1
+        _SNAPSHOT_WRITES_SINCE_PRUNE[snapshot_dir] = writes
+        elapsed = now - _SNAPSHOT_LAST_PRUNE.get(snapshot_dir, -1e18)
+        # 仅在首次/达到时间窗/小配额或写入累积达到阈值时执行扫盘清理
+        if max_files > 10 and writes < max(1, max_files // 4) and elapsed < _SNAPSHOT_PRUNE_INTERVAL_SEC:
+            return
+        _SNAPSHOT_LAST_PRUNE[snapshot_dir] = now
+        _SNAPSHOT_WRITES_SINCE_PRUNE[snapshot_dir] = 0
+        entries: list[tuple[float, Path]] = []
+        for path in snapshot_dir.glob("*.jpg"):
+            try:
+                entries.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        excess = len(entries) - max_files
+        if excess <= 0:
+            return
+        entries.sort(key=lambda item: item[0])
+        for _, stale in entries[:excess]:
+            with contextlib.suppress(OSError):
+                stale.unlink()
+
+
 class StreamPipeline:
     """
     单路摄像头的三段异步解耦处理管线：
@@ -227,11 +260,7 @@ class StreamPipeline:
                 self._alert_snapshot_dir / f"{self.stream_id}_{int(time.time() * 1000)}_{frame_id}_{trace_id[:6]}.jpg"
             )
             out_path.write_bytes(encoded.tobytes())
-            files = sorted(self._alert_snapshot_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
-            excess = len(files) - self._alert_snapshot_max_files
-            for stale in files[: max(0, excess)]:
-                with contextlib.suppress(OSError):
-                    stale.unlink()
+            _prune_snapshot_dir(self._alert_snapshot_dir, self._alert_snapshot_max_files)
             return str(out_path)
         except Exception:
             return None

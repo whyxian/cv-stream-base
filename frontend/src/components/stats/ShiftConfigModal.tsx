@@ -15,10 +15,10 @@ export interface ShiftConfigModalProps {
 
 const DEFAULT_KEY = "_default";
 
-function makeNewSlot(index: number): ShiftSlot {
+function makeNewSlot(index: number, name: string): ShiftSlot {
   return {
     shift_id: `shift_${index + 1}`,
-    name: `班次${index + 1}`,
+    name,
     start_time: "08:00",
     end_time: "20:00",
   };
@@ -38,12 +38,14 @@ export function ShiftConfigModal({
   const { t } = useI18n();
   const [configs, setConfigs] = useState<StationShiftsConfig[]>([]);
   const [newStationId, setNewStationId] = useState("");
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setLoading(true);
     const controller = new AbortController();
     fetchShiftConfigs(apiBaseUrl, controller.signal)
       .then((items) => {
@@ -53,6 +55,9 @@ export function ShiftConfigModal({
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : String(err));
         }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [open, apiBaseUrl]);
@@ -72,7 +77,18 @@ export function ShiftConfigModal({
   const addSlot = (cfgIdx: number) => {
     setConfigs((prev) =>
       prev.map((cfg, i) =>
-        i === cfgIdx ? { ...cfg, shifts: [...cfg.shifts, makeNewSlot(cfg.shifts.length)] } : cfg,
+        i === cfgIdx
+          ? {
+              ...cfg,
+              shifts: [
+                ...cfg.shifts,
+                makeNewSlot(
+                  cfg.shifts.length,
+                  t("ui.stats.shift_default_name", { index: cfg.shifts.length + 1 }),
+                ),
+              ],
+            }
+          : cfg,
       ),
     );
   };
@@ -95,8 +111,18 @@ export function ShiftConfigModal({
       {
         station_id: clean,
         shifts: [
-          { shift_id: "day", name: "早班", start_time: "08:00", end_time: "20:00" },
-          { shift_id: "night", name: "晚班", start_time: "20:00", end_time: "08:00" },
+          {
+            shift_id: "day",
+            name: t("ui.stats.shift_default_day"),
+            start_time: "08:00",
+            end_time: "20:00",
+          },
+          {
+            shift_id: "night",
+            name: t("ui.stats.shift_default_night"),
+            start_time: "20:00",
+            end_time: "08:00",
+          },
         ],
       },
     ]);
@@ -276,7 +302,7 @@ export function ShiftConfigModal({
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={loading || saving || configs.length === 0}
             onClick={() => void handleSave()}
             className="rounded-sm bg-white px-4 py-1.5 text-xs font-semibold text-(--plt-surface) hover:bg-[#e6e6e6] disabled:opacity-60"
           >

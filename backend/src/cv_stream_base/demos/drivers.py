@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any
 
 import cv2
@@ -224,7 +225,7 @@ class DemoSopActionDetector:
     """
     Demo 3（真实检测信号驱动 ActionSequenceRule 线性 FSM）：
     按 `frames_per_step` 帧循环输出 step_a → step_e 信号，无需规则层开启虚假定时器；
-    每 `stall_every_cycles` 轮在 step_c 停滞一段时间，用于真实演示超时告警与 `non_compliant` 统计。
+    按 `stream_id` 隔离状态并加锁，避免多路共享同一推理服务实例时串台。
     """
 
     def __init__(self, params: dict[str, Any] | None = None) -> None:
@@ -232,44 +233,49 @@ class DemoSopActionDetector:
         self._frames_per_step = cfg.frames_per_step
         self._stall_every_cycles = cfg.stall_every_cycles
         self._stall_frames = cfg.frames_per_step * 5
-        self._step_idx = 0
-        self._frame_in_step = 0
-        self._cycle = 1
-        self._stalled = False
+        self._lock = threading.Lock()
+        self._states: dict[str, dict[str, Any]] = {}
 
     def process(self, packet: FramePacket) -> AlgoResult:
-        is_stall_cycle = self._stall_every_cycles > 0 and (self._cycle % self._stall_every_cycles == 0)
-        if is_stall_cycle and self._step_idx == 2 and self._frame_in_step >= self._frames_per_step:
-            self._stalled = True
-            if self._frame_in_step >= self._stall_frames:
-                self._stalled = False
-                self._frame_in_step = 0
-                self._step_idx = 3
-        elif self._frame_in_step >= self._frames_per_step:
-            self._frame_in_step = 0
-            self._step_idx += 1
-            if self._step_idx >= len(_SOP_STEPS):
-                self._step_idx = 0
-                self._cycle += 1
+        with self._lock:
+            st = self._states.setdefault(
+                packet.stream_id,
+                {"step_idx": 0, "frame_in_step": 0, "cycle": 1, "stalled": False},
+            )
+            is_stall_cycle = self._stall_every_cycles > 0 and (st["cycle"] % self._stall_every_cycles == 0)
+            if is_stall_cycle and st["step_idx"] == 2 and st["frame_in_step"] >= self._frames_per_step:
+                st["stalled"] = True
+                if st["frame_in_step"] >= self._stall_frames:
+                    st["stalled"] = False
+                    st["frame_in_step"] = 0
+                    st["step_idx"] = 3
+            elif st["frame_in_step"] >= self._frames_per_step:
+                st["frame_in_step"] = 0
+                st["step_idx"] += 1
+                if st["step_idx"] >= len(_SOP_STEPS):
+                    st["step_idx"] = 0
+                    st["cycle"] += 1
 
-        step_label = _SOP_STEPS[self._step_idx]
-        state = "stall" if self._stalled else step_label
-        self._frame_in_step += 1
+            step_idx = int(st["step_idx"])
+            stalled = bool(st["stalled"])
+            step_label = _SOP_STEPS[step_idx]
+            state = "stall" if stalled else step_label
+            st["frame_in_step"] += 1
 
         h, w = packet.height, packet.width
-        x1, y1 = int(w * (0.28 + 0.06 * self._step_idx)), int(h * 0.30)
+        x1, y1 = int(w * (0.28 + 0.06 * step_idx)), int(h * 0.30)
         x2, y2 = min(w - 16, x1 + int(w * 0.22)), int(h * 0.72)
         det = Detection(
             bbox=(x1, y1, x2, y2),
             label="operator",
             state=state,
-            score=0.92 if not self._stalled else 0.88,
-            is_alert=self._stalled,
+            score=0.92 if not stalled else 0.88,
+            is_alert=stalled,
         )
         return AlgoResult(
             detections=[det],
             extra={
-                "has_alert": self._stalled,
+                "has_alert": stalled,
                 "sop_step": step_label,
                 "demo_badge": "DEMO · SOP FSM",
             },

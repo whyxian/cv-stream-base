@@ -4,7 +4,7 @@ import contextlib
 import math
 import os
 import re
-import select
+import selectors
 import shutil
 import subprocess
 import threading
@@ -145,22 +145,24 @@ def _write_all(
         os.set_blocking(fd, False)
         deadline = time.monotonic() + timeout
         offset = 0
-        while offset < total:
-            if stop_event is not None and stop_event.is_set():
-                raise BrokenPipeError("FFmpeg push stopped")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"FFmpeg stdin pipe write timed out after {timeout:.1f}s")
-            _, writable, _ = select.select([], [fd], [], min(remaining, 0.2))
-            if not writable:
-                continue
-            try:
-                written = os.write(fd, view[offset:])
-            except BlockingIOError:
-                continue
-            if written <= 0:
-                raise BrokenPipeError("FFmpeg stdin pipe wrote 0 bytes")
-            offset += written
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_WRITE)
+            while offset < total:
+                if stop_event is not None and stop_event.is_set():
+                    raise BrokenPipeError("FFmpeg push stopped")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"FFmpeg stdin pipe write timed out after {timeout:.1f}s")
+                events = sel.select(timeout=min(remaining, 0.2))
+                if not events:
+                    continue
+                try:
+                    written = os.write(fd, view[offset:])
+                except BlockingIOError:
+                    continue
+                if written <= 0:
+                    raise BrokenPipeError("FFmpeg stdin pipe wrote 0 bytes")
+                offset += written
         return
 
     offset = 0
@@ -576,7 +578,7 @@ class VideoPublisher:
             except Exception as exc:
                 if self._stop_event.is_set():
                     break
-                if enc_choice == "auto" and selected != "libx264" and session_pushed < _HW_STABLE_FRAMES_THRESHOLD:
+                if enc_choice == "auto" and selected != "libx264":
                     self._record_hw_startup_failure(selected)
                 code = (
                     ErrorCode.PUSH_PIPE_BROKEN if isinstance(exc, BrokenPipeError) else ErrorCode.PUSH_PROCESS_CRASHED

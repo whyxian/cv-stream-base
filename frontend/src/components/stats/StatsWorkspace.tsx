@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { Clock, Download, Image as ImageIcon, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import {
   downloadStatsCsv,
@@ -32,7 +32,7 @@ function getDateRange(daysBack: number): { start: string; end: string } {
  * 工位合规与班次统计工作台：
  * 包含顶部筛选栏（日期预设/工位/班次/班次配置/导出 CSV）、KPI 汇总卡、SVG 趋势图、工位明细表与下钻抓拍预览。
  */
-export function StatsWorkspace() {
+export const StatsWorkspace = memo(function StatsWorkspace() {
   const { t } = useI18n();
   const apiBaseUrl = useStreamStore((s) => s.apiBaseUrl);
 
@@ -53,6 +53,8 @@ export function StatsWorkspace() {
   const [eventsLoading, setEventsLoading] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
   const [snapshotEvent, setSnapshotEvent] = useState<StatsEventItem | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const snapshotAbortRef = useRef<AbortController | null>(null);
 
   const loadSummary = useCallback(
     async (signal?: AbortSignal) => {
@@ -131,14 +133,36 @@ export function StatsWorkspace() {
   };
 
   const openSnapshot = async (ev: StatsEventItem) => {
+    snapshotAbortRef.current?.abort();
+    const controller = new AbortController();
+    snapshotAbortRef.current = controller;
     if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
     setSnapshotEvent(ev);
     setSnapshotUrl(null);
+    setSnapshotError(null);
     try {
       const url = await fetchEventSnapshotBlobUrl(apiBaseUrl, ev.id);
+      if (controller.signal.aborted) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       setSnapshotUrl(url);
     } catch {
-      setSnapshotUrl(null);
+      if (!controller.signal.aborted) {
+        setSnapshotUrl(null);
+        setSnapshotError(t("ui.stats.snapshot_load_failed"));
+      }
+    }
+  };
+
+  useEffect(() => () => snapshotAbortRef.current?.abort(), []);
+
+  const handleExportCsv = async () => {
+    try {
+      setError(null);
+      await downloadStatsCsv(apiBaseUrl, { startDate, endDate, stationId, shiftId });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -221,9 +245,7 @@ export function StatsWorkspace() {
             </button>
             <button
               type="button"
-              onClick={() =>
-                void downloadStatsCsv(apiBaseUrl, { startDate, endDate, stationId, shiftId })
-              }
+              onClick={() => void handleExportCsv()}
               className="inline-flex items-center gap-1 rounded-sm bg-white px-2.5 py-1 font-semibold text-(--plt-surface) hover:bg-[#e6e6e6]"
             >
               <Download className="h-3.5 w-3.5" />
@@ -468,6 +490,8 @@ export function StatsWorkspace() {
                 alt={snapshotEvent.summary}
                 className="max-h-[70vh] rounded-xs"
               />
+            ) : snapshotError ? (
+              <div className="py-10 text-center text-xs text-(--plt-error)">{snapshotError}</div>
             ) : (
               <div className="py-10 text-center text-xs text-(--plt-graphite)">...</div>
             )}
@@ -484,4 +508,4 @@ export function StatsWorkspace() {
       />
     </div>
   );
-}
+});

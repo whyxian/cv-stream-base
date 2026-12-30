@@ -132,5 +132,5 @@
   - 源码：[docker-compose.yml](../docker-compose.yml)
 - **纯本地离线质量门禁**
   - `make install-hooks`：启用 `.githooks/pre-commit`（按目录增量检查 + 大文件/私钥/明文 RTSP 凭据防误提交守卫）与 `.githooks/pre-push`（全栈 `make check`）。
-  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **145 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **27 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
+  - `make check`：覆盖后端（`ruff` 含 `S` 安全/`C90` 复杂度/`PERF` + `pyright` 覆盖 `src`/`tests` + **148 项 `pytest`**）、前端（`biome` 覆盖 `src`/`electron` + `node --check` + `tsc` + **29 项 `vitest`** + `vite build`）与基础设施（`docker compose config` + Hook 语法校验）。
   - `make format`：一键全栈自动格式化。

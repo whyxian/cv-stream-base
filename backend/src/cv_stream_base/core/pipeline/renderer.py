@@ -163,11 +163,13 @@ def _resolve_polygon_pts(raw_points: Any, width: int, height: int) -> np.ndarray
         if not (math.isfinite(fx) and math.isfinite(fy)):
             return None
         coords.append((fx, fy))
-    is_norm = all(0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 for x, y in coords)
+    max_coord = max(max(x, y) for x, y in coords)
+    min_coord = min(min(x, y) for x, y in coords)
+    is_norm = min_coord >= -0.05 and max_coord <= 1.05
     scaled = [
         (
-            max(0, min(width - 1, int(round(x * width if is_norm else x)))),
-            max(0, min(height - 1, int(round(y * height if is_norm else y)))),
+            max(0, min(width - 1, int(round(max(0.0, min(1.0, x)) * width if is_norm else x)))),
+            max(0, min(height - 1, int(round(max(0.0, min(1.0, y)) * height if is_norm else y)))),
         )
         for x, y in coords
     ]

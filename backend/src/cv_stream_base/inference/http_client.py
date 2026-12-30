@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import threading
@@ -13,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 from cv_stream_base.core.ingest import FramePacket
+from cv_stream_base.core.logging import sanitize_url
 from cv_stream_base.core.pipeline.models import AlgoAlert, AlgoResult, Detection
 
 _MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -30,10 +30,16 @@ def _should_trip_circuit_breaker(exc: Exception) -> bool:
 
 
 def _validate_image_dimensions(raw_body: bytes) -> None:
-    """在 cv2.imdecode 全量解压前通过图像头校验分辨率上限，防止解压炸弹 OOM。"""
+    """在 cv2.imdecode 全量解压前通过图像头校验分辨率上限，防止解压炸弹 OOM（Fail-Closed）。"""
     width = height = 0
-    with contextlib.suppress(Exception), Image.open(io.BytesIO(raw_body)) as img:
-        width, height = img.size
+    try:
+        with Image.open(io.BytesIO(raw_body)) as img:
+            width, height = img.size
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Inference image exceeds decompression bomb limit") from exc
+    except Exception:
+        # 非 Pillow 可识别头部但仍可能是合法图像，交由下游 OpenCV 解码判断
+        return
     if (
         width > 0
         and height > 0
@@ -141,9 +147,11 @@ class HttpInferenceClient:
             if self._consecutive_failures < self._cb_threshold:
                 return
             if time.monotonic() < self._cb_open_until:
-                raise RuntimeError(f"Inference circuit breaker open for {self._endpoint}")
+                raise RuntimeError(f"Inference circuit breaker open for {sanitize_url(self._endpoint)}")
             if self._cb_half_open_probing:
-                raise RuntimeError(f"Inference circuit breaker half-open probe in progress for {self._endpoint}")
+                raise RuntimeError(
+                    f"Inference circuit breaker half-open probe in progress for {sanitize_url(self._endpoint)}"
+                )
             self._cb_half_open_probing = True
 
     def _record_success(self) -> None:

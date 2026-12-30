@@ -150,6 +150,7 @@ def export_stats_csv(
         shift_id=shift_id.strip() if shift_id else None,
         outcome=outcome,
         limit=10000,
+        include_snapshot_check=False,
     )
 
     buf = io.StringIO()

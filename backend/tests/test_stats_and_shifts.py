@@ -216,7 +216,9 @@ def test_stats_api_shifts_summary_events_and_csv_export(make_client: Callable[..
 
     events_res = client.get("/api/stats/events?start_date=2026-12-27&end_date=2026-12-27&outcome=non_compliant")
     assert events_res.status_code == 200
-    assert len(events_res.json()["data"]["items"]) == 1
+    ev_items = events_res.json()["data"]["items"]
+    assert len(ev_items) == 1
+    assert "image_path" not in ev_items[0]
 
     # 4) CSV 导出包含 UTF-8 BOM 与公式注入防护
     csv_res = client.get("/api/stats/export.csv?start_date=2026-12-27&end_date=2026-12-27&station_id=st_01")
@@ -224,3 +226,16 @@ def test_stats_api_shifts_summary_events_and_csv_export(make_client: Callable[..
     body = csv_res.content.decode("utf-8")
     assert body.startswith("\ufeff")
     assert "'=CMD|ok" in body
+
+
+def test_validate_image_dimensions_fails_closed_on_decompression_bomb(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import Image
+
+    from cv_stream_base.inference.http_client import _validate_image_dimensions
+
+    def _boom_open(*_args: object, **_kwargs: object) -> object:
+        raise Image.DecompressionBombError("bomb!")
+
+    monkeypatch.setattr(Image, "open", _boom_open)
+    with pytest.raises(ValueError, match="decompression bomb"):
+        _validate_image_dimensions(b"fake-bytes")

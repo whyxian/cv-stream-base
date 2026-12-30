@@ -67,7 +67,7 @@ export function StatsTrendChart({ points }: StatsTrendChartProps) {
           className="block min-w-full"
         >
           <title>{t("ui.stats.trend_title")}</title>
-          {[0, 0.5, 1].map((ratio) => {
+          {(maxVal <= 1 ? [0, 1] : [0, 0.5, 1]).map((ratio) => {
             const y = topPad + chartH * (1 - ratio);
             const label = Math.round(maxVal * ratio);
             return (
@@ -94,8 +94,14 @@ export function StatsTrendChart({ points }: StatsTrendChartProps) {
 
           {points.map((pt, idx) => {
             const centerX = 40 + idx * slotW + slotW / 2;
-            const cH = (pt.compliant / maxVal) * chartH;
-            const ncH = (pt.non_compliant / maxVal) * chartH;
+            const cH =
+              pt.compliant > 0
+                ? Math.min(chartH, Math.max(2, (pt.compliant / maxVal) * chartH))
+                : 0;
+            const ncH =
+              pt.non_compliant > 0
+                ? Math.min(chartH, Math.max(2, (pt.non_compliant / maxVal) * chartH))
+                : 0;
             const isActive = hoveredIdx === idx;
             const shortDate = pt.biz_date.slice(5);
             return (
@@ -119,7 +125,7 @@ export function StatsTrendChart({ points }: StatsTrendChartProps) {
                   x={centerX - barW - 2}
                   y={topPad + chartH - cH}
                   width={barW}
-                  height={Math.max(pt.compliant > 0 ? 2 : 0, cH)}
+                  height={cH}
                   rx={1.5}
                   fill="#3d8b68"
                 />
@@ -127,7 +133,7 @@ export function StatsTrendChart({ points }: StatsTrendChartProps) {
                   x={centerX + 2}
                   y={topPad + chartH - ncH}
                   width={barW}
-                  height={Math.max(pt.non_compliant > 0 ? 2 : 0, ncH)}
+                  height={ncH}
                   rx={1.5}
                   fill="#ff4136"
                 />

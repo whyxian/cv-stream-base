@@ -172,7 +172,7 @@ export const useBizLogStore = create<BizLogStoreState>((set, get) => ({
   },
 
   reconnect: () => {
-    if (!lastApiBaseUrl) return;
+    if (lastApiBaseUrl === null) return;
     clearReconnectTimer();
     reconnectAttempt = 0;
     consecutiveFastFailures = 0;

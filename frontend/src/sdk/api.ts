@@ -454,8 +454,7 @@ export function updateShiftConfigs(
     dyn("ui.stats.save_shifts_failed", "ui.stats.save_shifts_failed"),
     {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items }),
+      body: { items },
     },
   );
 }

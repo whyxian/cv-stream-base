@@ -5,6 +5,7 @@ import {
   fetchStreams,
   probeRtsp,
   setApiClientToken,
+  updateShiftConfigs,
   verifyAuth,
 } from "../api";
 
@@ -147,5 +148,26 @@ describe("sdk/api", () => {
     expect(revokeObjectURL).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-biz-log");
+  });
+
+  it("updateShiftConfigs sends single-encoded JSON payload without double stringify", async () => {
+    const items = [
+      {
+        station_id: "_default",
+        shifts: [{ shift_id: "all_day", name: "全天", start_time: "00:00", end_time: "24:00" }],
+      },
+    ];
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ code: "OK", message: "ok", data: { items } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateShiftConfigs("http://127.0.0.1:8000", items);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(String(init.body))).toEqual({ items });
   });
 });

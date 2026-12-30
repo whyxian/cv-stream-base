@@ -405,3 +405,32 @@ def test_lifespan_survives_demo_bundle_load_and_seed_errors(tmp_path: Path, monk
     with TestClient(app_seed_err) as client:
         assert seed_called is True
         assert client.get("/api/health").status_code == 200
+
+
+def test_default_settings_with_demos_disabled_starts_cleanly(tmp_path: Path) -> None:
+    from cv_stream_base.config import load_settings
+
+    base_cfg = load_settings()
+    cfg = base_cfg.model_copy(
+        update={
+            "storage": StorageConfig(db_path=str(tmp_path / "no_demo.db")),
+            "logging": LoggingConfig(root_dir=str(tmp_path / "logs_no_demo")),
+        }
+    )
+    app = create_app(cfg, auto_start_streams=False, enable_demos=False)
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+
+
+def test_http_server_example_accepts_image_field() -> None:
+    import ast
+    from pathlib import Path
+
+    example_path = Path(demos.__file__).resolve().parent / "http_server_example.py"
+    tree = ast.parse(example_path.read_text(encoding="utf-8"))
+    upload_param_names = {
+        func.name: [arg.arg for arg in func.args.args]
+        for func in ast.walk(tree)
+        if isinstance(func, ast.AsyncFunctionDef) and func.name in {"infer_json", "infer_image"}
+    }
+    assert upload_param_names == {"infer_json": ["image"], "infer_image": ["image"]}

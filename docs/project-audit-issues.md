@@ -1,7 +1,10 @@
 # CV Stream Base 项目全面体检与缺陷清单
 
 > **审计日期**：2026-12-18  
-> **总评**：这是一个「穿了 Palantir Gotham 战袍、写了 2,700 行工程规范、但内核仍停留在单机演示级」的工业视觉基座。代码整洁度、中英双语与本地门禁形式感很强，但一旦拉去工厂 7×24 小时跑 8~16 路真摄像头，以下问题会按优先级依次将其击穿。
+> **总评**：这是一个「穿了 Palantir Gotham 战袍、写了 2,700 行工程规范、但内核仍停留在单机演示级」的工业视觉基座。代码整洁度、中英双语与本地门禁形式感很强，但一旦拉去工厂 7×24 小时跑 8~16 路真摄像头，以下问题会按优先级依次将其击穿。  
+> **二次复审日期**：2026-12-29（基于 commit `d11704c`，以 [project-positioning.md](./project-positioning.md) 为评审坐标系）  
+> **二次复审结论**：后端底盘已从演示级跨入准生产可用（65 → 82 分），核心 P0 锁阻塞、熔断死锁、`http_image` 协议、告警独立队列与 Docker 日志轮转均已扎实落地；但新提交引入 4 项阻断级 Bug（前端班次保存必 422、`CV_ENABLE_DEMOS=false` 冷启崩、参考服务端字段名写反、图片炸弹 Fail-Open）及若干多路/统计/UI 缺陷，且前端组件测试仍为 0%。  
+> **修复同步（2026-12-30）**：第七章全部 4 项新 P0 及核心 P1/P2（共 12 项）与第 `5.4` 项已修复并补充回归测试，通过全栈 `make check`（后端 `148` 项 `pytest`、前端 `29` 项 `vitest`）；其余架构/延后项按备注保留追踪。
 
 ## 优先级定义
 
@@ -21,7 +24,8 @@
 | 四、工业场景核心能力、规则引擎与 API/SSE 缺陷 | 1 | 5 | 1 | 7 |
 | 五、前端、WebRTC 与 Electron 桌面端短板 | 0 | 5 | 1 | 6 |
 | 六、基础设施、CI/CD、测试与文档治理倒挂 | 0 | 3 | 1 | 4 |
-| **合计** | **9** | **23** | **7** | **39** |
+| 七、二次复审新增缺陷（2026-12-29，提交 c98ad81..d11704c） | 4 | 5 | 1 | 10 |
+| **合计** | **13** | **28** | **8** | **49** |
 
 ---
 
@@ -45,7 +49,7 @@
   - **生产影响**：共享该推理服务的所有摄像头会永久卡死在「half-open probe in progress」报错中，直到人工重载服务。
   - **修复建议**：将 `_cb_half_open_probing` 的状态复位包裹在 `try ... finally` 中，或把 `cv2.imencode()` 移入受熔断器异常捕获保护的区间内。
 
-- [x] **[P0] 1.4 内置「生产规则」默认开启假 Demo 定时器** *(已修复：`ActionSequenceParams.demo_step_interval_sec` 默认值改为 `0.0`)*
+- [ ] **[P0] 1.4 内置「生产规则」默认开启假 Demo 定时器** *(部分修复：`ActionSequenceParams.demo_step_interval_sec` 已改为 `0.0`；但 `QcBranchFlowRule` 仍写死 `2.5s` 假定时器且 `ge=0.5` 无法关闭，未读取 `DemoQcInspectDetector` 检出)*
   - **位置**：[builtin_single.py](../backend/src/cv_stream_base/rules/builtin_single.py#L260-L262)、[builtin_single.py](../backend/src/cv_stream_base/rules/builtin_single.py#L300)、[builtin_single.py](../backend/src/cv_stream_base/rules/builtin_single.py#L377-L426)
   - **问题描述**：`ActionSequenceRule` 的 `demo_step_interval_sec` 默认值为 `3.0`，即使算法一帧未检出，定时器也会自动推进 SOP 步骤 A→E；`QcBranchFlowRule` 更是 100% 定时器驱动的假剧本回放（`_QC_DEMO_SCENARIOS`），完全不读取 `snapshot.result`，却作为常规规则注册在 `BUILTIN_SINGLE_RULE_SPECS` 中。
   - **生产影响**：现场操作员选用内置 FSM 规则后，系统在无实际视觉检出的情况下持续产生虚假工步推进与虚假废品告警。
@@ -63,7 +67,7 @@
   - **生产影响**：局域网任意机器可往已配置路径推入伪造视频画面顶替真实摄像头，或从任意第三方网页跨域盗拉厂区实时视频流。
   - **修复建议**：启用 MediaMTX 内部鉴权（区分推流端、后端与只读播放端凭据），限制 `webrtcAllowOrigins` 为具体前端域名，并将内部推流端口仅绑定到 Docker 内网或 `127.0.0.1`。
 
-- [x] **[P0] 1.7 两处 SSRF 绕过：`probe_rtsp()` 绕过校验与 `_reject_link_local_host()` 缺少 DNS 解析** *(已修复：`probe_rtsp()` 已强制前置 `validate_rtsp_url()`)*
+- [ ] **[P0] 1.7 两处 SSRF 绕过：`probe_rtsp()` 绕过校验与 `_reject_link_local_host()` 缺少 DNS 解析** *(部分修复：`probe_rtsp()` 已前置 `validate_rtsp_url()`；但 `_reject_link_local_host()` 与 Electron `assertValidWhepUrl` 仍不做 DNS 解析，域名 / DNS Rebinding 仍可绕过)*
   - **位置**：[manager.py](../backend/src/cv_stream_base/core/pipeline/manager.py#L405-L453)、[config.py](../backend/src/cv_stream_base/config.py#L107-L130)
   - **问题描述**：1）`PipelineManager.probe_rtsp()` 直接把未经过 `validate_rtsp_url()` 的 `resolved_url` 喂给 `av.open()`，允许探测 `file://`、`http://`、`concat:` 等任意 FFmpeg 协议；2）`_reject_link_local_host()` 仅校验字面量 IP，遇到域名（包括解析到 `169.254.169.254` 的 DNS 记录或 DNS Rebinding）时直接放行，且未拦截 `100.100.100.200` 等云元数据 IP 与非白名单内网端口。
   - **生产影响**：攻击者可通过 `/api/streams/probe` 或推理服务配置探测读取宿主机本地文件、云元数据或扫描内网敏感服务。
@@ -91,7 +95,7 @@
   - **生产影响**：重启流或修改配置后会并发拉起新连接，而旧连接仍在后台挂着，极易打爆工业相机 2~4 路并发 RTSP 会话上限并泄漏内存与 FD。
   - **修复建议**：为 PyAV 注册 `io_interrupt` / `timeout` 回调（轮询 `_stop_event`），或使用独立子进程/进程池隔离拉流以便强杀回收资源。
 
-- [x] **[P1] 2.2 `VideoPublisher` 管道写无 Watchdog 挂死 & 硬件编码器超限死循环** *(已修复：POSIX `_write_all` 非阻塞 `select` 超时强杀重建；`auto` 硬编连续启动失败达阈值自动回退 `libx264`)*
+- [x] **[P1] 2.2 `VideoPublisher` 管道写无 Watchdog 挂死 & 硬件编码器超限死循环** *(已修复：POSIX `_write_all` 非阻塞超时强杀重建并改用 `selectors.DefaultSelector()` 移除 FD 1024 上限；`auto` 硬编失败与运行时崩溃均自动回退 `libx264`；Windows 仍退回阻塞写)*
   - **位置**：[video_publisher.py](../backend/src/cv_stream_base/core/publish/video_publisher.py#L58-L127)、[video_publisher.py](../backend/src/cv_stream_base/core/publish/video_publisher.py#L466)
   - **问题描述**：1）`_write_all(stdin, payload)` 向阻塞管道写入原始 BGR24 帧，若 MediaMTX 卡顿或 TCP 半开导致 FFmpeg 停止消费 stdin，写线程会永久阻塞在内核 `write()`；2）`detect_best_h264_encoder()` 全局缓存单个硬编器（如 `h264_nvenc`），超过消费级 NVIDIA GPU 的 3~8 路会话限制后只会无限崩溃重启，不会自动回退 `libx264`。
   - **生产影响**：推流管线呈现 `running=True` 但画面永久冻结；多路环境下部分摄像头永远起不来。
@@ -115,7 +119,7 @@
   - **生产影响**：16 路并发时 CPU 与内存带宽迅速饱和，中文检测框密集场景出现严重掉帧。
   - **修复建议**：使用 `frame.reformat(w, h, "bgr24")` 单步缩放转换；预渲染并缓存常用中文标签贴图（Atlas/LRU Cache）直接做 ROI 贴合；断流占位期间降帧率推流；长远采用多进程 Worker 架构突破 GIL。
 
-- [x] **[P1] 2.6 推理层同步阻塞、16 连接池上限、无背压/批处理及图片炸弹风险** *(已修复：4xx 与解析异常不触发共享熔断器，支持 `max_connections`/`max_concurrency` 信号量背压，解码前校验图像分辨率上限)*
+- [ ] **[P1] 2.6 推理层同步阻塞、16 连接池上限、无背压/批处理及图片炸弹风险** *(部分修复：4xx 隔离、信号量背压、`_validate_image_dimensions()` 显式捕获 `DecompressionBombError` Fail-Closed 与熔断异常 `sanitize_url()` 脱敏已落地；total request deadline 暂缓)*
   - **位置**：[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L51-L81)、[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L115-L165)、[registry.py](../backend/src/cv_stream_base/inference/registry.py#L320-L354)
   - **问题描述**：同步 `httpx.Client` 硬编码 `max_connections=16`；`acquire_runtime` 无并发信号量背压，GPU 变慢时所有路同时编码并排队超时；无总请求 deadline（慢速响应可无限拖死）；`cv2.imdecode` 只限 10MB 压缩体积不限解码分辨率；4xx/JSON 畸形错误也会触发共享熔断器误杀全部摄像头，且熔断器状态未暴露到指标。
   - **生产影响**：多路共享推理节点时线程饥饿或雪崩，易受畸形响应与解压炸弹影响。
@@ -131,7 +135,7 @@
 
 ## 三、存储、日志与 7×24 磁盘耗尽隐患
 
-- [x] **[P0] 3.1 Docker 全服务无日志轮转 + L1/L3/Incident 日志零磁盘配额** *(已修复：`docker-compose.yml` 全服务已加 `json-file` 轮转，L1/L3 日文件设 200MB 上限，`incidents` 限制最多保留 500 个文件)*
+- [x] **[P0] 3.1 Docker 全服务无日志轮转 + L1/L3/Incident 日志零磁盘配额** *(已修复：`docker-compose.yml` 全服务已加 `json-file` 轮转，L1/L3 日文件设 200MB 上限，`incidents` 限制最多保留 500 个文件；`/api/metrics` 已暴露 `cv_log_hub_event_dropped_total`，`cleanup_expired_logs` 已改用本地时区日期；200MB 日上限暂保持硬编码)*
   - **位置**：[docker-compose.yml](../docker-compose.yml)、[hub.py](../backend/src/cv_stream_base/core/logging/hub.py#L714-L748)
   - **问题描述**：`docker-compose.yml` 4 个服务均未配置 `logging` 轮转（默认 `json-file` 无限增长）；后端只有 L2 dev 日志限制了 `max_file_mb=50`，而 L1 `biz/*.jsonl`、L3 `ai/*.jsonl` 与 `ai/incidents/*.json` 均无大小上限和总配额，且 `incidents` 每 30s 生成独立小文件，16 路故障风暴一天可产生超过 9 万个文件。
   - **生产影响**：7×24 无人值守场景或设备断网故障风暴下，工控机磁盘会被迅速写满导致系统崩溃。
@@ -189,7 +193,7 @@
   - **生产影响**：配置变更引发重复告警风暴、在制工步丢失、跨路延迟场景产生误判或漏判。
   - **修复建议**：将关键 FSM 状态与冷却时间戳持久化到 SQLite；按单条规则增量更新而非全量重置；为 `_latest` 增加 TTL 并在同一把锁内完成快照捕获与发布排序。
 
-- [x] **[P1] 4.4 服务更新与新建流之间存在 TOCTOU 竞态（击穿三层模式兼容契约）** *(已修复：`PipelineManager.apply_services_update()` 在统一 `_op_lock` 临界区内原子完成校验、热重载与持久化)*
+- [x] **[P1] 4.4 服务更新与新建流之间存在 TOCTOU 竞态（击穿三层模式兼容契约）** *(已修复：`PipelineManager.apply_services_update()` 在统一 `_op_lock` 临界区内原子完成校验、热重载与持久化；复审补充：`update_multi_stream_rules` 使用独立锁未拿 `_op_lock`，与 `apply_services_update()` 仍存在 TOCTOU)*
   - **位置**：[routes_streams.py](../backend/src/cv_stream_base/api/routes_streams.py#L81-L98)、[manager.py](../backend/src/cv_stream_base/core/pipeline/manager.py#L142-L182)
   - **问题描述**：`update_inference_services` 校验完后释放 `manager._op_lock`，再更新 `registry` 和 `db`；并发的 `POST /api/streams` 可在该窗口期内按旧服务配置通过校验并绑定到一个正被删除或切换 `json`/`image` 模式的服务。
   - **生产影响**：破坏三层模式兼容契约，导致运行期流与规则不匹配或引用悬空服务 ID。
@@ -235,7 +239,7 @@
   - **生产影响**：跨 VLAN/NAT/禁 UDP 内网直接黑屏；服务重启引发全屏同步重连风暴；12 路以上工位卡片模式极易打爆浏览器硬解槽位与显存导致标签页崩溃。
   - **修复建议**：支持配置 STUN/TURN 并接入 HLS 兜底；退避增加 ±30% Jitter 与页面不可见暂停解码；放大单路或切出视图时暂停/降级后台 PeerConnection；为 `workstation-cards` 增加分页或可见区懒挂载。
 
-- [x] **[P1] 5.4 `useBizLogStore` 连续 5 次快速失败后 SSE 永久停止重连** *(已修复：改为 30s 慢速保活重试，并在 `BizLogPanel` 增加手动「重新连接」按钮)*
+- [x] **[P1] 5.4 `useBizLogStore` 连续 5 次快速失败后 SSE 永久停止重连** *(已修复：已改 30s 慢速保活与手动重连按钮，并修复 `reconnect()` 将同源空串 `""` 判为 falsy 的问题 + 单测覆盖)*
   - **位置**：[useBizLogStore.ts](../frontend/src/stores/useBizLogStore.ts#L142-L164)
   - **问题描述**：当 `MAX_CONSECUTIVE_FAST_FAILURES = 5`（2 秒内连续失败 5 次，如后端重启耗时 8 秒或网关短暂 502）触发后，store 会彻底放弃重连并置为 `disconnected`，而 `BizLogPanel` 界面上没有提供任何手动重连按钮。
   - **生产影响**：后端短暂重启后，前端实时日志与语音播报永久断联，无人值守大屏无法自愈。
@@ -280,3 +284,67 @@
   - **问题描述**：后端镜像打进了 3 份 FFmpeg（apt `ffmpeg` + `imageio-ffmpeg` + `av`）且残留 `uv`；`mock-rtsp` 镜像安装了全套 FastAPI/OpenCV 后端依赖；所有基础镜像均使用浮动 tag；`/api/metrics` 仅手搓 9 个指标，与 `usage-guide.md` 声称导出的「采样/推流 FPS、重连数」严重不符；全仓 2,693 行规范文档的投入度与工业基建实际成熟度明显倒挂。
   - **生产影响**：镜像体积膨胀与构建不可复现，现场运维缺乏关键指标排查，文档误导使用者。
   - **修复建议**：采用多阶段构建并精简重复 FFmpeg/依赖，锁定镜像 digest；接入 `prometheus_client` 补全帧率/重连/队列/熔断指标并同步修正文档。
+
+---
+
+## 七、二次复审新增缺陷（2026-12-29，提交 c98ad81..d11704c 引入）
+
+- [x] **[P0] 7.1 前端 `updateShiftConfigs` 双层 `JSON.stringify` 导致保存班次 100% 报 HTTP 422** *(已修复：移除外层 `JSON.stringify` 直接传 `{ items }`，并补 `api.test.ts` 单测)*
+  - **位置**：[api.ts](../frontend/src/sdk/api.ts#L155-L156)、[api.ts](../frontend/src/sdk/api.ts#L456-L478)
+  - **问题描述**：`updateShiftConfigs` 传给 `requestItems()` 的参数为 `body: JSON.stringify({ items })`，而底层 `requestResponse()` 会无条件再次执行 `JSON.stringify(opts.body)`，导致发往 `PUT /api/stats/shifts` 的请求体变成双层转义的 JSON 字符串 `"{\"items\":[...]}"`。
+  - **生产影响**：前端班次配置弹窗点击保存时 100% 触发 HTTP 422，班次配置功能完全不可用。
+  - **修复建议**：去掉 `updateShiftConfigs` 外层的 `JSON.stringify`，直接传入 `{ items }` 对象，并补充 `api.test.ts` 单测覆盖新统计接口。
+
+- [x] **[P0] 7.2 `CV_ENABLE_DEMOS=false` 配默认 `settings.yaml` 启动崩溃，且 `lifespan` 启动异常泄漏 `db` 与 `log_hub`** *(已修复：`_filter_available_defaults()` 自动跳过未注册 `demo_*` 默认项，整个 `lifespan` 初始化纳入 `try ... finally` 回收资源 + 单测覆盖)*
+  - **位置**：[main.py](../backend/src/cv_stream_base/main.py#L121-L175)、[settings.yaml](../backend/config/settings.yaml#L67-L96)
+  - **问题描述**：默认 `settings.yaml` 写死了 `demo_safety_fence` 等 Demo 驱动与多路规则；按文档设置 `CV_ENABLE_DEMOS=false`（或移除 `demos/` 二开）时，冷启动将其种入 SQLite 后在 `service_registry.configure()` 抛 `ValueError: driver not found` 崩溃。同时 `db = AppDatabase(...)` 与 `log_hub = LogHub(...)` 初始化在 `try: yield finally:` 块之外，启动阶段任意异常都会跳过 `log_hub.close()` 与 `db.close()`。
+  - **生产影响**：关闭 Demo 后服务无法冷启动，且任意启动失败均泄漏 SQLite 连接与后台写线程。
+  - **修复建议**：将 `db` / `log_hub` / `service_registry` 初始化纳入 `try ... finally` 保护；默认 `settings.yaml` 与 Demo 种子配置解耦（仅在 `enable_demos=True` 时注册/播种 Demo 配置）。
+
+- [x] **[P0] 7.3 官方参考推理服务端 `demos/http_server_example.py` 字段名写反（`file` vs `image`），对接必报 422** *(已修复：`/infer/json` 与 `/infer/image` 参数名统一改为 `image` + AST 单测覆盖)*
+  - **位置**：[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L222-L232)、[http_server_example.py](../backend/src/cv_stream_base/demos/http_server_example.py#L37-L70)
+  - **问题描述**：`HttpInferenceClient.process()` 使用 multipart 字段名 `files={"image": ...}` 上传帧，而官方参考服务端 `http_server_example.py` 定义的参数为 `file: UploadFile = File(...)`。
+  - **生产影响**：二开团队按官方参考示例接入 `http_json` / `http_image` 时请求必报 HTTP 422。
+  - **修复建议**：将 `http_server_example.py` 中的 `file` 统一改为 `image`，并增加与 `HttpInferenceClient` 的联调测试。
+
+- [x] **[P0] 7.4 `_validate_image_dimensions()` 使用 `suppress(Exception)` 吞掉 `DecompressionBombError`（图片炸弹防护 Fail-Open）** *(已修复：移除 `suppress(Exception)` 并显式捕获 `Image.DecompressionBombError` 抛 `ValueError` Fail-Closed + 单测覆盖)*
+  - **位置**：[http_client.py](../backend/src/cv_stream_base/inference/http_client.py#L31-L40)
+  - **问题描述**：`_validate_image_dimensions()` 用 `with contextlib.suppress(Exception):` 包裹 `Image.open(...)`。当收到超过 Pillow `MAX_IMAGE_PIXELS` 的真实图片炸弹时，Pillow 抛出 `Image.DecompressionBombError` 被静默吞掉，`width = height = 0`，直接绕过尺寸检查进入 `cv2.imdecode()`。
+  - **生产影响**：恶意或异常超大分辨率压缩图可击穿防护导致进程 OOM。
+  - **修复建议**：显式捕获 `Image.DecompressionBombError` / `Image.DecompressionBombWarning` 并立即拒绝解码（Fail-Closed）。
+
+- [x] **[P1] 7.5 `useBizLogStore.reconnect()` 将 `""` 判为 falsy，生产同源 Web 部署下手动重连按钮静默失效** *(已修复：判断改为 `if (lastApiBaseUrl === null) return;` + 单测覆盖)*
+  - **位置**：[useBizLogStore.ts](../frontend/src/stores/useBizLogStore.ts#L174-L175)
+  - **问题描述**：`reconnect()` 使用 `if (!lastApiBaseUrl) return;`，而生产 Nginx 同源反代模式下 `DEFAULT_API_BASE_URL` 正是空字符串 `""`。
+  - **生产影响**：同源 Web 部署下用户点击 `BizLogPanel` 的「重新连接」按钮没有任何反应。
+  - **修复建议**：改为 `if (lastApiBaseUrl === null) return;`，并补充同源空串场景单测。
+
+- [x] **[P1] 7.6 `BizLogPanel` 切换摄像头不重置 `ruleFilter`，可将用户锁死在空白面板（且历史弹窗丢失规则上下文）** *(已修复：切换摄像头/规则列表变化时自动重置失效 `ruleFilter`，且过滤激活期间保留下拉框可清除；`LogHistoryModal` 规则筛选延后)*
+  - **位置**：[BizLogPanel.tsx](../frontend/src/components/BizLogPanel.tsx#L330)、[BizLogPanel.tsx](../frontend/src/components/BizLogPanel.tsx#L579)、[BizLogPanel.tsx](../frontend/src/components/BizLogPanel.tsx#L636-L643)
+  - **问题描述**：选中 `ruleFilter` 后切换聚焦摄像头，`ruleFilter` 不会重置；若新摄像头无规则（`ruleOptions.length === 0`），下拉框会被直接卸载，但过滤条件仍生效导致面板全空且无 UI 入口清除。同时 `LogHistoryModal` 既不传 `ruleFilter` 也不渲染 `ruleLabel`。
+  - **生产影响**：操作员在多路监控切换时误以为日志丢失且无法自行恢复；历史日志弹窗无法按规则追溯。
+  - **修复建议**：在 `effectiveStreamId` 变化且旧 `ruleFilter` 不存在于新选项时自动重置为 `"all"`；为 `LogHistoryModal` 补齐规则过滤与标签展示。
+
+- [x] **[P1] 7.7 告警抓拍多路并发竞态与帧线程同步 `stat()` 风暴 + `query_stats_events` 泄漏绝对路径且 CSV 导出做 10,000 次无意义 `stat()`** *(已修复：引入 `_SNAPSHOT_PRUNE_LOCK` 与节流清理并容错 `OSError`/`FileNotFoundError`，`query_stats_events` 剥离绝对 `image_path` 且 CSV 导出传 `include_snapshot_check=False` 跳过 `stat()` + 断言测试)*
+  - **位置**：[runner.py](../backend/src/cv_stream_base/core/pipeline/runner.py#L217-L237)、[database.py](../backend/src/cv_stream_base/core/storage/database.py#L694-L703)、[routes_stats.py](../backend/src/cv_stream_base/api/routes_stats.py#L141-L148)
+  - **问题描述**：1）多路 `StreamPipeline` 线程无锁并发在同一 `alert_snapshot_dir` 执行 `glob("*.jpg") + stat() + unlink()`，撞车时 `FileNotFoundError` 被 `except Exception: return None` 吞掉，留下孤儿 JPEG 且丢失 `events.image_path`，且同步扫目录（上限 50,000）会阻塞帧线程；2）`query_stats_events()` 将服务器绝对路径 `image_path` 原样吐给前端，并对每行执行 `Path.exists()`，导致 CSV 导出（最多 10,000 行）在根本不使用 `has_snapshot` 的情况下执行最多 10,000 次同步磁盘 `stat()`。
+  - **生产影响**：多路同时报警时丢抓拍引用、帧率抖动，导出 CSV 响应极慢并泄露服务端目录结构。
+  - **修复建议**：抓拍落盘与清理移入异步线程并加共享锁/定期清理；API 响应移除原始绝对路径 `image_path`（仅返 `has_snapshot` 与事件 ID）；CSV 导出跳过存在性 `stat()` 检查。
+
+- [x] **[P1] 7.8 班次/统计模块破坏中英双语不变量、强依赖容器 OS 时区及 `ShiftConfigModal` 加载中可清空服务端配置** *(已修复：`ShiftConfigModal` 增加 `loading` 态禁用保存并全量迁入中英 `i18n` 键，`docker-compose.yml` 补充 `TZ=${TZ:-Asia/Shanghai}`)*
+  - **位置**：[shifts.py](../backend/src/cv_stream_base/core/storage/shifts.py#L116-L141)、[database.py](../backend/src/cv_stream_base/core/storage/database.py#L553)、[ShiftConfigModal.tsx](../frontend/src/components/stats/ShiftConfigModal.tsx#L21)、[ShiftConfigModal.tsx](../frontend/src/components/stats/ShiftConfigModal.tsx#L44-L58)
+  - **问题描述**：`shifts.py`、`database.py`、`ShiftConfigModal.tsx` 硬编码了 `"全天"`、`"未分配"`、`"早班"`、`"晚班"`、`` `班次${index + 1}` ``，违反中英双语不变量；班次切分依赖 OS 本地时区，UTC Docker 容器下国内班次偏移 8 小时；`ShiftConfigModal` 打开加载未完成时「保存」按钮仍可点击，会把空数组 `[]` 写入覆盖服务端全部班次。
+  - **生产影响**：英文界面出现中文残留、容器部署班次统计错位、网络稍慢点击保存误删全部班次配置。
+  - **修复建议**：全部硬编码文案迁入 `i18n`；支持显式配置工厂时区（如 `Asia/Shanghai`）；`ShiftConfigModal` 增加 loading 态并在加载完成前禁用保存按钮。
+
+- [ ] **[P1] 7.9 统计与日志查询打废索引（前导 `%` `LIKE` + 全表 `SELECT DISTINCT`）及 `StatsWorkspace`/`StatsTrendChart` 交互与渲染缺陷** *(部分修复：`StatsWorkspace` 抓拍预览补 `AbortController`/错误状态、CSV 导出捕获异常、`React.memo` 隔离 3s 轮询，`StatsTrendChart` 修复极小柱基线与 `maxVal <= 1` Y 轴去重；单机量级下 `LIKE '%...'` 与 `DISTINCT` 查询优化暂缓)*
+  - **位置**：[database.py](../backend/src/cv_stream_base/core/storage/database.py#L390-L393)、[database.py](../backend/src/cv_stream_base/core/storage/database.py#L601-L628)、[StatsWorkspace.tsx](../frontend/src/components/stats/StatsWorkspace.tsx#L127-L138)、[StatsWorkspace.tsx](../frontend/src/components/stats/StatsWorkspace.tsx#L214-L216)、[StatsTrendChart.tsx](../frontend/src/components/stats/StatsTrendChart.tsx#L66-L127)
+  - **问题描述**：1）`query_biz_logs()` 新增的 `COALESCE(related_stream_ids, '') LIKE '%...'` 前导 `%` 使 `biz_logs` 索引失效；2）`query_stats_summary()` 每次查询执行两次无界全表 `SELECT DISTINCT ... FROM events`；3）`StatsWorkspace` 打开抓拍图无 `AbortController`（快速切换串图、失败后死显示 `"..."`），CSV 导出未捕获异常（unhandled rejection）；4）`StatsTrendChart` 极小非零柱子因 `height` clamp 到 2 而溢出 X 轴基线，`maxVal === 1` 时 Y 轴刻度渲染成 `0 / 1 / 1`。
+  - **生产影响**：数据量增长后统计与日志查询变慢；前端弱网/异常下出现串图、假加载与图表渲染瑕疵。
+  - **修复建议**：为关联流查询拆分索引或关联表、缓存/限制 `DISTINCT` 查询范围；前端补齐 `AbortController`、错误提示及柱状图坐标计算修正。
+
+- [x] **[P2] 7.10 `PolygonLayer` 越界塌缩与 CJK 坐标错位、`DemoSopActionDetector` 多流共享串台、`DemoRoiTrajectoryRule` 像素多边形未归一化与陈旧轨迹误报** *(已修复：`_resolve_polygon_pts()` 容忍轻微越界 `[-0.05, 1.05]` 并钳制到 `[0, 1]`，`DemoSopActionDetector` 按 `stream_id` 加锁隔离，`DemoRoiTrajectoryRule` 空帧/超时重置历史并自动归一化像素多边形)*
+  - **位置**：[renderer.py](../backend/src/cv_stream_base/core/pipeline/renderer.py#L163-L171)、[renderer.py](../backend/src/cv_stream_base/core/pipeline/renderer.py#L221-L225)、[drivers.py](../backend/src/cv_stream_base/demos/drivers.py#L242-L267)、[rules.py](../backend/src/cv_stream_base/demos/rules.py#L553-L610)
+  - **问题描述**：1）`_resolve_polygon_pts()` 要求所有点严格在 `[0, 1]` 才视为归一化坐标，任一顶点轻微越界（如 `1.01`）即整体退化为像素坐标塌缩成 `(0, 0)` 点，且 CJK 标签按 OpenCV 基线 `ly` 传给 PIL 左上角坐标导致错位；2）`DemoSopActionDetector` 实例状态无锁且未按 `stream_id` 隔离，多流共享时互相串台；3）`DemoRoiTrajectoryRule` 未归一化像素多边形且空帧不清过期轨迹，隔 10 分钟出现新目标会触发虚假越界。
+  - **生产影响**：ROI 绘制异常、中文标签遮挡、Demo 多路演示工步乱序及虚假轨迹越界告警。
+  - **修复建议**：改进归一化判定与 PIL 文本锚点计算；`DemoSopActionDetector` 按 `stream_id` 隔离并加锁；`DemoRoiTrajectoryRule` 统一坐标系并增加轨迹 TTL 过期清理。

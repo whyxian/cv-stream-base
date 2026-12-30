@@ -124,86 +124,135 @@ def create_app(
     multi_rule_specs = {**BUILTIN_MULTI_RULE_SPECS, **demo_multi_rules, **(extra_multi_rules or {})}
     merged_overlay_layers: tuple[OverlayLayer, ...] = (*demo_layers, *(extra_overlay_layers or ()))
 
+    def _filter_available_defaults(
+        raw_services: list[InferenceServiceConfig],
+        raw_multi_rules: list[Any],
+        sys_log: Any,
+    ) -> tuple[list[InferenceServiceConfig], list[Any]]:
+        """当 Demo 关闭或扩展包缺失时，自动跳过未注册的 demo_* 驱动服务与规则，防止默认配置冷启动崩溃。"""
+        services = [s for s in raw_services if s.driver in inferences]
+        skipped_svcs = {s.service_id for s in raw_services if s.driver not in inferences}
+        if skipped_svcs:
+            with contextlib.suppress(Exception):
+                sys_log.dev_warning(
+                    f"Skipping unregistered inference services: {', '.join(sorted(skipped_svcs))}",
+                )
+        multi_rules = [r for r in raw_multi_rules if r.rule in multi_rule_specs]
+        skipped_rules = [r.rule_id for r in raw_multi_rules if r.rule not in multi_rule_specs]
+        if skipped_rules:
+            with contextlib.suppress(Exception):
+                sys_log.dev_warning(
+                    f"Skipping unregistered multi-stream rules: {', '.join(sorted(skipped_rules))}",
+                )
+        return services, multi_rules
+
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-        # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> 可选 Demo 播种 -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
-        db = AppDatabase(cfg.storage.db_path)
-        log_hub = LogHub(cfg.logging, db=db, events_retention_days=cfg.storage.events_retention_days)
-        sys_log = log_hub.get_logger("api_server")
-        if demo_bundle is not None and demo_bundle.seed_on_startup is not None and auto_start_streams:
-            seed_fn = demo_bundle.seed_on_startup
-            _run_guarded(lambda: seed_fn(db), label="Demo startup seeding", sys_log=sys_log)
-
-        service_registry = InferenceServiceRegistry(
-            driver_factories=inferences,
-            driver_specs=inference_specs,
-        )
-        db.seed_inference_services_if_empty(cfg.inference_services or _builtin_default_services())
-        service_registry.configure(db.list_inference_services())
-
-        rule_state_hub = RuleStateHub()
-
-        def _resolve_station(stream_id: str) -> str:
-            st = db.get_stream(stream_id)
-            if st is not None and st.station_id.strip():
-                return st.station_id.strip()
-            return stream_id
-
-        coordinator = RuleCoordinator(
-            multi_rule_specs=multi_rule_specs,
-            log_hub=log_hub,
-            db=db,
-            rule_state_hub=rule_state_hub,
-            station_resolver=_resolve_station,
-        )
-        db.seed_multi_rules_if_empty(cfg.multi_stream_rules)
-        coordinator.configure(db.list_multi_rules())
-        manager = PipelineManager(
-            cfg,
-            log_hub,
-            service_registry,
-            db=db,
-            inference_specs=inference_specs,
-            single_rule_specs=single_rule_specs,
-            multi_rule_specs=multi_rule_specs,
-            rule_coordinator=coordinator,
-            rule_state_hub=rule_state_hub,
-            extra_overlay_layers=merged_overlay_layers or None,
-        )
-
-        fastapi_app.state.settings = cfg
-        fastapi_app.state.db = db
-        fastapi_app.state.log_hub = log_hub
-        fastapi_app.state.service_registry = service_registry
-        fastapi_app.state.rule_coordinator = coordinator
-        fastapi_app.state.rule_state_hub = rule_state_hub
-        fastapi_app.state.pipeline_manager = manager
-
-        # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）
-        sys_log.biz_info(
-            message_key="log.biz.system_started",
-            message_params={"app_name": cfg.app_name},
-        )
-        if auto_start_streams:
-            manager.start_all()
-
+        db: AppDatabase | None = None
+        log_hub: LogHub | None = None
+        sys_log: Any | None = None
+        service_registry: InferenceServiceRegistry | None = None
+        manager: PipelineManager | None = None
         try:
+            # 1) 按依赖顺序初始化核心组件：SQLite -> LogHub -> 可选 Demo 播种 -> InferenceServiceRegistry -> RuleCoordinator -> PipelineManager
+            db = AppDatabase(cfg.storage.db_path)
+            log_hub = LogHub(cfg.logging, db=db, events_retention_days=cfg.storage.events_retention_days)
+            sys_log = log_hub.get_logger("api_server")
+            if demo_bundle is not None and demo_bundle.seed_on_startup is not None and auto_start_streams:
+                seed_fn = demo_bundle.seed_on_startup
+                _run_guarded(lambda: seed_fn(db), label="Demo startup seeding", sys_log=sys_log)
+
+            service_registry = InferenceServiceRegistry(
+                driver_factories=inferences,
+                driver_specs=inference_specs,
+            )
+            default_services, default_multi_rules = _filter_available_defaults(
+                cfg.inference_services or _builtin_default_services(),
+                cfg.multi_stream_rules,
+                sys_log,
+            )
+            db.seed_inference_services_if_empty(default_services)
+            stored_services = [s for s in db.list_inference_services() if s.driver in inferences]
+            service_registry.configure(stored_services)
+
+            rule_state_hub = RuleStateHub()
+
+            def _resolve_station(stream_id: str) -> str:
+                if db is None:
+                    return stream_id
+                st = db.get_stream(stream_id)
+                if st is not None and st.station_id.strip():
+                    return st.station_id.strip()
+                return stream_id
+
+            coordinator = RuleCoordinator(
+                multi_rule_specs=multi_rule_specs,
+                log_hub=log_hub,
+                db=db,
+                rule_state_hub=rule_state_hub,
+                station_resolver=_resolve_station,
+            )
+            db.seed_multi_rules_if_empty(default_multi_rules)
+            stored_multi_rules = [r for r in db.list_multi_rules() if r.rule in multi_rule_specs]
+            coordinator.configure(stored_multi_rules)
+
+            # 若关闭 Demo 且默认 settings.yaml 指向 demo_* 服务，跳过对应默认流播种避免启动失败
+            valid_service_ids = {s.service_id for s in stored_services}
+            safe_cfg = cfg
+            if any(st.inference_service_id not in valid_service_ids for st in cfg.streams):
+                filtered_streams = [st for st in cfg.streams if st.inference_service_id in valid_service_ids]
+                safe_cfg = cfg.model_copy(update={"streams": filtered_streams})
+
+            manager = PipelineManager(
+                safe_cfg,
+                log_hub,
+                service_registry,
+                db=db,
+                inference_specs=inference_specs,
+                single_rule_specs=single_rule_specs,
+                multi_rule_specs=multi_rule_specs,
+                rule_coordinator=coordinator,
+                rule_state_hub=rule_state_hub,
+                extra_overlay_layers=merged_overlay_layers or None,
+            )
+
+            fastapi_app.state.settings = safe_cfg
+            fastapi_app.state.db = db
+            fastapi_app.state.log_hub = log_hub
+            fastapi_app.state.service_registry = service_registry
+            fastapi_app.state.rule_coordinator = coordinator
+            fastapi_app.state.rule_state_hub = rule_state_hub
+            fastapi_app.state.pipeline_manager = manager
+
+            # 2) 按需自动拉起已启用的视频流管线（单测场景可通过 auto_start_streams=False 关闭）
+            sys_log.biz_info(
+                message_key="log.biz.system_started",
+                message_params={"app_name": cfg.app_name},
+            )
+            if auto_start_streams:
+                manager.start_all()
+
             yield
         finally:
-            # 3) 按逆序优雅停机且每步独立异常隔离：保证 flush/close/db.close 必然执行
-            with contextlib.suppress(Exception):
-                sys_log.biz_info(
-                    message_key="log.biz.system_stopping",
-                    message_params={"app_name": cfg.app_name},
-                )
-            _run_guarded(manager.stop_all, label="PipelineManager.stop_all", sys_log=sys_log)
-            _run_guarded(service_registry.close, label="InferenceServiceRegistry.close", sys_log=sys_log)
-            with contextlib.suppress(Exception):
-                log_hub.flush()
-            with contextlib.suppress(Exception):
-                log_hub.close()
-            with contextlib.suppress(Exception):
-                db.close()
+            # 3) 按逆序优雅停机且每步独立异常隔离：无论启动失败还是正常退出，保证 flush/close/db.close 必然执行
+            if sys_log is not None:
+                with contextlib.suppress(Exception):
+                    sys_log.biz_info(
+                        message_key="log.biz.system_stopping",
+                        message_params={"app_name": cfg.app_name},
+                    )
+            if manager is not None:
+                _run_guarded(manager.stop_all, label="PipelineManager.stop_all", sys_log=sys_log)
+            if service_registry is not None:
+                _run_guarded(service_registry.close, label="InferenceServiceRegistry.close", sys_log=sys_log)
+            if log_hub is not None:
+                with contextlib.suppress(Exception):
+                    log_hub.flush()
+                with contextlib.suppress(Exception):
+                    log_hub.close()
+            if db is not None:
+                with contextlib.suppress(Exception):
+                    db.close()
 
     app = FastAPI(
         title=cfg.app_name,
@@ -273,6 +322,7 @@ def create_app(
         writer_fn = getattr(log_hub, "is_writer_alive", None) if log_hub is not None else None
         writer_ok = 1 if (bool(writer_fn()) if callable(writer_fn) else (log_hub is not None)) else 0
         dropped_logs = int(getattr(log_hub, "dropped_count", 0) or 0) if log_hub is not None else 0
+        dropped_events = int(getattr(log_hub, "event_dropped_count", 0) or 0) if log_hub is not None else 0
 
         streams = manager.list_streams() if manager is not None else []
         streams_total = len(streams)
@@ -288,6 +338,9 @@ def create_app(
             "# HELP cv_log_hub_dropped_total Total log/event records dropped due to full queue.",
             "# TYPE cv_log_hub_dropped_total counter",
             f"cv_log_hub_dropped_total {dropped_logs}",
+            "# HELP cv_log_hub_event_dropped_total Total alert events dropped due to full event queue.",
+            "# TYPE cv_log_hub_event_dropped_total counter",
+            f"cv_log_hub_event_dropped_total {dropped_events}",
             "# HELP cv_streams_configured Total configured camera streams.",
             "# TYPE cv_streams_configured gauge",
             f"cv_streams_configured {streams_total}",

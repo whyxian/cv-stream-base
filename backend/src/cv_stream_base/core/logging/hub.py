@@ -594,6 +594,11 @@ class LogHub:
         with self._lock:
             return self._dropped_count
 
+    @property
+    def event_dropped_count(self) -> int:
+        with self._lock:
+            return self._event_dropped_count
+
     def is_writer_alive(self) -> bool:
         return self._writer_thread.is_alive()
 
@@ -849,12 +854,12 @@ class LogHub:
         self._last_incident_prune = now_mono
 
     def cleanup_expired_logs(self) -> None:
-        now = datetime.now(UTC)
+        now = datetime.now().astimezone()
         biz_cutoff = now - timedelta(days=self.config.biz.retention_days)
         if self._db is not None and self.config.biz.write_sqlite:
             self._db.prune_biz_logs_before(biz_cutoff.strftime("%Y-%m-%d"))
         if self._db is not None:
-            events_cutoff = now - timedelta(days=self._events_retention_days)
+            events_cutoff = datetime.now(UTC) - timedelta(days=self._events_retention_days)
             self._db.prune_events_before(events_cutoff.isoformat(timespec="milliseconds"))
         for directory, days in (
             (self.biz_dir, self.config.biz.retention_days),

@@ -55,6 +55,7 @@ services:
       - CV_MEDIAMTX_RTSP_PUBLIC_BASE=rtsp://${PUBLIC_HOST:-127.0.0.1}:8554
       - CV_STORAGE_DB_PATH=/app/data/cv_stream.db
       - CV_LOG_ROOT_DIR=/app/logs
+      - TZ=${TZ:-Asia/Shanghai}
     volumes:
       - ./backend/config/settings.yaml:/app/config/settings.yaml:ro
       - ./backend/data:/app/data

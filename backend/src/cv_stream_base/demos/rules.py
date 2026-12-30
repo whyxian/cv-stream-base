@@ -539,6 +539,20 @@ def _extract_roi_polygon(extra: dict[str, Any]) -> np.ndarray:
         if isinstance(pts, list) and len(pts) >= 3:
             coords = [(float(p[0]), float(p[1])) for p in pts if isinstance(p, (list, tuple)) and len(p) == 2]
             if len(coords) >= 3:
+                max_val = max(max(x, y) for x, y in coords)
+                if max_val > 1.05:
+                    size = extra.get("frame_size")
+                    fw = (
+                        float(size[0])
+                        if isinstance(size, (list, tuple)) and len(size) == 2 and float(size[0]) > 0
+                        else 1280.0
+                    )
+                    fh = (
+                        float(size[1])
+                        if isinstance(size, (list, tuple)) and len(size) == 2 and float(size[1]) > 0
+                        else 720.0
+                    )
+                    coords = [(x / fw, y / fh) for x, y in coords]
                 return np.array(coords, dtype=np.float32)
     return np.array(_DEFAULT_ROI_NORM, dtype=np.float32)
 
@@ -577,7 +591,11 @@ class DemoRoiTrajectoryRule:
     def evaluate(self, snapshot: FrameInferenceSnapshot) -> list[AlgoAlert]:
         detections = snapshot.result.detections
         if not detections:
+            # 空帧直接清空历史轨迹，避免长时间无人后新目标进来误拼成“越线闯入”
+            self._history.clear()
             return []
+        if self._history and (snapshot.mono_ts - self._history[-1].mono_ts) > 10.0:
+            self._history.clear()
         target = max(detections, key=lambda d: d.score)
         cx, cy = _norm_center(target.bbox, snapshot.result.extra)
         roi = _extract_roi_polygon(snapshot.result.extra)

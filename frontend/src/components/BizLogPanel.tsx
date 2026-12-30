@@ -407,6 +407,14 @@ export function BizLogPanel({
     return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
   }, [localizedEntries, effectiveStreamId, ruleMeta, t]);
 
+  // 切流或当前规则选项不再包含已选 ruleFilter 时自动重置，避免锁死在空白面板
+  useEffect(() => {
+    if (!ruleFilter || ruleFilter === "__system__") return;
+    if (!ruleOptions.some((opt) => opt.id === ruleFilter)) {
+      setRuleFilter("");
+    }
+  }, [ruleFilter, ruleOptions]);
+
   const filteredEntries = useMemo(() => {
     const kw = debouncedKw.toLowerCase();
     return localizedEntries.filter(({ entry, loc, ruleLabel }) => {
@@ -581,7 +589,7 @@ export function BizLogPanel({
             {lvl === "ALL" ? t("ui.logs.level_all") : t(LVL[lvl].key)}
           </button>
         ))}
-        {ruleOptions.length > 0 && (
+        {(ruleOptions.length > 0 || ruleFilter !== "") && (
           <select
             aria-label={t("ui.logs.rule_filter_label")}
             value={ruleFilter}
